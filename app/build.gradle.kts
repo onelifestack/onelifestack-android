@@ -8,7 +8,7 @@ plugins {
 }
 
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
-val allowedPermissions = setOf("com.onelifestack.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+val allowedPermissions = setOf("com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
 
 android {
     namespace = "com.onelifestack.android"
