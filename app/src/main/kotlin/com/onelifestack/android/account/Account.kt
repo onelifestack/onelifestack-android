@@ -59,7 +59,11 @@ object Rebind {
         return B64.encode(Ed25519Sig.sign(signSeed, "ols-rebind|$userId|$deviceId|$atMs".encodeToByteArray()))
     }
 
-    /** The server's clock from an HTTP `Date` header (the proof's `at` must be within 5 minutes of it), or null. */
+    /**
+     * The server's clock from an HTTP `Date` header (the proof's `at` must be within 5 minutes of it), or null.
+     * Whole seconds only, and the server accepts only an `at` above the last accepted one: use it to correct the
+     * local clock's offset, not as `at` itself, or two re-binds in the same second collide.
+     */
     fun serverTimeMs(dateHeader: String?): Long? {
         if (dateHeader == null) return null
         return try {

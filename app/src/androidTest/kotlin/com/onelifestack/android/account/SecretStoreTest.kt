@@ -1,55 +1,63 @@
 package com.onelifestack.android.account
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
 
+/** Uses a throwaway prefs file and Keystore alias, never the app's real `ols_secrets` file or key. */
 @RunWith(AndroidJUnit4::class)
 class SecretStoreTest {
-    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val file = "test_ols_secrets"
+    private val alias = "test-ols-secrets"
+
+    private fun store() = SecretStore(context, file, alias)
+
+    @Before @After fun clean() {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        context.deleteSharedPreferences(file)
+    }
 
     @Test fun roundTripsAndRemoves() {
-        val s = SecretStore(context)
         val root = ByteArray(16) { it.toByte() }
-        s.put("test_root", root)
-        assertArrayEquals(root, SecretStore(context).get("test_root"))
-        s.remove("test_root")
-        assertNull(s.get("test_root"))
+        store().put("root", root)
+        assertArrayEquals(root, store().get("root"))
+        store().remove("root")
+        assertNull(store().get("root"))
     }
 
     @Test fun putAllWritesEveryValueToDiskBeforeReturning() {
-        SecretStore(context).putAll(mapOf("test_root" to ByteArray(16) { 1 }, "test_token" to byteArrayOf(2)))
-        val file = java.io.File(context.applicationInfo.dataDir, "shared_prefs/${SecretStore.FILE}.xml").readText()
-        assert("test_root" in file && "test_token" in file)
-        SecretStore(context).remove("test_root")
-        SecretStore(context).remove("test_token")
+        store().putAll(mapOf("root" to ByteArray(16) { 1 }, "token" to byteArrayOf(2)))
+        val text = File(context.applicationInfo.dataDir, "shared_prefs/$file.xml").readText()
+        assertTrue(text, "\"root\"" in text && "\"token\"" in text)
     }
 
-    /** On a fresh install this also races the first creation of the Keystore key from two instances. */
+    /** The alias is deleted first, so both threads race the first creation of the Keystore key. */
     @Test fun parallelFirstWritesFromTwoInstancesBothOpen() {
-        val gate = java.util.concurrent.CountDownLatch(1)
-        val threads = listOf("test_x", "test_y").map { name ->
-            Thread { gate.await(); SecretStore(context).put(name, name.encodeToByteArray()) }.apply { start() }
+        val gate = CountDownLatch(1)
+        val threads = listOf("x", "y").map { name ->
+            Thread { gate.await(); store().put(name, name.encodeToByteArray()) }.apply { start() }
         }
         gate.countDown()
         threads.forEach { it.join() }
-        for (name in listOf("test_x", "test_y")) {
-            assertArrayEquals(name.encodeToByteArray(), SecretStore(context).get(name))
-            SecretStore(context).remove(name)
-        }
+        for (name in listOf("x", "y")) assertArrayEquals(name.encodeToByteArray(), store().get(name))
     }
 
     @Test fun aBlobCopiedUnderAnotherNameDoesNotOpen() {
-        val s = SecretStore(context)
-        s.put("test_a", byteArrayOf(1, 2, 3))
-        val prefs = context.getSharedPreferences("ols_secrets", android.content.Context.MODE_PRIVATE)
-        prefs.edit().putString("test_b", prefs.getString("test_a", null)).commit()
-        assertThrows(Exception::class.java) { s.get("test_b") }
-        s.remove("test_a")
-        s.remove("test_b")
+        store().put("a", byteArrayOf(1, 2, 3))
+        val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
+        prefs.edit().putString("b", prefs.getString("a", null)).commit()
+        assertThrows(Exception::class.java) { store().get("b") }
     }
 }

@@ -12,7 +12,9 @@ import java.security.SecureRandom
  * again with a new code.
  *
  * SendReady and Reveal are handed out once. If that request fails, the driver resends the same bytes it was given
- * (it keeps the Action) until the next view shows them arrived; it never asks the machine again. The machines are
+ * (it keeps the Action) until the next view shows them arrived; it never asks the machine again. The same goes for
+ * the sealed root from `approve`: a second `approve` throws, so a failed approve request resends the same string. The
+ * machines are
  * not thread-safe: drive each one from a single thread.
  *
  * The views are typed, not JSON. Mapping them to the docs/API.md wire shapes waits for the vendored sources (STATUS.md).

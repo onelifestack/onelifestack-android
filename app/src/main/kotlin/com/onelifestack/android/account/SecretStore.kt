@@ -19,14 +19,16 @@ import javax.crypto.spec.GCMParameterSpec
  * Writes are synchronous ([commit]) and [putAll] writes several values in one edit: a one-shot token and the root
  * it came with are saved together or not at all. Keystore calls are slow, so stay off the main thread.
  */
-class SecretStore(context: Context) {
-    private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+class SecretStore internal constructor(context: Context, file: String, private val alias: String) {
+    constructor(context: Context) : this(context, FILE, ALIAS)
+
+    private val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
 
     fun put(name: String, value: ByteArray) = putAll(mapOf(name to value))
 
     /** Throws if the values could not be written to disk. */
     fun putAll(values: Map<String, ByteArray>) {
-        val key = key()
+        val key = key(alias)
         val edit = prefs.edit()
         for ((name, value) in values) edit.putString(name, Base64.encodeToString(wrap(key, name, value), Base64.NO_WRAP))
         check(edit.commit()) { "secret_store_write_failed" }
@@ -37,7 +39,7 @@ class SecretStore(context: Context) {
         val text = prefs.getString(name, null) ?: return null
         val blob = Base64.decode(text, Base64.NO_WRAP)
         val c = Cipher.getInstance(TRANSFORM)
-        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob, 0, 12))
+        c.init(Cipher.DECRYPT_MODE, key(alias), GCMParameterSpec(128, blob, 0, 12))
         c.updateAAD(name.encodeToByteArray())
         return c.doFinal(blob, 12, blob.size - 12)
     }
@@ -67,12 +69,12 @@ class SecretStore(context: Context) {
          * key replaces the first and everything wrapped with it is lost.
          */
         @Synchronized
-        private fun key(): SecretKey {
+        private fun key(alias: String): SecretKey {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (ks.getKey(ALIAS, null) as SecretKey?)?.let { return it }
+            (ks.getKey(alias, null) as SecretKey?)?.let { return it }
             val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             gen.init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)

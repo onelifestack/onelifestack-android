@@ -1,8 +1,8 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
-**Pipeline state: not done.** `loop gate android` has never run on this work (refused in both sessions), and there
-has been no device smoke pass. Only the Gradle commands listed below have run.
+**Pipeline state: not done.** `loop gate android` has never run on this work (refused in all three sessions), and
+there has been no device smoke pass. Only the Gradle commands listed below have run.
 
 ## Waiting for the owner
 - **Plan 4 phase 2 is blocked on sources (branch feat/account-pairing, 2026-12-01).** This session could not read
@@ -86,15 +86,16 @@ network calls (INTERNET stays removed), and no permission or dependency was adde
 ### Phase 2 review (android-reviewer on 09db93e..3a5279c)
 | Finding | Label | Why / fix |
 |---|---|---|
-| M1 `apply()` and separate root/token writes can lose the one-shot token | accepted | `commit()`, `putAll` in one edit; instrumented test reads the file |
-| M2 Keystore key creation races across instances | accepted | Process-wide `@Synchronized` key(); instrumented two-thread test |
+| M1 `apply()` and separate root/token writes can lose the one-shot token | accepted | `commit()`, `putAll` in one edit; instrumented test reads the file (never run) |
+| M2 Keystore key creation races across instances | accepted | Process-wide `@Synchronized` key(); the instrumented test deletes a throwaway alias and races two threads (never run) |
 | M3 backup rules only exclude `root` | accepted | Explicit `sharedpref` exclude for `ols_secrets.xml` in both sections; not checked on a device |
 | L1 cancel overwrites Done/Approved/Aborted | accepted | Cancel changes state only while live; test |
 | L2 approve accepts a non-16-byte root | accepted | `require(16)`; test |
 | L3 collect reply after an abort throws | accepted | Returns null when already ended; test |
 | L4 `null` check conflates "none" with a failed GET | accepted | `ServerCheck` sealed type |
 | Claimer `bad_key` untested | accepted | Test added |
-| Ready/reveal retry unspecified; not thread-safe; wall-clock rotation | accepted (docs) | KDoc: driver resends the kept action, single thread, monotonic clock, cancel replaced pairings |
+| Ready/reveal retry unspecified; not thread-safe; wall-clock rotation | accepted (docs) | KDoc: driver resends the kept action (and the kept sealed root after approve), single thread, monotonic clock, cancel replaced pairings |
+| `serverTimeMs` has 1 s resolution; `at` must increase | accepted (docs) | KDoc: use it as a clock offset, not as `at` |
 | Nonce rule contradiction | open, for the owner | See above |
 | BIP-39 comment slip | accepted | Fixed |
 
