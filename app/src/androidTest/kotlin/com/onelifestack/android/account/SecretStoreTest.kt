@@ -43,15 +43,24 @@ class SecretStoreTest {
         assertTrue(text, "\"root\"" in text && "\"token\"" in text)
     }
 
-    /** The alias is deleted first, so both threads race the first creation of the Keystore key. */
-    @Test fun parallelFirstWritesFromTwoInstancesBothOpen() {
-        val gate = CountDownLatch(1)
-        val threads = listOf("x", "y").map { name ->
-            Thread { gate.await(); store().put(name, name.encodeToByteArray()) }.apply { start() }
+    /**
+     * Each round deletes the alias, so the threads race the first creation of the Keystore key. Repeated because
+     * one round only catches a missing lock when the threads happen to overlap.
+     */
+    @Test fun parallelFirstWritesFromSeveralInstancesAllOpen() {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        repeat(20) { round ->
+            ks.deleteEntry(alias)
+            context.deleteSharedPreferences(file)
+            val gate = CountDownLatch(1)
+            val names = (0 until 4).map { "v$it" }
+            val threads = names.map { name ->
+                Thread { gate.await(); store().put(name, name.encodeToByteArray()) }.apply { start() }
+            }
+            gate.countDown()
+            threads.forEach { it.join() }
+            for (name in names) assertArrayEquals("round $round $name", name.encodeToByteArray(), store().get(name))
         }
-        gate.countDown()
-        threads.forEach { it.join() }
-        for (name in listOf("x", "y")) assertArrayEquals(name.encodeToByteArray(), store().get(name))
     }
 
     @Test fun aBlobCopiedUnderAnotherNameDoesNotOpen() {

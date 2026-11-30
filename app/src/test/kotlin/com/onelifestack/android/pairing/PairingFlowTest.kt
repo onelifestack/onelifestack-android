@@ -267,6 +267,16 @@ class PairingFlowTest {
         assertAborted(r.newSide, "email_changed")
     }
 
+    @Test fun aLateSecondCollectReplyAfterDoneIsIgnored() {
+        val r = Run()
+        r.toDigits()
+        r.server.sealedRoot = r.claimer.approve(r.root)
+        r.newSide.confirm()
+        r.newSide.onCollected(r.server.sealedRoot!!)
+        assertNull(r.newSide.onCollected(r.server.sealedRoot!!))
+        assertEquals(NewDevicePairing.State.Done, r.newSide.state)
+    }
+
     // Code rotation (new device shows a fresh code every 30 s until it is claimed).
 
     @Test fun rotatesEvery30sOnlyWhileUnclaimed() {

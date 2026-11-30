@@ -13,9 +13,8 @@ import java.security.SecureRandom
  *
  * SendReady and Reveal are handed out once. If that request fails, the driver resends the same bytes it was given
  * (it keeps the Action) until the next view shows them arrived; it never asks the machine again. The same goes for
- * the sealed root from `approve`: a second `approve` throws, so a failed approve request resends the same string. The
- * machines are
- * not thread-safe: drive each one from a single thread.
+ * the sealed root from `approve`: a second `approve` throws, so a failed approve request resends the same string.
+ * The machines are not thread-safe: drive each one from a single thread.
  *
  * The views are typed, not JSON. Mapping them to the docs/API.md wire shapes waits for the vendored sources (STATUS.md).
  */
@@ -115,10 +114,11 @@ class NewDevicePairing {
 
     /**
      * The sealed root from the collect call. Returns the 16-byte root, or null if it does not open (now Aborted) or
-     * the pairing already ended while the request was in flight. Calling it before [confirm] is a bug and throws.
+     * the pairing already ended (aborted, cancelled, or done by an earlier reply). Calling it before [confirm] is a
+     * bug and throws.
      */
     fun onCollected(sealedRoot: String): ByteArray? {
-        if (state is State.Aborted || state == State.Cancelled) return null
+        if (state is State.Aborted || state == State.Cancelled || state == State.Done) return null
         check(state == State.Collecting) { "not confirmed" }
         return try {
             Pairing.openRoot(paired!!.key, sealedRoot).also {

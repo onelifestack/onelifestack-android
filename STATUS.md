@@ -74,8 +74,8 @@ network calls (INTERNET stays removed), and no permission or dependency was adde
 
 **Checks:**
 - **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
-  assembleDebugAndroidTest` passes. It runs 81 JVM tests, 40 of them new: 24 pairing, 6 account check, 7 BIP-39,
-  3 rebind.
+  assembleDebugAndroidTest` passes. It runs 82 JVM tests, 41 of them new: 25 pairing, 6 account check, 7 BIP-39,
+  3 rebind. The instrumented `SecretStoreTest` compiles but has never run.
 - **Not run:**
   - `../pipeline/bin/loop gate android` (approval refused).
   - `adb` and the emulator (refused), and so the instrumented `SecretStoreTest`.
@@ -98,6 +98,14 @@ network calls (INTERNET stays removed), and no permission or dependency was adde
 | `serverTimeMs` has 1 s resolution; `at` must increase | accepted (docs) | KDoc: use it as a clock offset, not as `at` |
 | Nonce rule contradiction | open, for the owner | See above |
 | BIP-39 comment slip | accepted | Fixed |
+
+### Review of the phase 2 fixes (android-reviewer on 3a5279c..1a57502)
+| Finding | Label | Why / fix |
+|---|---|---|
+| A failed `commit()` leaves the in-memory prefs changed | accepted (docs) | KDoc: the promise is about the disk; treat the exception as fatal for the flow |
+| One-round race test rarely catches a missing lock | accepted | 20 rounds × 4 threads, alias deleted each round (never run) |
+| A late second collect reply after Done throws | accepted | Returns null; test |
+| KDoc line break | accepted | Fixed |
 
 ## Plan 4, phase 1: contract package
 - `app/src/main/kotlin/com/onelifestack/android/contract/` has seal/unseal, the data key, batches (Ed25519),

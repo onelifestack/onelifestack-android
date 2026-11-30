@@ -16,8 +16,10 @@ import javax.crypto.spec.GCMParameterSpec
  * data_extraction_rules.xml excludes this file from cloud backup and device transfer, so the wrapped values stay
  * on this phone. Each value's name is its AAD, so a blob copied under another name does not open.
  *
- * Writes are synchronous ([commit]) and [putAll] writes several values in one edit: a one-shot token and the root
- * it came with are saved together or not at all. Keystore calls are slow, so stay off the main thread.
+ * Writes are synchronous (`commit`) and [putAll] writes several values in one edit, so a one-shot token and the root
+ * it came with reach the disk together or not at all. A failed write throws, but SharedPreferences has already
+ * changed its in-memory copy and does not roll it back: treat the exception as fatal for the flow and do not read
+ * the values back in this process. Keystore calls are slow, so stay off the main thread.
  */
 class SecretStore internal constructor(context: Context, file: String, private val alias: String) {
     constructor(context: Context) : this(context, FILE, ALIAS)
