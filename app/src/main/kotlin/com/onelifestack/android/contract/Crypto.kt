@@ -15,13 +15,20 @@ import javax.crypto.spec.SecretKeySpec
 /** The single error for anything that does not open: wrong key, changed byte, wrong AAD, bad shape. */
 class CannotOpen : Exception("cannot_open")
 
-/** Runs [block]; any failure becomes [CannotOpen]. */
+/**
+ * Runs [block]; any failure becomes [CannotOpen]. Only for opening, where the README requires a single failure mode.
+ * Non-Exception throwables (for example a library linkage error) count too, except VM errors: out of memory or a
+ * stack overflow is never reported as cannot_open. The device vector test proves sealing works, so a linkage clash
+ * cannot hide behind cannot_open.
+ */
 internal inline fun <T> openOrFail(block: () -> T): T =
     try {
         block()
     } catch (e: CannotOpen) {
         throw e
-    } catch (e: Exception) {
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (e: Throwable) {
         throw CannotOpen()
     }
 

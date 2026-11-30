@@ -17,7 +17,8 @@ data class Change(val t: String, val id: String, val hlc: String, val body: Json
     }
 
     companion object {
-        val TYPES = setOf("usage_hour", "session", "app_meta", "reminder", "reminder_event", "device_meta")
+        /** The `t` list in contract/README.md "Batch envelope"; ContractReviewTest checks it against the vendored README. */
+        val TYPES = setOf("usage_hour", "session", "app_meta", "reminder", "reminder_event", "device_meta", "settings")
 
         /** Throws [CannotOpen] unless [v] is an object with a known string `t`, a string `id` and a string `hlc`. */
         fun fromJson(v: JsonValue): Change {
@@ -144,10 +145,12 @@ object Hlc {
     /** Compare as plain strings. */
     fun compare(a: String, b: String) = a.compareTo(b)
 
+    /** Null (treated as no prev) unless [h] is 13 ASCII digits, '-', 4 ASCII digits, '-', then the device id. */
     private fun parse(h: String): Pair<Long, Int>? {
-        if (h.length < 18) return null
-        val ms = h.substring(0, 13).toLongOrNull() ?: return null
-        val counter = h.substring(14, 18).toIntOrNull() ?: return null
-        return ms to counter
+        if (h.length < 19 || h[13] != '-' || h[18] != '-') return null
+        val ms = h.substring(0, 13)
+        val counter = h.substring(14, 18)
+        if (!ms.all { it in '0'..'9' } || !counter.all { it in '0'..'9' }) return null
+        return ms.toLong() to counter.toInt()
     }
 }
