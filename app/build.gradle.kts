@@ -44,6 +44,9 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
+    // X25519 and Ed25519 for the screen-time contract: the platform lacks them below API 31/33 (minSdk 26).
+    // Lightweight API only; no JCA provider is registered.
+    implementation(libs.bcprov)
     testImplementation(libs.junit)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
