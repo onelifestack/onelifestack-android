@@ -14,7 +14,7 @@ android {
     namespace = "com.onelifestack.android"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.onelifestack.android"
+        applicationId = "com.onelifestack.app"
         minSdk = 26
         targetSdk = 36
         versionCode = 100 // MAJOR*10000 + MINOR*100 + PATCH

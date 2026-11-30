@@ -1,4 +1,4 @@
-package = "com.onelifestack.android"
+package = "com.onelifestack.app"
 kan_card = "OneLifeStack"
 build = "./gradlew assembleDebug assembleDebugAndroidTest"
 apk = "app/build/outputs/apk/debug/app-debug.apk"

@@ -1,4 +1,4 @@
-# OneLifeStack (com.onelifestack.android)
+# OneLifeStack (applicationId com.onelifestack.app; Kotlin package com.onelifestack.android)
 Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
 - Done = `../pipeline/bin/loop gate android` passes, plus a device smoke pass.
 - Rules live in pure Kotlin (Engine) with a test first. Bug fixes start with a failing test.
