@@ -8,7 +8,7 @@ plugins {
 }
 
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
-val allowedPermissions = setOf("com.onelifestack.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+val allowedPermissions = setOf("com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
 
 android {
     namespace = "com.onelifestack.android"
@@ -44,6 +44,9 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
+    // X25519 and Ed25519 for the screen-time contract: the platform lacks them below API 31/33 (minSdk 26).
+    // Lightweight API only; no JCA provider is registered.
+    implementation(libs.bcprov)
     testImplementation(libs.junit)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
