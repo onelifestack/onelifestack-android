@@ -38,6 +38,18 @@ class ContractRulesTest {
         }
     }
 
+    @Test fun `json parse refuses deep nesting with a JsonException, not a stack overflow`() {
+        assertThrows(JsonException::class.java) { Json.parse("[".repeat(100_000)) }
+        assertThrows(JsonException::class.java) { Json.parse("{\"a\":".repeat(100_000)) }
+        Json.parse("[".repeat(Json.MAX_DEPTH) + "]".repeat(Json.MAX_DEPTH))
+    }
+
+    @Test fun `envelope text from the untrusted server maps every failure to cannot_open`() {
+        for (bad in listOf("[".repeat(100_000), "nope", "{}", "[]")) {
+            assertThrows(bad, CannotOpen::class.java) { Envelope.fromText(bad) }
+        }
+    }
+
     // Sealed blob.
 
     @Test fun `unseal rejects short input, wrong version, wrong aad and wrong key`() {
@@ -107,6 +119,14 @@ class ContractRulesTest {
         }
     }
 
+    @Test fun `sealing refuses what opening would reject`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Envelope.seal(key, keys, "d", 1, listOf(Change("usage_hours", "x", "h", null)))
+        }
+        assertThrows(IllegalArgumentException::class.java) { Envelope.seal(key, keys, "d", 9007199254740992, emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { Presence.seal(key, "d", Presence("busy", null, 1, null)) }
+    }
+
     @Test fun `presence omits fired when absent`() {
         assertEquals("{\"state\":\"active\",\"inUseSince\":1,\"lastInputAt\":2}", Json.stringify(Presence("active", 1, 2, null).toJson()))
     }
@@ -138,6 +158,11 @@ class ContractRulesTest {
         assertTrue(code.matches(Regex("\\d{6}")))
         assertThrows(IllegalArgumentException::class.java) { Pairing.checkCode(keys.boxPub, other.boxPub, p1.check, ByteArray(31)) }
         assertEquals(32, Pairing.newNonce().size)
+    }
+
+    @Test fun `pairing with a bad or low-order public key fails with IllegalArgumentException`() {
+        assertThrows(IllegalArgumentException::class.java) { Pairing.shared(keys.boxPriv, ByteArray(32)) }
+        assertThrows(IllegalArgumentException::class.java) { Pairing.shared(keys.boxPriv, ByteArray(31)) }
     }
 
     @Test fun `openRoot rejects anything that is not exactly 16 bytes`() {

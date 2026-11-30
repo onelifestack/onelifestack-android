@@ -56,7 +56,13 @@ data class Envelope(val v: Int, val from: String, val seq: Long, val sealed: Str
             )
         }
 
+        /** Envelope JSON text as received from the (untrusted) server; any failure is [CannotOpen]. */
+        fun fromText(text: String): Envelope = openOrFail { fromJson(Json.parse(text)) }
+
+        /** Refuses (IllegalArgumentException) what every receiver would reject: an unknown `t` or an unsafe `seq`. */
         fun seal(dataKey: DataKey, keys: DeviceKeys, from: String, seq: Long, changes: List<Change>, iv: IvSource = randomIv): Envelope {
+            require(seq in -MAX_SAFE..MAX_SAFE) { "seq outside the safe integer range" }
+            changes.forEach { require(it.t in Change.TYPES) { "unknown change type ${it.t}" } }
             val plain = Json.stringify(JsonArray(changes.map { it.toJson() })).encodeToByteArray()
             val sealed = B64.encode(Sealed.seal(dataKey.key, plain, "batch:$from:$seq", iv(12)))
             val unsigned = Envelope(1, from, seq, sealed, "")
@@ -107,8 +113,10 @@ data class Presence(val state: String, val inUseSince: Long?, val lastInputAt: L
             return Presence(state, inUseSince, o.long("lastInputAt") ?: throw CannotOpen(), fired)
         }
 
-        fun seal(dataKey: DataKey, from: String, p: Presence, iv: IvSource = randomIv): String =
-            B64.encode(Sealed.seal(dataKey.key, Json.stringify(p.toJson()).encodeToByteArray(), "presence:$from", iv(12)))
+        fun seal(dataKey: DataKey, from: String, p: Presence, iv: IvSource = randomIv): String {
+            require(p.state == "active" || p.state == "idle") { "unknown presence state ${p.state}" }
+            return B64.encode(Sealed.seal(dataKey.key, Json.stringify(p.toJson()).encodeToByteArray(), "presence:$from", iv(12)))
+        }
 
         fun open(dataKey: DataKey, from: String, sealed: String): Presence = openOrFail {
             fromJson(Json.parse(Sealed.open(dataKey.key, B64.decode(sealed), "presence:$from").decodeToString()))

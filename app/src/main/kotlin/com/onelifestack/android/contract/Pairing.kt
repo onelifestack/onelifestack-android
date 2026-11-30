@@ -14,13 +14,21 @@ object Pairing {
 
     private val SALT = "onelifestack/pair/v1".encodeToByteArray()
 
-    /** X25519 (BouncyCastle: the platform only has it from API 31), then HKDF-SHA-256 into `key` and `check`. */
+    /**
+     * X25519 (BouncyCastle: the platform only has it from API 31), then HKDF-SHA-256 into `key` and `check`.
+     * `theirPub` comes through the untrusted relay: a wrong length or a low-order key (all-zero secret) throws
+     * IllegalArgumentException, and the pairing flow must abort on it.
+     */
     fun shared(myPriv: ByteArray, theirPub: ByteArray): Paired {
-        require(myPriv.size == 32 && theirPub.size == 32)
+        require(myPriv.size == 32 && theirPub.size == 32) { "bad_key" }
         val agreement = X25519Agreement()
         agreement.init(X25519PrivateKeyParameters(myPriv, 0))
         val secret = ByteArray(agreement.agreementSize)
-        agreement.calculateAgreement(X25519PublicKeyParameters(theirPub, 0), secret, 0) // throws on an all-zero result
+        try {
+            agreement.calculateAgreement(X25519PublicKeyParameters(theirPub, 0), secret, 0)
+        } catch (e: IllegalStateException) { // BouncyCastle refuses an all-zero shared secret
+            throw IllegalArgumentException("bad_key", e)
+        }
         val key = Hkdf.sha256(secret, SALT, "aes-gcm-256".encodeToByteArray(), 32)
         val check = Hkdf.sha256(secret, SALT, "check-secret".encodeToByteArray(), 32)
         secret.fill(0)

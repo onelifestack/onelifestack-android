@@ -22,6 +22,9 @@ data class JsonObject(val fields: LinkedHashMap<String, JsonValue>) : JsonValue 
 class JsonException(message: String) : Exception(message)
 
 object Json {
+    /** Deepest array/object nesting [parse] accepts; deeper input is a [JsonException], never a stack overflow. */
+    const val MAX_DEPTH = 64
+
     fun stringify(v: JsonValue): String = StringBuilder().also { write(it, v) }.toString()
 
     /** Parses JSON text. Floats, exponents and integers outside Long are rejected: the contract has none. */
@@ -90,6 +93,11 @@ object Json {
 
     private class Parser(val s: String) {
         var i = 0
+        private var depth = 0
+
+        private fun enter() {
+            if (++depth > MAX_DEPTH) fail("nested too deep")
+        }
 
         fun ws() {
             while (i < s.length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++
@@ -117,10 +125,11 @@ object Json {
         }
 
         fun obj(): JsonObject {
+            enter()
             i++
             val fields = LinkedHashMap<String, JsonValue>()
             ws()
-            if (i < s.length && s[i] == '}') { i++; return JsonObject(fields) }
+            if (i < s.length && s[i] == '}') { i++; depth--; return JsonObject(fields) }
             while (true) {
                 ws()
                 if (i >= s.length || s[i] != '"') fail("expected key")
@@ -134,17 +143,18 @@ object Json {
                 if (i >= s.length) fail("unexpected end")
                 when (s[i++]) {
                     ',' -> continue
-                    '}' -> return JsonObject(fields)
+                    '}' -> { depth--; return JsonObject(fields) }
                     else -> { i--; fail("expected ',' or '}'") }
                 }
             }
         }
 
         fun arr(): JsonArray {
+            enter()
             i++
             val items = ArrayList<JsonValue>()
             ws()
-            if (i < s.length && s[i] == ']') { i++; return JsonArray(items) }
+            if (i < s.length && s[i] == ']') { i++; depth--; return JsonArray(items) }
             while (true) {
                 ws()
                 items.add(value())
@@ -152,7 +162,7 @@ object Json {
                 if (i >= s.length) fail("unexpected end")
                 when (s[i++]) {
                     ',' -> continue
-                    ']' -> return JsonArray(items)
+                    ']' -> { depth--; return JsonArray(items) }
                     else -> { i--; fail("expected ',' or ']'") }
                 }
             }
