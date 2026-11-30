@@ -14,6 +14,15 @@ import java.util.Random
 /** Typed recovery words that are malformed, fail the checksum, or do not open the account check. */
 class BadWords : Exception("bad_words")
 
+/**
+ * What `GET /api/account/vault-check` said. Only a definite "there is none" is [None]; a failed request must not be
+ * mapped here at all, or wrong words would be accepted.
+ */
+sealed interface ServerCheck {
+    data object None : ServerCheck
+    data class Blob(val base64: String) : ServerCheck
+}
+
 /** The account check (contract/README.md "Account check"): `ols-account-ok` sealed under the data key. */
 object AccountCheck {
     private const val TEXT = "ols-account-ok"
@@ -24,13 +33,16 @@ object AccountCheck {
         B64.encode(Sealed.seal(DataKey.derive(root).key, TEXT.encodeToByteArray(), AAD))
 
     /**
-     * Whether a root typed as words may be kept. No check on the server: accept. Otherwise the check must open
-     * under the root's data key to exactly `ols-account-ok`. Never throws on server garbage.
+     * Whether a root typed as words may be kept. The server answered that there is no check: accept. Otherwise the
+     * check must open under the root's data key to exactly `ols-account-ok`. Never throws on server garbage.
      */
-    fun acceptsRoot(root: ByteArray, check: String?): Boolean {
-        if (check == null) return true
+    fun acceptsRoot(root: ByteArray, check: ServerCheck): Boolean {
+        val blob = when (check) {
+            ServerCheck.None -> return true
+            is ServerCheck.Blob -> check.base64
+        }
         return try {
-            Sealed.open(DataKey.derive(root).key, B64.decode(check), AAD).contentEquals(TEXT.encodeToByteArray())
+            Sealed.open(DataKey.derive(root).key, B64.decode(blob), AAD).contentEquals(TEXT.encodeToByteArray())
         } catch (e: CannotOpen) {
             false
         } catch (e: IllegalArgumentException) { // not base64
@@ -81,7 +93,7 @@ object Bip39 {
                 out[o++] = ((acc ushr n) and 0xff).toByte()
             }
         }
-        // 132 bits: 16 entropy bytes, then the 4 checksum bits sit in the top of out[16].
+        // 132 bits: the 16 entropy bytes are out[0..15]; the 4 checksum bits are left in the low bits of acc.
         val entropy = out.copyOf(16)
         val cs = (acc and 0xf).toInt()
         val want = (MessageDigest.getInstance("SHA-256").digest(entropy)[0].toInt() and 0xf0) ushr 4

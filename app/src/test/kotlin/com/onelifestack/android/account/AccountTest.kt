@@ -27,12 +27,12 @@ class AccountCheckTest {
         assertNotEquals(AccountCheck.seal(root), AccountCheck.seal(root))
     }
 
-    @Test fun wordsAreAcceptedWhenNoCheckExists() {
-        assertTrue(AccountCheck.acceptsRoot(root, null))
+    @Test fun wordsAreAcceptedWhenTheServerSaysNoCheckExists() {
+        assertTrue(AccountCheck.acceptsRoot(root, ServerCheck.None))
     }
 
     @Test fun wordsAreAcceptedOnlyWhenTheCheckOpensUnderTheirDataKey() {
-        val check = AccountCheck.seal(root)
+        val check = ServerCheck.Blob(AccountCheck.seal(root))
         assertTrue(AccountCheck.acceptsRoot(root, check))
         assertFalse(AccountCheck.acceptsRoot(other, check))
     }
@@ -41,12 +41,14 @@ class AccountCheckTest {
         val key = DataKey.derive(root).key
         val otherText = B64.encode(Sealed.seal(key, "ols-account-no".encodeToByteArray(), "account-check"))
         val otherAad = B64.encode(Sealed.seal(key, "ols-account-ok".encodeToByteArray(), "pair-root"))
-        assertFalse(AccountCheck.acceptsRoot(root, otherText))
-        assertFalse(AccountCheck.acceptsRoot(root, otherAad))
+        assertFalse(AccountCheck.acceptsRoot(root, ServerCheck.Blob(otherText)))
+        assertFalse(AccountCheck.acceptsRoot(root, ServerCheck.Blob(otherAad)))
     }
 
     @Test fun garbageFromTheServerIsRefusedNotThrown() {
-        for (bad in listOf("", "!!!", "AAAA", B64.encode(ByteArray(40)))) assertFalse(bad, AccountCheck.acceptsRoot(root, bad))
+        for (bad in listOf("", "!!!", "AAAA", B64.encode(ByteArray(40)))) {
+            assertFalse(bad, AccountCheck.acceptsRoot(root, ServerCheck.Blob(bad)))
+        }
     }
 }
 

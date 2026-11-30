@@ -11,6 +11,10 @@ import java.security.SecureRandom
  * server is untrusted, so every one-shot rule is enforced here; any breach moves to Aborted and the person starts
  * again with a new code.
  *
+ * SendReady and Reveal are handed out once. If that request fails, the driver resends the same bytes it was given
+ * (it keeps the Action) until the next view shows them arrived; it never asks the machine again. The machines are
+ * not thread-safe: drive each one from a single thread.
+ *
  * The views are typed, not JSON. Mapping them to the docs/API.md wire shapes waits for the vendored sources (STATUS.md).
  */
 
@@ -107,13 +111,18 @@ class NewDevicePairing {
         state = State.Collecting
     }
 
-    /** The sealed root from the collect call. Returns the 16-byte root, or null (and Aborted) if it does not open. */
+    /**
+     * The sealed root from the collect call. Returns the 16-byte root, or null if it does not open (now Aborted) or
+     * the pairing already ended while the request was in flight. Calling it before [confirm] is a bug and throws.
+     */
     fun onCollected(sealedRoot: String): ByteArray? {
+        if (state is State.Aborted || state == State.Cancelled) return null
         check(state == State.Collecting) { "not confirmed" }
         return try {
             Pairing.openRoot(paired!!.key, sealedRoot).also {
                 state = State.Done
                 key.forget()
+                paired = null
             }
         } catch (e: CannotOpen) {
             abort("root_cannot_open")
@@ -121,8 +130,9 @@ class NewDevicePairing {
         }
     }
 
+    /** Drops the one-time key (`forgetPairing`). A finished or aborted pairing keeps its state. */
     fun cancel() {
-        state = State.Cancelled
+        if (live) state = State.Cancelled
         key.forget()
         paired = null
     }
@@ -195,6 +205,7 @@ class ClaimerPairing(private val expectedNewPub: ByteArray?) {
     /** The person saw matching digits on both screens: the root sealed for the new device. */
     fun approve(root: ByteArray): String {
         check(state is State.Compare) { "nothing to approve" }
+        require(root.size == 16) { "root must be 16 bytes" }
         val sealed = Pairing.sealRoot(paired!!.key, root)
         state = State.Approved
         key.forget()
@@ -202,8 +213,9 @@ class ClaimerPairing(private val expectedNewPub: ByteArray?) {
         return sealed
     }
 
+    /** Drops the one-time key. A finished or aborted pairing keeps its state. */
     fun cancel() {
-        state = State.Cancelled
+        if (state == State.Claiming || state == State.WaitingNonce || state is State.Compare) state = State.Cancelled
         key.forget()
         paired = null
     }
@@ -216,7 +228,12 @@ class ClaimerPairing(private val expectedNewPub: ByteArray?) {
     }
 }
 
-/** The new device shows a fresh code (a new pairing with `replaces`) every 30 s until one is claimed. */
+/**
+ * The new device shows a fresh code every 30 s until one is claimed. Pass a monotonic clock
+ * (`SystemClock.elapsedRealtime`), not wall time, so a clock change cannot stop rotation. The driver cancels the
+ * replaced [NewDevicePairing] so its key is wiped.
+ * Each new code is a new pairing created with `replaces`.
+ */
 object CodeRotation {
     const val PERIOD_MS = 30_000L
     fun due(createdAtMs: Long, nowMs: Long, claimed: Boolean): Boolean = !claimed && nowMs - createdAtMs >= PERIOD_MS

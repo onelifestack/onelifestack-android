@@ -224,6 +224,49 @@ class PairingFlowTest {
         assertFalse(r.claimer.state is ClaimerPairing.State.Approved)
     }
 
+    @Test fun claimerAbortsOnALowOrderNewPubBeforeRevealing() {
+        val r = Run(qrPub = false)
+        r.server.newPub = ByteArray(32)
+        r.claimer.onClaimed(r.server.claim(r.claimer.commit))
+        r.newPoll()
+        r.claimerPoll()
+        assertAborted(r.claimer, "bad_key")
+        assertNull(r.server.claimerPub)
+    }
+
+    @Test fun cancelDoesNotOverwriteAFinishedPairing() {
+        val r = Run()
+        r.toDigits()
+        r.server.sealedRoot = r.claimer.approve(r.root)
+        r.claimer.cancel()
+        assertEquals(ClaimerPairing.State.Approved, r.claimer.state)
+        r.newSide.confirm()
+        r.newSide.onCollected(r.server.sealedRoot!!)
+        r.newSide.cancel()
+        assertEquals(NewDevicePairing.State.Done, r.newSide.state)
+        val a = Run()
+        a.newSide.onPoll(NewView(null, ByteArray(32), "x@example.com"))
+        a.newSide.cancel()
+        assertAborted(a.newSide, "reveal_before_ready")
+    }
+
+    @Test fun approveRefusesARootThatIsNot16Bytes() {
+        val r = Run()
+        r.toDigits()
+        assertThrows(IllegalArgumentException::class.java) { r.claimer.approve(ByteArray(15)) }
+        assertTrue(r.claimer.state is ClaimerPairing.State.Compare)
+    }
+
+    @Test fun aCollectReplyAfterAnAbortReturnsNull() {
+        val r = Run()
+        r.toDigits()
+        r.server.sealedRoot = r.claimer.approve(r.root)
+        r.newSide.confirm()
+        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "evil@example.com"))
+        assertNull(r.newSide.onCollected(r.server.sealedRoot!!))
+        assertAborted(r.newSide, "email_changed")
+    }
+
     // Code rotation (new device shows a fresh code every 30 s until it is claimed).
 
     @Test fun rotatesEvery30sOnlyWhileUnclaimed() {

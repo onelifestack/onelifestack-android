@@ -21,6 +21,28 @@ class SecretStoreTest {
         assertNull(s.get("test_root"))
     }
 
+    @Test fun putAllWritesEveryValueToDiskBeforeReturning() {
+        SecretStore(context).putAll(mapOf("test_root" to ByteArray(16) { 1 }, "test_token" to byteArrayOf(2)))
+        val file = java.io.File(context.applicationInfo.dataDir, "shared_prefs/${SecretStore.FILE}.xml").readText()
+        assert("test_root" in file && "test_token" in file)
+        SecretStore(context).remove("test_root")
+        SecretStore(context).remove("test_token")
+    }
+
+    /** On a fresh install this also races the first creation of the Keystore key from two instances. */
+    @Test fun parallelFirstWritesFromTwoInstancesBothOpen() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val threads = listOf("test_x", "test_y").map { name ->
+            Thread { gate.await(); SecretStore(context).put(name, name.encodeToByteArray()) }.apply { start() }
+        }
+        gate.countDown()
+        threads.forEach { it.join() }
+        for (name in listOf("test_x", "test_y")) {
+            assertArrayEquals(name.encodeToByteArray(), SecretStore(context).get(name))
+            SecretStore(context).remove(name)
+        }
+    }
+
     @Test fun aBlobCopiedUnderAnotherNameDoesNotOpen() {
         val s = SecretStore(context)
         s.put("test_a", byteArrayOf(1, 2, 3))

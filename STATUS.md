@@ -26,6 +26,78 @@ has been no device smoke pass. Only the Gradle commands listed below have run.
   The build has failed without it since d7f0088. It is not a new permission, but it edits the guarded list, so it
   needs your yes. It is a separate commit you can drop.
 
+## Plan 4, phase 2: account, pairing and registration (feat/account-pairing): partial, not done
+What is built covers only what the vendored contract README fully specifies. All of it is pure Kotlin with tests
+written first, plus one Android class. **Nothing is called from the app yet. There are no screens. The app makes no
+network calls (INTERNET stays removed), and no permission or dependency was added.**
+- `account/Account.kt`:
+  - `AccountCheck`: seal `ols-account-ok` (AAD `account-check`) and `acceptsRoot(root, ServerCheck)`. The check
+    takes `ServerCheck.None` or `ServerCheck.Blob` rather than a nullable string, so a failed GET cannot pass as
+    "no check".
+  - `Rebind.proof` and `Rebind.serverTimeMs` (from the HTTP `Date` header).
+  - `Bip39` index packing and checksum.
+  - `WordList`, which checks only the shape of a list: 2048 words, sorted, unique.
+  - `WordQuiz`, which checks three of the words.
+- `pairing/PairingFlow.kt`: `NewDevicePairing` and `ClaimerPairing` are state machines with no I/O. They take typed
+  views and enforce every one-shot rule:
+  - single commit, single ready, single reveal;
+  - the commit must match the revealed key;
+  - `newPub` is pinned to the QR and the claim;
+  - the nonce is pinned;
+  - the email is pinned; with no email there are no digits;
+  - the root is collected only after confirm;
+  - cancel forgets the keys.
+  
+  `CodeRotation` sets the 30 s cadence.
+- `account/SecretStore.kt`:
+  - An AES-GCM Keystore key wraps the values, which are stored in private SharedPreferences.
+  - Writes are synchronous. `putAll` saves the root and the token in one write.
+  - The key is created under a process-wide lock.
+  - `ols_secrets.xml` is excluded from backup and device transfer.
+- **Contract question for the owner:** README line 114 says the claimer "ignores any later ready", but line 116
+  says any change to the nonce aborts. The code aborts (`nonce_changed`), the stricter reading. Please confirm,
+  and tell the web side.
+
+**Not built (blocked on the sources above, or on your OK):**
+- HTTP adapter, register and token, device registration (`POST /api/devices`), re-bind call, vault-check GET/PUT:
+  wire shapes unknown, and INTERNET needs your OK (CLAUDE.md "No network ... without the owner").
+- The English word list asset and the web-generated words vector: neither is in the repo. A list typed from memory
+  could silently give a different root.
+- Screens (splash, Welcome, Create account, Sign in with email, show code / scan / type code, digits, words):
+  - Every screen past Welcome needs the adapter.
+  - Splash needs `androidx.core:core-splashscreen`.
+  - The scanner needs CameraX, ML Kit and the CAMERA permission.
+  - Showing a QR needs an encoder. The task names no encoder library.
+  
+  Each of these is a dependency or permission for you to approve.
+- The R8 keep check for `contract/` (phase 1 note) is still not due: release code does not call it yet.
+
+**Checks:**
+- **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
+  assembleDebugAndroidTest` passes. It runs 81 JVM tests, 40 of them new: 24 pairing, 6 account check, 7 BIP-39,
+  3 rebind.
+- **Not run:**
+  - `../pipeline/bin/loop gate android` (approval refused).
+  - `adb` and the emulator (refused), and so the instrumented `SecretStoreTest`.
+  - The device smoke pass.
+  - The emulator walkthrough.
+  - The Kan card and the developer site were not updated.
+
+### Phase 2 review (android-reviewer on 09db93e..3a5279c)
+| Finding | Label | Why / fix |
+|---|---|---|
+| M1 `apply()` and separate root/token writes can lose the one-shot token | accepted | `commit()`, `putAll` in one edit; instrumented test reads the file |
+| M2 Keystore key creation races across instances | accepted | Process-wide `@Synchronized` key(); instrumented two-thread test |
+| M3 backup rules only exclude `root` | accepted | Explicit `sharedpref` exclude for `ols_secrets.xml` in both sections; not checked on a device |
+| L1 cancel overwrites Done/Approved/Aborted | accepted | Cancel changes state only while live; test |
+| L2 approve accepts a non-16-byte root | accepted | `require(16)`; test |
+| L3 collect reply after an abort throws | accepted | Returns null when already ended; test |
+| L4 `null` check conflates "none" with a failed GET | accepted | `ServerCheck` sealed type |
+| Claimer `bad_key` untested | accepted | Test added |
+| Ready/reveal retry unspecified; not thread-safe; wall-clock rotation | accepted (docs) | KDoc: driver resends the kept action, single thread, monotonic clock, cancel replaced pairings |
+| Nonce rule contradiction | open, for the owner | See above |
+| BIP-39 comment slip | accepted | Fixed |
+
 ## Plan 4, phase 1: contract package
 - `app/src/main/kotlin/com/onelifestack/android/contract/` has seal/unseal, the data key, batches (Ed25519),
   presence, HLC and pairing (X25519, check code, commit, sealRoot/openRoot). A pure-Kotlin JSON writer matches
