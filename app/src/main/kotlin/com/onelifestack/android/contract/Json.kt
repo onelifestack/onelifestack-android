@@ -199,9 +199,10 @@ object Json {
                             't' -> sb.append('\t')
                             'u' -> {
                                 if (i + 4 > s.length) fail("short \\u escape")
-                                val code = s.substring(i, i + 4).toIntOrNull(16) ?: fail("bad \\u escape")
-                                if (s.substring(i, i + 4).any { it == '+' || it == '-' }) fail("bad \\u escape")
-                                sb.append(code.toChar())
+                                val hex = s.substring(i, i + 4)
+                                // ASCII hex only: toInt(16) alone would also take fullwidth or Arabic-Indic digits.
+                                if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) fail("bad \\u escape")
+                                sb.append(hex.toInt(16).toChar())
                                 i += 4
                             }
                             else -> fail("bad escape '\\$e'")

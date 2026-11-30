@@ -33,6 +33,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // The contract vector test runs on the JVM and on devices, so each device's own JCA (AES-GCM, HMAC) and the
+    // bundled BouncyCastle are checked against the shared vectors.
+    sourceSets {
+        getByName("test") { java.srcDir("src/sharedTest/kotlin") }
+        getByName("androidTest") {
+            java.srcDir("src/sharedTest/kotlin")
+            resources.srcDir("src/test/resources")
+        }
+    }
     lint { warningsAsErrors = false; abortOnError = true; disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable") }
 }
 

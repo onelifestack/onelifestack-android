@@ -7,7 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** Mirrors apps/web/src/platform/contract/contract.vectors.test.ts against the shared v1.json. */
+/**
+ * Mirrors apps/web/src/platform/contract/contract.vectors.test.ts against the shared v1.json.
+ * Shared source: runs as a JVM unit test and as an instrumented test on a device (app/build.gradle.kts sourceSets),
+ * so the device's own BouncyCastle and JCA are checked too. Method names have no spaces: DEX below API 30 rejects them.
+ * The seal, sign and public-key checks matter on a device: a library clash while opening would show as cannot_open.
+ */
 class ContractVectorsTest {
     private val want: JsonObject = run {
         val text = javaClass.getResourceAsStream("/contract/v1.json")!!.readBytes().decodeToString()
@@ -27,9 +32,9 @@ class ContractVectorsTest {
         return DeviceKeys.fromPkcs8(bytes(d, "boxPriv"), bytes(d, "signPriv"))
     }
 
-    @Test fun `vectors are version 1`() = assertEquals(1L, num(want, "version"))
+    @Test fun vectorsAreVersion1() = assertEquals(1L, num(want, "version"))
 
-    @Test fun `public keys follow from the PKCS8 private keys`() {
+    @Test fun publicKeysFollowFromThePkcs8PrivateKeys() {
         for (name in listOf("a", "b", "c")) {
             val d = obj(want, "devices", name)
             val k = device(name)
@@ -38,7 +43,7 @@ class ContractVectorsTest {
         }
     }
 
-    @Test fun `sealing the vector changes with the fixed IV reproduces the envelope byte for byte`() {
+    @Test fun sealingTheVectorChangesWithTheFixedIvReproducesTheEnvelopeByteForByte() {
         val batch = obj(want, "batch")
         val changes = (batch["changes"] as JsonArray).items.map { Change.fromJson(it) }
         val env = Envelope.seal(dataKey, device("a"), str(batch, "from"), num(batch, "seq"), changes, fixedIv(batch))
@@ -49,13 +54,13 @@ class ContractVectorsTest {
         assertEquals(Json.stringify(recorded), Json.stringify(env.toJson()))
     }
 
-    @Test fun `sealing the vector presence with the fixed IV reproduces it byte for byte`() {
+    @Test fun sealingTheVectorPresenceWithTheFixedIvReproducesItByteForByte() {
         val p = obj(want, "presence")
         val value = Presence.fromJson(p["value"]!!)
         assertEquals(str(p, "sealed"), Presence.seal(dataKey, str(p, "from"), value, fixedIv(p)))
     }
 
-    @Test fun `pairing reproduces the check code from both sides, the sealed root and the commit`() {
+    @Test fun pairingReproducesTheCheckCodeFromBothSidesTheSealedRootAndTheCommit() {
         val p = obj(want, "pairing")
         val a = device("a")
         val b = device("b")
@@ -69,7 +74,7 @@ class ContractVectorsTest {
         assertEquals(str(c, "commit"), Pairing.commitOf(bytes(c, "pub")))
     }
 
-    @Test fun `hlc reproduces the recorded cases`() {
+    @Test fun hlcReproducesTheRecordedCases() {
         val cases = (want["hlc"] as JsonArray).items
         assertTrue(cases.isNotEmpty())
         for (c in cases) {
@@ -79,7 +84,7 @@ class ContractVectorsTest {
         }
     }
 
-    @Test fun `opens the recorded outputs and matches structurally`() {
+    @Test fun opensTheRecordedOutputsAndMatchesStructurally() {
         val batch = obj(want, "batch")
         val opened = Envelope.open(dataKey, bytes(obj(want, "devices", "a"), "signPub"), Envelope.fromJson(batch["envelope"]!!))
         assertEquals(batch["changes"], JsonArray(opened.map { it.toJson() }))
@@ -93,14 +98,14 @@ class ContractVectorsTest {
         assertEquals(str(want, "root"), B64.encode(Pairing.openRoot(pb.key, str(pairing, "sealedRoot"))))
     }
 
-    @Test fun `the re-signed flipped-byte case passes the signature and fails only at the AEAD`() {
+    @Test fun theResignedFlippedByteCasePassesTheSignatureAndFailsOnlyAtTheAead() {
         val c = mustFail().single { str(it, "name") == "flipped byte, re-signed by a" }
         val e = Envelope.fromJson(c["envelope"]!!)
         assertTrue(Ed25519Sig.verify(bytes(c, "signPub"), e.signedText().encodeToByteArray(), B64.decode(e.sig)))
         assertThrows(CannotOpen::class.java) { Sealed.open(dataKey.key, B64.decode(e.sealed), "batch:${e.from}:${e.seq}") }
     }
 
-    @Test fun `every must-fail case fails with cannot_open`() {
+    @Test fun everyMustFailCaseFailsWithCannotOpen() {
         val cases = mustFail()
         assertTrue(cases.size >= 6)
         for (c in cases) {
@@ -124,7 +129,7 @@ class ContractVectorsTest {
         }
     }
 
-    @Test fun `own sealed output round-trips with a random IV`() {
+    @Test fun ownSealedOutputRoundTripsWithARandomIv() {
         val a = device("a")
         val changes = (obj(want, "batch")["changes"] as JsonArray).items.map { Change.fromJson(it) }
         val env = Envelope.seal(dataKey, a, "dev-a", 8, changes)
