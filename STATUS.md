@@ -5,6 +5,20 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 has been no device smoke pass. Only the Gradle commands listed below have run.
 
 ## Waiting for the owner
+- **Plan 4 phase 2 is blocked on sources (branch feat/account-pairing, 2026-12-01).** This session could not read
+  onelifestack-app: `gh api` was refused, and nothing outside this worktree can be read. Please vendor these files
+  at `3f55c1d3` into `app/src/test/resources/` the way phase 1 vendored `contract/`, or allow `gh api` for the next
+  session:
+  - `docs/API.md` (Devices, Pairing, Relay, Account vault check, `/api/auth/register`, `/api/auth/token`)
+  - `apps/web/src/platform/pairing.ts`, `apps/web/src/platform/devices.ts`
+  - `apps/web/src/vault/accountCheck.ts`, plus whatever the web uses to turn the root into words (with
+    `@scure/bip39`'s English word list) and one web-generated root → words vector
+  - `docs/superpowers/plans/2026-11-30-p4-android.md`, and spec §5.2, §5.7 and §5.11 of
+    `docs/superpowers/specs/2026-11-30-screen-time-platform-design.md`
+  
+  Without them, the wire shapes (JSON field names, status values, QR and typed-code formats, the register and token
+  bodies) would be guesses. So the HTTP adapter, sign-up and sign-in, device registration and every screen that
+  calls the server are **not written**.
 - **BouncyCastle 1.81 (`org.bouncycastle:bcprov-jdk18on`) is a new dependency** and needs your OK. It supplies
   X25519/Ed25519, which the platform only has from API 31/33 (minSdk 26). Only the lightweight API is used, and no JCA
   provider is registered.
