@@ -18,8 +18,8 @@ class CannotOpen : Exception("cannot_open")
 /**
  * Runs [block]; any failure becomes [CannotOpen]. Only for opening, where the README requires a single failure mode.
  * Non-Exception throwables (for example a library linkage error) count too, except VM errors: out of memory or a
- * stack overflow is never reported as cannot_open. The device vector test proves sealing works, so a linkage clash
- * cannot hide behind cannot_open.
+ * stack overflow is never reported as cannot_open. The instrumented vector test (sharedTest) expects the recorded
+ * vectors to seal byte for byte and to open, so a library clash on a device fails it instead of hiding here.
  */
 internal inline fun <T> openOrFail(block: () -> T): T =
     try {

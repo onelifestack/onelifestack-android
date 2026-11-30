@@ -24,9 +24,9 @@ has been no device smoke pass. Only the Gradle commands listed below have run.
 - **HIGH, settings type:** `Change.TYPES` now has the README's seven types, including `settings`. A test parses
   the vendored README list and checks it against the set. A settings change (shaped per RECORDS.md) seals and opens.
 - **MEDIUM, BouncyCastle on old Android:**
-  - `ContractVectorsTest` moved to `app/src/sharedTest/`. It now runs as a JVM test and as an instrumented test,
-    and `v1.json` is packaged into the test APK. Method names were renamed without spaces, because DEX below API 30
-    rejects spaces.
+  - `ContractVectorsTest` moved to `app/src/sharedTest/`. It now runs as a JVM test and is compiled into the
+    instrumented test APK. The reviewer saw `v1.json` in the androidTest Java resources; I did not list the APK
+    myself (`unzip` was refused). Method names were renamed without spaces, because DEX below API 30 rejects spaces.
   - `assembleDebugAndroidTest` builds, but the test has **not run on any emulator** (see below). No clash has been
     seen, so BouncyCastle is not relocated.
   - `openOrFail` now maps any Throwable to cannot_open, except `VirtualMachineError` (OOM and stack overflow pass
