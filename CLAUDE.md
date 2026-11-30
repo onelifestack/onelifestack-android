@@ -6,4 +6,4 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
 - 360 dp, touch targets >= 44 dp, text >= 12 sp, light and dark, large font.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
-Created from the template. Nothing is built yet. Resume from STATUS.md.
+Plan 4 phase 1 (feat/contract): the screen-time `contract` package passes the shared vectors; no UI yet. Resume from STATUS.md.
