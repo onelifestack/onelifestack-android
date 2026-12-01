@@ -20,6 +20,8 @@ val allowedPermissions = setOf(
     "android.permission.RECEIVE_BOOT_COMPLETED",
     // PACKAGE_USAGE_STATS: Usage Access, granted by the person in system settings after a plain reason screen.
     "android.permission.PACKAGE_USAGE_STATS",
+    // POST_NOTIFICATIONS: reminders (Android 13+), asked for in onboarding after a reason, skippable.
+    "android.permission.POST_NOTIFICATIONS",
 )
 
 android {
