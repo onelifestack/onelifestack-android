@@ -27,6 +27,13 @@ class MainActivity : ComponentActivity() {
         // The sprout stays up until the stored sign-in has been read (Keystore, off the main thread).
         installSplashScreen().setKeepOnScreenCondition { model.screen.value == Screen.Loading }
         super.onCreate(savedInstanceState)
+        // Debug builds log any disk read or write on the main thread (PR #18 review follow-up 4), next to
+        // LocalDb.get's own check, so a device run shows a caller that slips without crashing on first open.
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
+            )
+        }
         enableEdgeToEdge()
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
