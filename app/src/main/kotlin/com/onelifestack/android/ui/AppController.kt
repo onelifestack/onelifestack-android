@@ -332,7 +332,9 @@ class AppController(
                 flows.signInAgain(email, password)
                 // a new account's words still unchecked: back to them, never Home (the quiz claims the account)
                 val pending = flows.pendingAccount()
+                if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
                 _screen.value = if (pending != null) Screen.ShowWords(pending, words.toWords(pending.root)) else home()
+                if (pending == null) refreshHome()
                 return@io
             }
             val s = flows.signIn(email, password)

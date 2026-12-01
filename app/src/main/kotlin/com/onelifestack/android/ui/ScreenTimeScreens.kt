@@ -77,7 +77,10 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Title("Reminders")
             Body("OneLifeStack can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
             Body("A reminder uses your own words. It never shows your screen time.")
-            Primary("Allow notifications") { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            Primary("Allow notifications") {
+                // the step exists from Android 13 only (Onboarding.after); below, nothing to ask
+                if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else model.notificationsAnswered()
+            }
             Skip(model)
         }
         Onboarding.Step.STARTERS -> {

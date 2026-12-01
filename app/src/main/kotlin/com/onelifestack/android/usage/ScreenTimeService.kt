@@ -59,6 +59,8 @@ class ScreenTimeService private constructor(context: Context, private val secret
     }
 
     companion object {
+        // holds the application context only (never an Activity), which lives as long as the process anyway
+        @android.annotation.SuppressLint("StaticFieldLeak")
         @Volatile private var instance: ScreenTimeService? = null
 
         fun get(context: Context): ScreenTimeService = instance ?: synchronized(this) {

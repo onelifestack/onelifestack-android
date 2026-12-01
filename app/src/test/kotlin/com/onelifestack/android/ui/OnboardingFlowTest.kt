@@ -186,6 +186,20 @@ class OnboardingFlowTest {
         assertEquals(true, (c.screen.value as Screen.Home).usageOff)
     }
 
+    @Test fun anUnfinishedOnboardingResumesAfterSignInAgain() = runTest {
+        val c = controller()
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        server.sessions.clear()
+        secrets.remove(Secrets.TOKEN) // signed out by the server; the next start asks for the password
+        val c2 = controller()
+        assertTrue((c2.screen.value as Screen.SignIn).again)
+        c2.signIn(true, "a@b.c", "password")
+        runCurrent()
+        assertEquals(Step.USAGE, c2.onboard.step)
+    }
+
     @Test fun signingOutForgetsTheOnboardingOfThatAccount() = runTest {
         val c = controller()
         createdAccount(c)
