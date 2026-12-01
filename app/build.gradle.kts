@@ -56,7 +56,28 @@ dependencies {
     // X25519 and Ed25519 for the screen-time contract: the platform lacks them below API 31/33 (minSdk 26).
     // Lightweight API only; no JCA provider is registered.
     implementation(libs.bcprov)
+    // Phase 2b (owner's brief): HTTP, coroutines, splash, the QR scanner (CameraX + ML Kit) and a QR encoder.
+    implementation(libs.okhttp)
+    implementation(libs.coroutines.android)
+    implementation(libs.core.splashscreen)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.mlkit.barcode)
+    implementation(libs.zxing.core)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    // OkHttp 4.12 (and its okio 3.6) ask for an old kotlin-stdlib-jdk8, CameraX for exifinterface 1.3.2: lift them to
+    // current versions (the Kotlin 2.x jdk8 artifact is an empty shim).
+    constraints {
+        implementation(libs.okio)
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.2.10")
+        implementation("androidx.exifinterface:exifinterface:1.4.1")
+    }
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    // The JVM org.json: android.jar's copy is a stub in unit tests.
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)
