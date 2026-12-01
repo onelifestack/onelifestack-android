@@ -48,32 +48,28 @@ class AccountCheckTest {
     }
 }
 
-/** Owner's ruling R-P3-6: typed words never become the account's key unless something can vouch for them. */
+/**
+ * Owner's ruling R-P3-6, tightened in phase 2c to match the web (`rootTrust.ts`: "words are refused outright while
+ * the account has no check"): typed words are kept only when they open the account check.
+ */
 class WordsRuleTest {
     private val root = ByteArray(16) { it.toByte() }
     private val other = ByteArray(16) { (it + 1).toByte() }
 
-    @Test fun anEmptyAccountTakesTheWordsAndWritesTheCheck() {
-        assertEquals(WordsRule.Decision.FirstDevice, WordsRule.decide(root, otherDevices = 0, ServerCheck.None))
+    // The device count left WordsRule in phase 2c: empty account or not, no check means no typed words.
+    // End to end (empty account and an account with devices) in AccountFlowsTest.
+    @Test fun typedWordsAreRefusedOnAnEmptyAccountToo() {
+        assertEquals(WordsRule.Decision.Refused("no_account_check"), WordsRule.decide(root, ServerCheck.None))
     }
 
-    @Test fun anAccountWithDevicesButNoCheckRefusesTypedWords() {
-        assertEquals(
-            WordsRule.Decision.Refused("no_account_check"),
-            WordsRule.decide(root, otherDevices = 1, ServerCheck.None),
-        )
-    }
-
-    @Test fun wordsThatOpenTheCheckAreVerifiedWithOrWithoutDevices() {
-        val check = ServerCheck.Blob(AccountCheck.seal(root))
-        assertEquals(WordsRule.Decision.Verified, WordsRule.decide(root, 2, check))
-        assertEquals(WordsRule.Decision.Verified, WordsRule.decide(root, 0, check))
+    @Test fun wordsThatOpenTheCheckAreVerified() {
+        assertEquals(WordsRule.Decision.Verified, WordsRule.decide(root, ServerCheck.Blob(AccountCheck.seal(root))))
     }
 
     @Test fun wordsThatDoNotOpenTheCheckAreBadWords() {
         val check = ServerCheck.Blob(AccountCheck.seal(root))
-        assertEquals(WordsRule.Decision.Refused("bad_words"), WordsRule.decide(other, 0, check))
-        assertEquals(WordsRule.Decision.Refused("bad_words"), WordsRule.decide(other, 3, ServerCheck.Blob("!!")))
+        assertEquals(WordsRule.Decision.Refused("bad_words"), WordsRule.decide(other, check))
+        assertEquals(WordsRule.Decision.Refused("bad_words"), WordsRule.decide(other, ServerCheck.Blob("!!")))
     }
 }
 

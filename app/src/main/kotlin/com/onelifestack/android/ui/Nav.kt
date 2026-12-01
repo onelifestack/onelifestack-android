@@ -19,10 +19,18 @@ sealed interface Screen {
     class Quiz(val acc: AccountFlows.NewAccount, val words: List<String>, val quiz: WordQuiz, val busy: Boolean = false, val error: String? = null) : Screen
     data class SignIn(val again: Boolean, val email: String = "", val busy: Boolean = false, val error: String? = null) : Screen
 
-    /** [empty]: the account has no devices and no check, so "I have no words yet" is offered too. */
-    class EnterWords(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen
+    /** [empty]: the account has no devices and no check, so only "make new words" is offered (ruling 2). */
+    class EnterWords(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
+        /** Typed words need an account check to open; an empty account has none. */
+        val takesTypedWords: Boolean get() = !empty
+    }
     data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
-    data class Home(val email: String) : Screen
+
+    /** The pairing delivered the root and token; this phone is storing and registering them. No Cancel. */
+    data object Finishing : Screen
+
+    /** [note]: something the person should know, e.g. this phone's key doesn't match the account. */
+    data class Home(val email: String, val note: String? = null) : Screen
     data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
     data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
     data class Scan(val error: String? = null) : Screen
@@ -59,6 +67,8 @@ object Nav {
         is Screen.ShowWords -> Back.Exit
         // a claim or an approve may be waiting on the other device: Back cancels it
         is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Back.To(Screen.Home(email))
+        // a joined account is being stored: leaving now would leave it half kept
+        Screen.Finishing -> Back.Stay
         is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
         is Screen.Home, is Screen.Loading, is Screen.Welcome, is Screen.StartFailed -> Back.Exit
     }

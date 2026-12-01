@@ -2,6 +2,7 @@ package com.onelifestack.android.net
 
 import com.onelifestack.android.account.ServerCheck
 import com.onelifestack.android.contract.B64
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -42,6 +43,9 @@ class FakeWire {
     val seen = mutableListOf<Seen>()
     val answers = ArrayDeque<Answer>()
 
+    /** Called on OkHttp's thread as each request arrives, before it is answered. */
+    @Volatile var onRequest: ((Seen) -> Unit)? = null
+
     fun answer(code: Int, body: String = "", headers: Map<String, String> = emptyMap()) = apply { answers += Answer(code, body, headers) }
     fun dropConnection() = apply { answers += Answer(0, fail = true) }
 
@@ -50,6 +54,7 @@ class FakeWire {
             val req = chain.request()
             val text = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty()
             seen += Seen(req, text)
+            onRequest?.invoke(seen.last())
             val a = answers.removeFirstOrNull() ?: Answer(500, """{"code":"no_answer"}""")
             if (a.fail) throw IOException("dropped")
             val body = if (a.dropBody) {
@@ -195,6 +200,42 @@ class OlsApiTest {
         assertEquals(0 to "network", errorOf { api.me("T") }.let { it.status to it.code })
         assertEquals("bad_reply", codeOf { api.token("a", "b", "c") })
         assertEquals("bad_reply", codeOf { api.listDevices("T") })
+    }
+
+    /** Minor (phase 2c): no redirect is followed (a bearer or pair secret must not be replayed elsewhere). */
+    @Test fun redirectsAreNeverFollowed() {
+        val http = Http("https://ols.test", OkHttpClient(), ServerClock { 0 })
+        assertFalse(http.client.followRedirects)
+        assertFalse(http.client.followSslRedirects)
+    }
+
+    /** Minor (phase 2c): a reply over 1 MB is refused, not read into memory or cut short silently. */
+    @Test fun aReplyOverOneMegabyteIsRefused() = runBlocking {
+        val big = "\"" + "a".repeat(1 shl 20) + "\""
+        val ok = "\"" + "a".repeat((1 shl 20) - 2) + "\""
+        val w = FakeWire().answer(200, big).answer(200, ok)
+        val http = Http("https://ols.test", w.client, ServerClock { 0 })
+        val e = runCatching { http.send("GET", "/x") }.exceptionOrNull() as ApiError
+        assertEquals(200 to "bad_reply", e.status to e.code)
+        assertEquals(ok.length - 2, (http.send("GET", "/x").body as String).length)
+    }
+
+    /** Minor (phase 2c): cancelling a sign-up during its best-effort logout cancels it, it isn't swallowed. */
+    @Test fun aCancelDuringTheRegisterLogoutIsNotSwallowed() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
+        val w = FakeWire()
+            .answer(200, """{"headerName":"X-XSRF-TOKEN","token":"abc"}""")
+            .answer(201, """{"id":"u1","email":"a@b.c"}""", mapOf("Set-Cookie" to "ols_session=JWT; Path=/"))
+            .answer(204)
+        w.onRequest = { if (it.request.url.encodedPath == "/api/auth/logout") runBlocking { started.await() }.cancel() }
+        val after = java.util.concurrent.atomic.AtomicBoolean(false)
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            w.api().register("a@b.c", "pw", "A", null)
+            after.set(true)
+        }
+        started.complete(job)
+        job.join()
+        assertFalse("register returned normally after the cancel", after.get())
     }
 
     @Test fun theVaultCheckReadsNoneOrABlobAndAConflictingPutIsFalse() = runBlocking {

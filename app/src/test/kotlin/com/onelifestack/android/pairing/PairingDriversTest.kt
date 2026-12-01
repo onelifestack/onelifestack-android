@@ -52,7 +52,7 @@ class PairingDriversTest {
         assertFalse(server.pairs.values.single().collected)
 
         nd.confirm()
-        val j = joined.await()
+        val j = joined.await()!!
         assertArrayEquals(root, j.root)
         assertEquals("owner@example.com", j.accountEmail)
         assertEquals(server.sessions[j.token], server.sessions[token])
@@ -134,6 +134,54 @@ class PairingDriversTest {
         nd.confirm()
         advanceTimeBy(10_000)
         assertEquals("root_cannot_open", (joined.await().exceptionOrNull() as PairingFailed).reason)
+    }
+
+    /** Review 1 (phase 2c): a code nobody claims stops after 10 minutes, instead of rotating forever. */
+    @Test fun aCodeNobodyClaimsExpiresAfterTenMinutesAndStopsCallingTheServer() = runTest {
+        val nd = newDevice()
+        val joined = async { nd.run() }
+        advanceTimeBy(11 * 60_000L)
+        val creates = server.calls.count { it.startsWith("pairCreate") }
+        assertTrue("it rotated meanwhile", creates in 15..25)
+        advanceTimeBy(60 * 60_000L)
+        assertEquals(creates, server.calls.count { it.startsWith("pairCreate") })
+        assertTrue(joined.isCompleted)
+        assertNull(joined.await())
+        assertEquals(NewDeviceDriver.State.Expired, states.last())
+    }
+
+    /** The cap holds while the server can't be reached too (the retries must not outlive it). */
+    @Test fun anUnreachableServerStillStopsAfterTenMinutes() = runTest {
+        var calls = 0
+        var down = false
+        val flaky = object : com.onelifestack.android.net.ServerApi by server {
+            override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: kotlin.Pair<String, String>?) =
+                if (down) { calls++; throw com.onelifestack.android.net.ApiError(0, "network", "offline") } else server.pairCreate(newPub, name, replaces)
+            override suspend fun pairPoll(id: String, secret: String) =
+                if (down) { calls++; throw com.onelifestack.android.net.ApiError(0, "network", "offline") } else server.pairPoll(id, secret)
+        }
+        val nd = NewDeviceDriver(flaky, "New phone", { testScheduler.currentTime }) { states += it }
+        val joined = async { nd.run() }
+        runCurrent()
+        down = true
+        advanceTimeBy(11 * 60_000L)
+        val seen = calls
+        advanceTimeBy(60 * 60_000L)
+        assertEquals(seen, calls)
+        assertNull(joined.await())
+    }
+
+    /** Minor (phase 2c): once claimed, the screen stops saying the code changes every 30 seconds. */
+    @Test fun theShownCodeSaysWhenItWasClaimed() = runTest {
+        val token = claimerToken()
+        val nd = newDevice()
+        val joined = async { nd.run() }
+        runCurrent()
+        assertFalse(lastCode().claimed)
+        server.pairClaim(token, lastCode().bare, B64.encode(ByteArray(32) { 1 })) // a claimer that never reveals
+        advanceTimeBy(2_500)
+        assertTrue(lastCode().claimed)
+        joined.cancel()
     }
 
     @Test fun qrPayloadsRoundTripAndBadOnesAreRefused() {

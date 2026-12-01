@@ -70,19 +70,37 @@ private fun raw32(s: String?, what: String): ByteArray? {
  * The new device (this phone joining an account): shows a QR and code that rotate every 30 s until claimed, sends
  * `ready` once, shows the digits and "Joining <email>", and collects the root and token only after [confirm].
  * Cancel by cancelling the coroutine running [run]; the one-time keys are dropped either way.
+ *
+ * A session is capped at [sessionMs] (review, phase 2c): from the start until the digits show, and again from
+ * [confirm] until the root arrives. Past it, network retries included, [run] shows [State.Expired] and returns null.
  */
 class NewDeviceDriver(
     private val api: ServerApi,
     private val name: String,
     private val elapsedMs: () -> Long,
     private val pollMs: Long = 2_000,
+    private val sessionMs: Long = SESSION_MS,
     private val onState: (State) -> Unit,
 ) {
     sealed interface State {
         data object Starting : State
-        data class ShowCode(val code: String, val qr: String) : State
+
+        /** [claimed]: another device took this code; it no longer rotates. */
+        data class ShowCode(val code: String, val qr: String, val claimed: Boolean = false) : State
         data class Confirm(val digits: String, val accountEmail: String) : State
         data object Collecting : State
+
+        /** The session ran out ([sessionMs]); nothing more is sent. The person may show a new code. */
+        data object Expired : State
+    }
+
+    /** The cap passed: [run] ends quietly. */
+    private class Over : Exception()
+
+    private var deadline = Long.MAX_VALUE
+
+    private fun checkDeadline() {
+        if (elapsedMs() >= deadline) throw Over()
     }
 
     class Joined(val root: ByteArray, val token: String, val accountEmail: String) {
@@ -96,7 +114,18 @@ class NewDeviceDriver(
         confirmed.complete(Unit)
     }
 
-    suspend fun run(): Joined {
+    /** The root and token, or null when the session ran out ([State.Expired] was shown). */
+    suspend fun run(): Joined? {
+        deadline = elapsedMs() + sessionMs
+        return try {
+            session()
+        } catch (e: Over) {
+            onState(State.Expired)
+            null
+        }
+    }
+
+    private suspend fun session(): Joined {
         onState(State.Starting)
         var machine = NewDevicePairing()
         var created = api.pairCreate(machine.pub, name, null)
@@ -105,9 +134,11 @@ class NewDeviceDriver(
         var pendingReady: ByteArray? = null
         var email: String? = null
         var expired = false
+        fun shown() = State.ShowCode(PairQr.display(created.code), PairQr.build(created.id, created.code, machine.pub), claimed)
         try {
             // until both sides show digits
             while (true) {
+                checkDeadline()
                 if (expired || CodeRotation.due(createdAt, elapsedMs(), claimed)) {
                     expired = false
                     val next = NewDevicePairing()
@@ -117,13 +148,16 @@ class NewDeviceDriver(
                     created = c
                     createdAt = elapsedMs()
                 }
-                if (!claimed) onState(State.ShowCode(PairQr.display(created.code), PairQr.build(created.id, created.code, machine.pub)))
+                onState(shown())
                 val p = poll(created, claimed)
                 if (p == null) {
                     expired = true // expired before a claim: a new code right away
                     continue
                 } else {
-                    if (p.claimerCommit != null) claimed = true
+                    if (p.claimerCommit != null && !claimed) {
+                        claimed = true
+                        onState(shown()) // no longer "changes every 30 seconds"
+                    }
                     val action = machine.onPoll(NewView(p.claimerCommit, raw32(p.claimerPub, "key"), p.accountEmail, raw32(p.nonce, "nonce")))
                     if (action is NewDevicePairing.Action.SendReady) pendingReady = action.nonce
                     pendingReady?.let { n -> if (sendReady(created, n)) pendingReady = null }
@@ -139,10 +173,12 @@ class NewDeviceDriver(
                 }
                 delay(pollMs)
             }
-            confirmed.await()
+            confirmed.await() // no calls while the person compares the digits
             machine.confirm()
+            deadline = elapsedMs() + sessionMs
             onState(State.Collecting)
             while (true) {
+                checkDeadline()
                 val p = poll(created, true) ?: throw PairingFailed("expired")
                 machine.onPoll(NewView(p.claimerCommit, raw32(p.claimerPub, "key"), p.accountEmail, raw32(p.nonce, "nonce")))
                 (machine.state as? NewDevicePairing.State.Aborted)?.let { throw PairingFailed(it.reason) }
@@ -163,6 +199,7 @@ class NewDeviceDriver(
     /** A new code to replace [replaces]; a network blip is retried (the old code stays up meanwhile). */
     private suspend fun create(pub: ByteArray, replaces: Pair<String, String>): PairCreated {
         while (true) {
+            checkDeadline()
             try {
                 return api.pairCreate(pub, name, replaces)
             } catch (e: ApiError) {
@@ -175,6 +212,7 @@ class NewDeviceDriver(
     /** One poll. Null for an expired pairing before any claim (the caller rotates); a network blip is retried. */
     private suspend fun poll(c: PairCreated, claimed: Boolean): com.onelifestack.android.net.PairPoll? {
         while (true) {
+            checkDeadline()
             try {
                 return api.pairPoll(c.id, c.secret)
             } catch (e: ApiError) {
@@ -185,6 +223,11 @@ class NewDeviceDriver(
                 }
             }
         }
+    }
+
+    companion object {
+        /** A session's cap: a code nobody claims, or a join that never arrives, stops talking to the server. */
+        const val SESSION_MS = 10 * 60_000L
     }
 
     /** True once the server has it (an `already_ready` answer means an earlier try arrived). */

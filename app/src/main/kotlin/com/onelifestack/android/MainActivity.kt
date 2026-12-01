@@ -37,4 +37,15 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // A pairing code stops rotating and polling in the background and comes back fresh (AppController.onStop).
+    override fun onStart() {
+        super.onStart()
+        model.onStart()
+    }
+
+    override fun onStop() {
+        model.onStop(changingConfigurations = isChangingConfigurations)
+        super.onStop()
+    }
 }

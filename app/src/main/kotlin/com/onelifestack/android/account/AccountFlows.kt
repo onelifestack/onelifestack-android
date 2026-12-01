@@ -17,6 +17,12 @@ class FlowError(val code: String, message: String) : Exception(message) {
 /** [FlowError] code: another device set the account up while this one was showing its new words. */
 const val ACCOUNT_CHANGED = "account_changed"
 
+/** [FlowError] code: a new account's words were not checked yet. */
+const val WORDS_PENDING = "words_pending"
+
+/** [FlowError] code: a pairing would replace the account already on this phone. */
+const val ACCOUNT_ON_PHONE = "account_on_phone"
+
 /** What the account check write did (web `writeAccountCheck`). */
 enum class CheckResult { WRITTEN, PRESENT, MISMATCH }
 
@@ -65,7 +71,7 @@ class AccountFlows(
 
     /** The new account whose words were not checked yet, if this phone holds one. */
     fun pendingAccount(): NewAccount? {
-        if (secrets.get(Secrets.WORDS_PENDING) == null) return null
+        if (!wordsPending()) return null
         val a = StoredAccount.load(secrets) ?: return null
         return NewAccount(a.token ?: return null, User(a.userId ?: return null, a.email.orEmpty()), a.root)
     }
@@ -89,9 +95,9 @@ class AccountFlows(
     }
 
     /**
-     * A first device's root may write the check only while the account is still empty (owner ruling): no check, and
-     * no device but possibly this phone's own. Both are read now, not from an earlier snapshot. A check another root
-     * wrote is `bad_words`; another device without a check is `no_account_check`.
+     * A new account's fresh root may write the check only while the account is still empty: no check, and no device
+     * but possibly this phone's own. Both are read now, not from an earlier snapshot. A check another root wrote is
+     * `bad_words`; another device without a check is `no_account_check`.
      */
     private suspend fun writeCheckAsFirst(token: String, root: ByteArray): CheckResult {
         val others = api.listDevices(token).count { !it.current }
@@ -138,16 +144,17 @@ class AccountFlows(
     }
 
     /**
-     * Typed words, under the owner's rule R-P3-6 ([WordsRule]). Refused words throw [FlowError] (`bad_words` or
-     * `no_account_check`) and store nothing; the sign-in stays open for another try ([abandon] ends it).
+     * Typed words ([WordsRule]): kept only when they open the account check, which they never write. Refused words
+     * throw [FlowError] (`bad_words` or `no_account_check`) and store nothing; the sign-in stays open for another try
+     * ([abandon] ends it).
      */
-    suspend fun acceptWords(s: PasswordSignIn, words: String, list: WordList): CheckResult? {
+    suspend fun acceptWords(s: PasswordSignIn, words: String, list: WordList) {
         val root = try {
             list.toRoot(words)
         } catch (e: BadWords) {
             throw FlowError(WordsRule.BAD_WORDS, "Those words aren't right. Check each word and try again.")
         }
-        return when (val d = WordsRule.decide(root, s.otherDevices, s.check)) {
+        when (val d = WordsRule.decide(root, s.check)) {
             is WordsRule.Decision.Refused -> throw FlowError(
                 d.code,
                 if (d.code == WordsRule.NO_ACCOUNT_CHECK) {
@@ -156,17 +163,9 @@ class AccountFlows(
                     "These words belong to another account, or a word is wrong."
                 },
             )
-            WordsRule.Decision.FirstDevice -> {
-                // The empty-account snapshot may be stale: claim the account (re-read) before keeping anything.
-                val r = writeCheckAsFirst(s.reply.token, root)
-                keep(root, s.reply.token, s.reply.user)
-                ensureRegistered(s.reply.token, s.reply.user.id)
-                r
-            }
             WordsRule.Decision.Verified -> {
                 keep(root, s.reply.token, s.reply.user)
                 ensureRegistered(s.reply.token, s.reply.user.id)
-                null
             }
         }
     }
@@ -175,8 +174,8 @@ class AccountFlows(
     fun isEmpty(s: PasswordSignIn) = s.otherDevices == 0 && s.check == ServerCheck.None
 
     /**
-     * An empty account whose person has no words (a sign-up cut off before its words were kept): fresh ones
-     * ([startFresh]). Typed words stay possible for an empty account too ([acceptWords], first device).
+     * An empty account (a sign-up cut off before its words were kept): fresh words ([startFresh]), the only way in,
+     * since typed words need a check to open (ruling 2).
      */
     fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
 
@@ -192,15 +191,35 @@ class AccountFlows(
             throw FlowError("other_account", "That's a different account from the one on this phone.")
         }
         secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
-        ensureRegistered(t.token, t.user.id)
+        // unchecked words: the quiz claims the account and registers this phone ([finish]), not a sign-in
+        if (!wordsPending()) ensureRegistered(t.token, t.user.id)
+    }
+
+    /** A new account whose words were not checked yet is on this phone ([startFresh]). */
+    fun wordsPending(): Boolean = secrets.get(Secrets.WORDS_PENDING) != null
+
+    /**
+     * The root to send a device being added. Refused while this phone's words are unchecked: the account isn't
+     * claimed yet, and another device must not join a root whose words nobody has confirmed.
+     */
+    fun rootToShare(): ByteArray {
+        if (wordsPending()) throw FlowError(WORDS_PENDING, "Finish checking your recovery words before adding another device.")
+        return StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "This phone has no account to share.")
     }
 
     // ---- Joined by pairing ------------------------------------------------------------------------------------------
 
-    /** The root and token the claimer sent: trusted (it came from a device of the account), so it may write the check. */
+    /** An account (a root) is already kept on this phone; a new pairing must resume it, never wipe it. */
+    fun hasStoredRoot(): Boolean = secrets.get(Secrets.ROOT) != null
+
+    /**
+     * The root and token the claimer sent: trusted (it came from a device of the account), so it may write the check.
+     * Refused ([FlowError] `account_on_phone`) while another root is stored: that one is resumed instead.
+     */
     suspend fun joinedByPairing(root: ByteArray, token: String, email: String): CheckResult {
+        if (hasStoredRoot()) throw FlowError(ACCOUNT_ON_PHONE, "This phone already has an account.")
         // The token is minted once: keep it with the root before any other call can fail.
-        secrets.clear()
+        secrets.clear() // leftovers without a root (an old device id or keys)
         secrets.putAll(mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
         val user = api.me(token)
         keep(root, token, user.copy(email = user.email.ifEmpty { email }))

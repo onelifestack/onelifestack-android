@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
@@ -56,7 +57,7 @@ fun AppScreens(model: AppController, screen: Screen) {
     BackHandler(enabled = Nav.back(screen, "") != Nav.Back.Exit) { model.back() }
     SecureWhile(screen.secret)
     when (screen) {
-        Screen.Loading -> Page { CircularProgressIndicator() }
+        Screen.Loading -> Page { Busy() }
         Screen.StartFailed -> Page {
             Title("Something went wrong")
             Body("This phone couldn't read its saved sign-in just now. Nothing was removed.")
@@ -84,11 +85,18 @@ fun AppScreens(model: AppController, screen: Screen) {
         }
         is Screen.Quiz -> QuizForm(model, screen)
         is Screen.SignIn -> SignInForm(model, screen)
-        is Screen.EnterWords -> WordsForm(model, screen)
+        is Screen.EnterWords -> if (screen.takesTypedWords) WordsForm(model, screen) else NewWordsOnly(model, screen)
         is Screen.ShowCode -> ShowCode(model, screen)
+        Screen.Finishing -> Page {
+            // no Cancel: the account is being stored on this phone
+            Title("Finishing")
+            Body("Adding this phone to your account. This takes a moment.")
+            Busy()
+        }
         is Screen.Home -> Page {
             Title("You're signed in")
             Body("Signed in as ${screen.email}. Screen time arrives in the next update.")
+            screen.note?.let { Error(it) }
             Primary("Devices", onClick = model::goDevices)
         }
         is Screen.Devices -> Page {
@@ -96,7 +104,7 @@ fun AppScreens(model: AppController, screen: Screen) {
             screen.note?.let { Body(it) }
             screen.error?.let { Error(it) }
             when (val list = screen.list) {
-                null -> if (screen.error == null) CircularProgressIndicator()
+                null -> if (screen.error == null) Busy()
                 else -> list.forEach { d ->
                     Body(d.name + (if (d.current) " (this phone)" else "") + (if (!d.live) " · signed out" else ""))
                 }
@@ -124,7 +132,7 @@ fun AppScreens(model: AppController, screen: Screen) {
             Digits(screen.digits)
             screen.error?.let { Error(it) }
             if (screen.busy) {
-                CircularProgressIndicator()
+                Busy()
                 Body("If the new device already got the approval, it joins anyway; you can remove it in Devices.")
                 Secondary("Stop waiting", onClick = model::back)
             } else {
@@ -147,7 +155,7 @@ private fun CreateForm(model: AppController, s: Screen.Create) = Page {
     Field("Password (8 or more characters)", password, { password = it }, KeyboardType.Password, secret = true)
     Field("Invite code (if you have one)", invite, { invite = it })
     s.error?.let { Error(it) }
-    if (s.busy) CircularProgressIndicator() else {
+    if (s.busy) Busy() else {
         Primary("Create account", enabled = email.isNotBlank() && password.length >= 8 && name.isNotBlank()) {
             model.create(email, password, name, invite)
         }
@@ -165,7 +173,7 @@ private fun QuizForm(model: AppController, s: Screen.Quiz) = Page {
         Field("Word ${p + 1}", answers[i].value, { answers[i].value = it }, KeyboardType.Password)
     }
     s.error?.let { Error(it) }
-    if (s.busy) CircularProgressIndicator() else {
+    if (s.busy) Busy() else {
         Primary("Check", enabled = answers.all { it.value.isNotBlank() }) { model.checkQuiz(s, answers.map { it.value }) }
         Secondary("Show the words again") { model.showWordsAgain(s) }
     }
@@ -180,7 +188,7 @@ private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
     Field("Email", email, { email = it }, KeyboardType.Email)
     Field("Password", password, { password = it }, KeyboardType.Password, secret = true)
     s.error?.let { Error(it) }
-    if (s.busy) CircularProgressIndicator() else {
+    if (s.busy) Busy() else {
         Primary("Sign in", enabled = email.isNotBlank() && password.isNotEmpty()) { model.signIn(s.again, email, password) }
         if (s.again) {
             var confirming by rememberSaveable { mutableStateOf(false) }
@@ -211,14 +219,21 @@ private fun WordsForm(model: AppController, s: Screen.EnterWords) = Page {
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     )
     s.error?.let { Error(it) }
-    if (s.busy) CircularProgressIndicator() else {
+    if (s.busy) Busy() else {
         Primary("Continue", enabled = typed.isNotBlank()) { model.enterWords(s, typed) }
-        if (s.empty) {
-            Body("This account has no devices yet.")
-            Secondary("I don't have words yet: make new ones") { model.newWords(s) }
-        } else {
-            Secondary("Use another device instead") { model.back(); model.showCode() }
-        }
+        Secondary("Use another device instead") { model.back(); model.showCode() }
+    }
+}
+
+/** An empty account has no check for typed words to open (ruling 2): it can only get fresh ones. */
+@Composable
+private fun NewWordsOnly(model: AppController, s: Screen.EnterWords) = Page {
+    Title("Your recovery words")
+    Body("This account has no devices and no recovery words yet. Make your 12 words now; you'll write them down next.")
+    s.error?.let { Error(it) }
+    if (s.busy) Busy() else {
+        Primary("I don't have words yet: make new ones") { model.newWords(s) }
+        TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
     }
 }
 
@@ -231,7 +246,7 @@ private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
                 Error(s.error)
                 Primary("Start again", onClick = model::showCode)
             } else {
-                CircularProgressIndicator()
+                Busy()
             }
         }
         is NewDeviceDriver.State.ShowCode -> {
@@ -239,7 +254,12 @@ private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
             Body("On a device that's already signed in, open Devices and scan this code, or type it in.")
             Qr(st.qr)
             Text(st.code, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace)
-            Body("The code changes every 30 seconds.")
+            if (st.claimed) {
+                Body("Another device is using this code. Wait for the numbers.")
+                Busy()
+            } else {
+                Body("The code changes every 30 seconds.")
+            }
         }
         is NewDeviceDriver.State.Confirm -> {
             Title("Check the numbers")
@@ -249,10 +269,15 @@ private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
             Primary("They match", onClick = model::confirmJoin)
             Secondary("Cancel", onClick = model::back)
         }
+        NewDeviceDriver.State.Expired -> {
+            Title("Code expired")
+            Body("No device finished adding this phone in 10 minutes.")
+            Primary("Show a new code", onClick = model::showCode)
+        }
         NewDeviceDriver.State.Collecting -> {
             Title("Waiting for the other device")
             Body("Tap \"They match, add it\" on the other device.")
-            CircularProgressIndicator()
+            Busy()
         }
     }
     if (s.state !is NewDeviceDriver.State.Confirm) TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -267,7 +292,7 @@ private fun TypeCodeForm(model: AppController, s: Screen.TypeCode) = Page {
     s.error?.let { Error(it) }
     if (s.busy) {
         Body("Waiting for the new device…")
-        CircularProgressIndicator()
+        Busy()
         Secondary("Cancel", onClick = model::back)
     } else {
         Primary("Continue", enabled = code.isNotBlank()) { model.claimTyped(code) }
@@ -300,6 +325,10 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+/** The progress indicator, named for TalkBack. */
+@Composable
+private fun Busy() = CircularProgressIndicator(Modifier.semantics { contentDescription = "Working, please wait" })
 
 @Composable private fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
 

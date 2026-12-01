@@ -66,10 +66,14 @@ class ServerClock(private val elapsedMs: () -> Long) {
 
 /**
  * JSON over OkHttp, off the main thread (OkHttp's own threads), cancelled with the coroutine. No cookies are kept;
- * a bearer token or `X-Pair-Secret` is added only where a caller passes one.
+ * a bearer token or `X-Pair-Secret` is added only where a caller passes one. Redirects are never followed (a 3xx is
+ * an error, so a secret header is never replayed to another place), and a reply body over [MAX_BODY] is refused.
  */
-class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerClock) {
+class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
     private val base = baseUrl.trimEnd('/')
+
+    /** The client actually used: the caller's, with redirects off. */
+    val client: OkHttpClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     class Reply(val status: Int, val body: Any?, val headers: okhttp3.Headers) {
         fun obj(): JSONObject = body as? JSONObject ?: throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
@@ -96,7 +100,7 @@ class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerC
         try {
             return client.newCall(b.build()).await().use { r ->
                 clock.seen(r.header("Date"))
-                val text = r.body?.string().orEmpty() // a drop mid-body is an IOException too
+                val text = r.body?.let { readCapped(it, r.code) }.orEmpty() // a drop mid-body is an IOException too
                 val parsed = if (text.isBlank()) null else parse(text)
                 if (!r.isSuccessful) throw problem(r, parsed)
                 Reply(r.code, parsed, r.headers)
@@ -123,7 +127,17 @@ class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerC
     }
 
     companion object {
+        /** No answer of this API comes near it; anything bigger is refused, not buffered. */
+        const val MAX_BODY = 1L shl 20
+
         private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /** UTF-8 text of at most [MAX_BODY] bytes; more is a `bad_reply`, never silently cut short. */
+        private fun readCapped(body: okhttp3.ResponseBody, status: Int): String {
+            val source = body.source()
+            if (source.request(MAX_BODY + 1)) throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
+            return source.buffer.readUtf8()
+        }
 
         private fun parse(text: String): Any? =
             try {

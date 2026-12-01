@@ -54,6 +54,18 @@ class NavTest {
         }
     }
 
+    /** Review 2 (phase 2c): the join is storing the account; Back must not leave it half done. */
+    @Test fun backStaysWhileAJoinIsFinishing() {
+        assertSame(Nav.Back.Stay, Nav.back(Screen.Finishing, "a@b.c"))
+    }
+
+    /** Ruling 2 (phase 2c): an empty account offers only fresh words, never a field for typed ones. */
+    @Test fun anEmptyAccountTakesNoTypedWords() {
+        val empty = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 0, ServerCheck.None)
+        assertTrue(!Screen.EnterWords(empty, empty = true).takesTypedWords)
+        assertTrue(Screen.EnterWords(signIn, empty = false).takesTypedWords)
+    }
+
     @Test fun messagesArePlainWords() {
         assertEquals("That email and password don't match.", Nav.message(ApiError(401, "bad_credentials", "x"), false))
         assertEquals("Too many tries. Wait 30 seconds and try again.", Nav.message(ApiError(429, "rate_limited", "x", 30), false))

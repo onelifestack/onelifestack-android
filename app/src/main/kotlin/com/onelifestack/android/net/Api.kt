@@ -101,8 +101,10 @@ class OlsApi(private val http: Http) : ServerApi {
         // The register call also opened a browser-style session (a cookie we don't keep): end it, best effort.
         val session = registered.headers.values("Set-Cookie").firstOrNull { it.startsWith("ols_session=") }?.substringBefore(';')
         if (session != null) {
-            runCatching {
+            try {
                 http.send("POST", "/api/auth/logout", headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value; $session"))
+            } catch (e: ApiError) {
+                // best effort; a cancel is not caught, so it still cancels the sign-up
             }
         }
     }

@@ -47,29 +47,24 @@ object AccountCheck {
 }
 
 /**
- * Typed recovery words (owner's web ruling R-P3-6, which replaces the vendored README's "when none exists the words
- * are accepted"). Only a trusted root writes the account check: the first device (no devices, no check), a root
- * received by pairing, or words verified against an existing check.
+ * Typed recovery words (owner's ruling R-P3-6 as tightened in phase 2c, matching the web's `rootTrust.ts`: "words
+ * are refused outright while the account has no check"). Typed words are kept only when they open the account
+ * check; they never write it. Only trusted roots write the check: a new account's fresh words (after the quiz), or
+ * a root received by pairing. An empty account gets fresh words instead ([AccountFlows.freshForEmptyAccount]).
  */
 object WordsRule {
     sealed interface Decision {
-        /** The account is empty (no devices, no check): keep the root and write the check. */
-        data object FirstDevice : Decision
-
         /** The check opened under these words: keep the root; the check is already there. */
         data object Verified : Decision
 
-        /** `bad_words`: the check does not open; `no_account_check`: devices but no check, so nothing to verify. */
+        /** `bad_words`: the check does not open; `no_account_check`: no check (empty account or not), nothing to verify. */
         data class Refused(val code: String) : Decision
     }
 
-    /**
-     * [otherDevices] is the count from a successful `GET /api/devices`, read before this phone registers itself
-     * (or it would count itself). A failed request must not reach here.
-     */
-    fun decide(root: ByteArray, otherDevices: Int, check: ServerCheck): Decision = when (check) {
+    /** Devices don't matter any more (ruling 2): with no check, typed words are refused whatever the account holds. */
+    fun decide(root: ByteArray, check: ServerCheck): Decision = when (check) {
         is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) Decision.Verified else Decision.Refused(BAD_WORDS)
-        ServerCheck.None -> if (otherDevices == 0) Decision.FirstDevice else Decision.Refused(NO_ACCOUNT_CHECK)
+        ServerCheck.None -> Decision.Refused(NO_ACCOUNT_CHECK)
     }
 
     const val BAD_WORDS = "bad_words"

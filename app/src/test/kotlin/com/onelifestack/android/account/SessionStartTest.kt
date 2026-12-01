@@ -20,7 +20,13 @@ class MemorySecrets : Secrets {
         values.forEach { (k, v) -> this.values[k] = v.copyOf() }
     }
 
-    override fun remove(vararg names: String) { names.forEach { values.remove(it) } }
+    /** A failed `commit()` on remove (SecretStore throws then). */
+    var removeFails = false
+
+    override fun remove(vararg names: String) {
+        if (removeFails) throw IllegalStateException("commit failed")
+        names.forEach { values.remove(it) }
+    }
 
     override fun clear() {
         values.clear()

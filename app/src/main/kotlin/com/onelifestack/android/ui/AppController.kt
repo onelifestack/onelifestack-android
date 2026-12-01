@@ -2,6 +2,8 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.ACCOUNT_CHANGED
 import com.onelifestack.android.account.AccountFlows
+import com.onelifestack.android.account.CheckResult
+import com.onelifestack.android.account.WORDS_PENDING
 import com.onelifestack.android.account.FlowError
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.SecretsLost
@@ -19,9 +21,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 
 /**
@@ -48,7 +52,7 @@ class AppController(
     @Volatile private var email = ""
 
     private var job: Job? = null
-    private var newDevice: NewDeviceDriver? = null
+    @Volatile private var newDevice: NewDeviceDriver? = null
     private var claimer: ClaimerDriver? = null
 
     /** Reads the stored sign-in; a failure that isn't a lost key wipes nothing and offers "Try again". */
@@ -73,10 +77,18 @@ class AppController(
         }
     }
 
-    /** Finishes what an interrupted run left (registration, the account check); quiet unless it says unlinked. */
+    /**
+     * Finishes what an interrupted run left (registration, the account check). Quiet, except an unlinked phone (back
+     * to Welcome) and a check this phone's key doesn't open, which Home then says plainly.
+     */
     private fun resumeInBackground(a: StoredAccount) {
         val token = a.token ?: return
-        io({ log("resume: $it", null) }) { flows.resume(token, a.userId) }
+        io({ log("resume: $it", null) }) {
+            if (flows.resume(token, a.userId) == CheckResult.MISMATCH) {
+                log("resume: the account check doesn't open under this phone's key", null)
+                (_screen.value as? Screen.Home)?.let { _screen.value = it.copy(note = KEY_MISMATCH) }
+            }
+        }
     }
 
     // ---- navigation ----
@@ -152,7 +164,9 @@ class AppController(
         io({ _screen.value = Screen.SignIn(again, email, error = it) }) {
             if (again) {
                 flows.signInAgain(email, password)
-                _screen.value = Screen.Home(this.email)
+                // a new account's words still unchecked: back to them, never Home (the quiz claims the account)
+                val pending = flows.pendingAccount()
+                _screen.value = if (pending != null) Screen.ShowWords(pending, words.toWords(pending.root)) else Screen.Home(this.email)
                 return@io
             }
             val s = flows.signIn(email, password)
@@ -171,20 +185,34 @@ class AppController(
 
     // ---- this phone joins by showing a code ----
 
+    /**
+     * Shows a code for another device to scan. An account already on this phone is resumed instead (a pairing would
+     * have to wipe it). Once the root and token arrive, [Screen.Finishing] stores them; Back, leaving the app and
+     * [cancelJobs] can't stop that step half way.
+     */
     fun showCode() {
+        if (_screen.value == Screen.Finishing) return
         cancelJobs()
-        val d = NewDeviceDriver(api, name, elapsedMs) { st -> _screen.value = Screen.ShowCode(st) }
-        newDevice = d
         _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting)
         job = io({ _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting, error = it) }) {
-            val joined = d.run()
+            if (flows.hasStoredRoot()) {
+                _screen.value = start()
+                return@io
+            }
+            val d = NewDeviceDriver(api, name, elapsedMs) { st -> _screen.value = Screen.ShowCode(st) }
+            newDevice = d
+            val joined = d.run() ?: return@io // expired: the screen says so
+            newDevice = null
             email = joined.accountEmail
-            try {
-                flows.joinedByPairing(joined.root, joined.token, joined.accountEmail)
-            } catch (e: ApiError) {
-                // the root and token are already stored (the token is minted once): finish on the next start
-                if (e.status != 0 && e.status < 500) throw e
-                log("join finishes later: ${e.code}", null)
+            _screen.value = Screen.Finishing
+            withContext(NonCancellable) {
+                try {
+                    flows.joinedByPairing(joined.root, joined.token, joined.accountEmail)
+                } catch (e: ApiError) {
+                    // the root and token are already stored (the token is minted once): finish on the next start
+                    if (e.status != 0 && e.status < 500) throw e
+                    log("join finishes later: ${e.code}", null)
+                }
             }
             _screen.value = Screen.Home(email)
         }
@@ -233,6 +261,8 @@ class AppController(
     private fun claim(code: String, newPub: ByteArray?, id: String?, onError: (String) -> Unit) {
         cancelJobs()
         job = io(onError) {
+            // unchecked words can't be shared ([AccountFlows.rootToShare]): say so before the other device waits
+            if (flows.wordsPending()) throw FlowError(WORDS_PENDING, "Finish checking your recovery words before adding another device.")
             val token = secrets.getString(Secrets.TOKEN) ?: throw ApiError(401, "unauthorized", "You're signed out.")
             val c = ClaimerDriver(api, token, newPub, id)
             claimer = c
@@ -245,8 +275,7 @@ class AppController(
         val c = claimer ?: return
         _screen.value = s.copy(busy = true)
         job = io({ _screen.value = s.copy(error = it) }) { // Back cancels it, like the claim
-            val root = StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "This phone has no account to share.")
-            c.approve(root)
+            c.approve(flows.rootToShare()) // refused while the words are pending
             claimer = null
             _screen.value = Screen.Devices(note = "${s.deviceName.ifBlank { "The new device" }} was added. It finishes on its own screen.")
             loadDevices()
@@ -254,6 +283,31 @@ class AppController(
     }
 
     fun lostSeen() { _screen.value = Screen.Welcome() }
+
+    /** A code was showing when the app left the foreground; [onStart] shows a fresh one. */
+    @Volatile private var pairingStopped = false
+
+    /**
+     * The app left the foreground: a code that is showing (claimed or not) stops rotating and polling. A rotation
+     * ([changingConfigurations]) keeps it. Not stopped: comparing the digits (no calls), collecting the root (seconds,
+     * and the one-time token must not be lost mid-answer; the session cap ends it) and Finishing.
+     */
+    fun onStop(changingConfigurations: Boolean) {
+        if (changingConfigurations) return
+        val s = _screen.value as? Screen.ShowCode ?: return
+        val showing = s.error == null &&
+            (s.state is NewDeviceDriver.State.Starting || s.state is NewDeviceDriver.State.ShowCode)
+        if (!showing) return
+        cancelJobs()
+        pairingStopped = true
+        _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting) // no stale code in Recents
+    }
+
+    fun onStart() {
+        if (!pairingStopped) return
+        pairingStopped = false
+        if (_screen.value is Screen.ShowCode) showCode()
+    }
 
     fun clear() = cancelJobs()
 
@@ -287,12 +341,19 @@ class AppController(
         }
     }
 
+    private companion object {
+        const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
+            "what it saves. On another device, remove this phone in Devices, then add it again with " +
+            "\"Sign in with another device\"."
+    }
+
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)
 
     /** The server ended this sign-in: keep the root and device, ask for the password again. */
     private fun signedOut() {
         cancelJobs()
-        secrets.remove(Secrets.TOKEN)
+        // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
+        runCatching { secrets.remove(Secrets.TOKEN) }.onFailure { log("token not removed", it) }
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
     }
 }

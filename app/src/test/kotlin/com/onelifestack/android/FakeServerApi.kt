@@ -33,6 +33,7 @@ class FakeServerApi : ServerApi {
     val calls = mutableListOf<String>()
     val rebinds = mutableListOf<RebindBody>()
     var readyCalls = 0
+    var polls = 0
     var putChecks = 0
     var beforeRegister: (() -> Unit)? = null
     private var n = 0
@@ -112,6 +113,7 @@ class FakeServerApi : ServerApi {
     private fun mine(id: String, secret: String) = pairs[id]?.takeIf { it.secret == secret } ?: throw ApiError(404, "not_found", "no")
 
     override suspend fun pairPoll(id: String, secret: String): PairPoll {
+        polls++
         val p = mine(id, secret)
         if (p.collected) throw ApiError(410, "gone", "gone")
         val email = p.claimer?.let { t -> accounts.values.first { it.user.id == sessions[t] }.user.email }

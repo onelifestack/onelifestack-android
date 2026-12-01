@@ -56,14 +56,14 @@ class AccountFlowsTest {
         assertNull(flows().freshForEmptyAccount(withDevice))
     }
 
-    /** Review M2: the empty-account snapshot went stale (another device wrote its check): refuse, keep nothing. */
-    @Test fun firstDeviceWordsAreRefusedWhenAnotherRootWroteTheCheckMeanwhile() = runTest {
+    /** Ruling 2 (phase 2c): an empty-account snapshot never lets typed words in, stale or not. */
+    @Test fun wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         a.check = AccountCheck.seal(ByteArray(16) { 9 })
         val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
-        assertEquals("bad_words", (e as FlowError).code)
+        assertEquals("no_account_check", (e as FlowError).code)
         assertTrue(secrets.values.isEmpty())
         assertTrue(server.devices.isEmpty())
     }
@@ -154,13 +154,48 @@ class AccountFlowsTest {
         assertEquals(server.devices.single().id, secrets.getString(Secrets.DEVICE_ID))
     }
 
-    /** The owner's rule: typed words on an empty account are a first device (trusted), alongside fresh words. */
-    @Test fun anEmptyAccountTakesTypedWordsToo() = runTest {
+    /** Ruling 2 (phase 2c), like the web: no check, no typed words, empty account included. Fresh words only. */
+    @Test fun anEmptyAccountRefusesTypedWordsAndStoresNothing() = runTest {
         server.addAccount("a@b.c")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         assertTrue(f.isEmpty(s))
-        assertEquals(CheckResult.WRITTEN, f.acceptWords(s, english.toWords(root).joinToString(" "), english))
+        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        assertEquals("no_account_check", (e as FlowError).code)
+        assertTrue(secrets.values.isEmpty())
+        assertEquals(0, server.putChecks)
+        assertTrue(server.devices.isEmpty())
+    }
+
+    /** Review 3 (phase 2c): a new account whose words were not checked yet has no root to give away. */
+    @Test fun noRootIsSharedWhileTheWordsArePending() = runTest {
+        val f = flows()
+        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        assertEquals("words_pending", (runCatching { f.rootToShare() }.exceptionOrNull() as FlowError).code)
+        f.finish(acc)
+        assertArrayEquals(root, f.rootToShare())
+    }
+
+    /** Review 3: signing in again with the words still unchecked registers nothing; the quiz does that. */
+    @Test fun signingInAgainWithPendingWordsRegistersNoDevice() = runTest {
+        val f = flows()
+        f.createAccount("a@b.c", "pw", "A", null)
+        secrets.remove(Secrets.TOKEN) // a 401 before the quiz
+        f.signInAgain("a@b.c", "pw")
+        assertTrue(server.devices.isEmpty())
+        assertNotNull(f.pendingAccount())
+    }
+
+    /** Review 2 (phase 2c): a new pairing never wipes an account already on this phone. */
+    @Test fun aPairingJoinRefusesToWipeAStoredAccount() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.sessions["paired"] = a.user.id
+        secrets.putAll(mapOf(Secrets.ROOT to ByteArray(16) { 3 }, Secrets.TOKEN to "old".encodeToByteArray()))
+        val e = runCatching { flows().joinedByPairing(root, "paired", "a@b.c") }.exceptionOrNull()
+        assertEquals("account_on_phone", (e as FlowError).code)
+        assertArrayEquals(ByteArray(16) { 3 }, secrets.get(Secrets.ROOT))
+        assertEquals("old", secrets.getString(Secrets.TOKEN))
+        assertEquals(0, secrets.cleared)
     }
 
     /** Review fix (a), end to end: an account with devices but no check refuses typed words and stores nothing. */
@@ -182,20 +217,12 @@ class AccountFlowsTest {
         assertEquals(listOf(s.reply.token), server.ended)
     }
 
-    @Test fun theFirstDeviceOfAnEmptyAccountKeepsTheWordsAndWritesTheCheck() = runTest {
-        server.addAccount("a@b.c")
-        val f = flows()
-        val result = f.acceptWords(f.signIn("a@b.c", "pw"), english.toWords(root).joinToString(" "), english)
-        assertEquals(CheckResult.WRITTEN, result)
-        assertArrayEquals(root, secrets.get(Secrets.ROOT))
-    }
-
     @Test fun verifiedWordsAreKeptButNeverWriteTheCheck() = runTest {
         val a = server.addAccount("a@b.c")
         a.check = AccountCheck.seal(root)
         server.devices += FakeServerApi.Device("old", a.user.id, "B", "S", "elsewhere")
         val f = flows()
-        assertNull(f.acceptWords(f.signIn("a@b.c", "pw"), english.toWords(root).joinToString("\n"), english))
+        f.acceptWords(f.signIn("a@b.c", "pw"), english.toWords(root).joinToString("\n"), english)
         assertEquals(0, server.putChecks)
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
     }
@@ -275,7 +302,8 @@ class AccountFlowsTest {
         assertNull(secrets.getString(Secrets.TOKEN))
     }
 
+    /** The first device of an empty account, the only way under ruling 2: fresh words, checked, then finish. */
     private suspend fun AccountFlows.finishFirst() {
-        acceptWords(signIn("a@b.c", "pw"), english.toWords(root).joinToString(" "), english)
+        finish(freshForEmptyAccount(signIn("a@b.c", "pw"))!!)
     }
 }
