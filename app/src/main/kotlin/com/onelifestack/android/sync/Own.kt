@@ -90,15 +90,16 @@ object Own {
     }
 
     /**
-     * A label for an app stored under its package name. Only a made-up record of this phone changes, and it stays
-     * made up (the counter moves on), so it still never beats a real record; a real record is left as it is.
+     * A label for an app stored under its package name. Only a made-up record of this phone changes, and it keeps the
+     * lowest stamp `0000000000000-0000-<deviceId>` exactly as the web writes every made-up record (#16 review minor 3):
+     * still made up, so it never beats a real record. A device that already took the unlabelled one keeps it (an equal
+     * stamp is ignored) until a real record arrives; a real record is left as it is.
      */
     fun appLabel(db: SyncDb, self: String, appId: String, name: String) {
         val cur = db.app(appId) ?: return
         if (cur.name != appId || name == appId) return
-        val n = counterOfMadeUp(cur.hlc) ?: return
-        if (!cur.hlc!!.endsWith("-$self") || n >= 9999) return
-        val r = cur.copy(name = name, hlc = madeUpHlc(self, n + 1))
+        if (counterOfMadeUp(cur.hlc) == null || !cur.hlc!!.endsWith("-$self")) return
+        val r = cur.copy(name = name, hlc = madeUpHlc(self))
         db.putApp(r)
         db.queue(appChange(r, r.hlc!!))
     }
