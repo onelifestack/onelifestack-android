@@ -2,15 +2,18 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.ACCOUNT_CHANGED
 import com.onelifestack.android.account.AccountFlows
+import com.onelifestack.android.account.CODE_PENDING
+import com.onelifestack.android.account.CODE_PENDING_TEXT
 import com.onelifestack.android.account.CheckResult
-import com.onelifestack.android.account.WORDS_PENDING
+import com.onelifestack.android.account.CodeConfirm
+import com.onelifestack.android.account.CodeRule
 import com.onelifestack.android.account.FlowError
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.SecretsLost
 import com.onelifestack.android.account.Session
 import com.onelifestack.android.account.StoredAccount
-import com.onelifestack.android.account.WordList
-import com.onelifestack.android.account.WordQuiz
+import com.onelifestack.android.contract.BadCode
+import com.onelifestack.android.contract.RecoveryFile
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.usage.Today
@@ -29,7 +32,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.security.SecureRandom
 
 /**
  * What every screen does, as pure Kotlin over [ServerApi] and [Secrets], so the JVM tests drive it with the fake
@@ -39,7 +41,6 @@ class AppController(
     private val api: ServerApi,
     private val secrets: Secrets,
     private val name: String,
-    wordList: () -> WordList,
     private val elapsedMs: () -> Long,
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
@@ -63,8 +64,6 @@ class AppController(
         suspend fun sync(): SyncRunner.Outcome = SyncRunner.Outcome.NotReady
     }
 
-    private val words by lazy(wordList)
-
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
     val screen: StateFlow<Screen> = _screen
 
@@ -83,8 +82,31 @@ class AppController(
     /** Where every route to Home goes: the onboarding step while it isn't done, else Home. */
     private fun home(): Screen {
         val s = step
-        if (s != null && s != Onboarding.Step.DONE) return Screen.Onboard(s, name = suggestedName)
+        if (s != null && s != Onboarding.Step.DONE) return onboard(s)
         return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet)
+    }
+
+    /** How this phone's onboarding began (cached off the main thread with [step]). */
+    @Volatile private var path = Onboarding.Path.ACCOUNT
+
+    /**
+     * Onboarding step [s] as a screen. Every step after the first has Back; a new account's name step counts its
+     * recovery code as the step before (Back shows the same code), a QR or code join's name step is the first.
+     */
+    private fun onboard(s: Onboarding.Step, note: String? = null) = Screen.Onboard(
+        s, name = suggestedName, note = note,
+        canGoBack = s != Onboarding.Step.NAME || path == Onboarding.Path.ACCOUNT,
+        picked = if (s == Onboarding.Step.STARTERS) picks else null,
+    )
+
+    /**
+     * The starters picked on this phone (null: none yet, so the defaults), kept so the step shows them again when
+     * Back or a later pass returns to it. Read from the database off the main thread ([loadPicks]).
+     */
+    @Volatile private var picks: Set<String>? = null
+
+    private fun loadPicks() {
+        picks = runCatching { onboarding?.chosenStarters() }.onFailure { log("starters not read", it) }.getOrNull()
     }
 
     @Volatile private var readFailed = false
@@ -98,6 +120,8 @@ class AppController(
         var s = o.begin(path)
         // back on the Usage Access step after the process died in settings: the grant may already be there
         if (s == Onboarding.Step.USAGE && screenTime?.hasAccess() == true) s = o.usageDone()
+        this.path = o.path()
+        if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
         step = s
         suggestedName = o.deviceName() ?: name
     }
@@ -105,6 +129,8 @@ class AppController(
     /** The account left this phone: its onboarding and screen-time view go with it. */
     private fun accountGone() {
         step = null
+        path = Onboarding.Path.ACCOUNT
+        picks = null
         today = null
         usageOff = false
         readFailed = false
@@ -131,7 +157,7 @@ class AppController(
             email = s.account.email.orEmpty()
             val pending = flows.pendingAccount()
             if (pending != null) {
-                Screen.ShowWords(pending, words.toWords(pending.root))
+                Screen.ShowRecovery(pending)
             } else {
                 // signed in with no onboarding record (an install from before it existed): onboard as a new account
                 beginOnboarding(Onboarding.Path.ACCOUNT)
@@ -241,12 +267,13 @@ class AppController(
     fun onboardName(typed: String) {
         val o = onboarding ?: return
         val n = typed.trim()
+        val here = onboard(Onboarding.Step.NAME)
         if (n.isEmpty() || n.length > Onboarding.MAX_NAME) {
-            _screen.value = Screen.Onboard(Onboarding.Step.NAME, typed, note = "Give this phone a name of 1 to ${Onboarding.MAX_NAME} characters.")
+            _screen.value = here.copy(name = typed, note = "Give this phone a name of 1 to ${Onboarding.MAX_NAME} characters.")
             return
         }
-        _screen.value = Screen.Onboard(Onboarding.Step.NAME, n, busy = true)
-        io({ _screen.value = Screen.Onboard(Onboarding.Step.NAME, n, note = it) }) {
+        _screen.value = here.copy(name = n, busy = true)
+        io({ _screen.value = here.copy(name = n, note = it) }) {
             val next = o.named(n)
             suggestedName = n
             onboardStep(next)
@@ -264,7 +291,7 @@ class AppController(
             if (screenTime?.hasAccess() == true) {
                 onboardStep(o.usageDone())
             } else if (step == Onboarding.Step.USAGE && !quiet) {
-                _screen.value = Screen.Onboard(Onboarding.Step.USAGE, suggestedName, note = USAGE_NOT_ON)
+                _screen.value = onboard(Onboarding.Step.USAGE, note = USAGE_NOT_ON)
             }
         }
     }
@@ -294,7 +321,11 @@ class AppController(
 
     fun startersChosen(on: Set<String>) {
         val o = onboarding ?: return
-        io { onboardStep(o.startersChosen(on)) }
+        io {
+            val next = o.startersChosen(on)
+            picks = on
+            onboardStep(next)
+        }
     }
 
     /** [addDevices]: then straight to Devices to show or scan a code. */
@@ -316,23 +347,65 @@ class AppController(
     // ---- navigation ----
 
     fun back() {
-        val b = Nav.back(_screen.value, email) as? Nav.Back.To ?: return
-        cancelJobs()
-        b.abandon?.let { s -> io { flows.abandon(s) } }
-        _screen.value = if (b.screen is Screen.Home) home() else b.screen
-        if (b.screen is Screen.Home) refreshHome()
-    }
-
-    /** An empty account whose person has no words: make fresh ones instead. */
-    fun newWords(s: Screen.EnterWords) {
-        if (s.busy) return
-        // busy: one tap makes one root (Back waits), so the words shown are the root stored
-        _screen.value = Screen.EnterWords(s.signIn, s.empty, busy = true)
-        io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
-            val fresh = flows.freshForEmptyAccount(s.signIn) ?: throw FlowError("not_empty", "This account already has devices.")
-            _screen.value = Screen.ShowWords(fresh, words.toWords(fresh.root))
+        val current = _screen.value
+        when (val b = Nav.back(current, email)) {
+            Nav.Back.PreviousStep -> (current as? Screen.Onboard)?.let(::onboardBack)
+            is Nav.Back.To -> {
+                cancelJobs()
+                b.abandon?.let { s -> io { flows.abandon(s) } }
+                _screen.value = if (b.screen is Screen.Home) home() else b.screen
+                if (b.screen is Screen.Home) refreshHome()
+            }
+            Nav.Back.Stay, Nav.Back.Exit -> Unit
         }
     }
+
+    /**
+     * Back from an onboarding step (owner, 2026-12-01): the step before, with its entries (the name, the starters
+     * picked). A new account's name step goes back to the same recovery code, read from this phone: nothing is made
+     * again. Read off the main thread (the starters live in the database).
+     */
+    private fun onboardBack(s: Screen.Onboard) {
+        val o = onboarding ?: return
+        _screen.value = s.copy(busy = true) // one Back at a time
+        io({ _screen.value = s.copy(note = it) }) {
+            if (s.step == Onboarding.Step.NAME) {
+                val acc = flows.storedAccount() ?: throw FlowError("no_account", "This phone has no account.")
+                _screen.value = Screen.ShowRecovery(acc, confirmed = !flows.codePending())
+                return@io
+            }
+            val prev = o.back(s.step) ?: return@io
+            if (prev == Onboarding.Step.STARTERS) loadPicks()
+            step = prev
+            // access may already be on (Back from the next step): say so; the person goes on with "I turned it on"
+            val on = prev == Onboarding.Step.USAGE && screenTime?.hasAccess() == true
+            _screen.value = onboard(prev, note = if (on) USAGE_ON else null)
+        }
+    }
+
+    /** A new account's recovery code, shown again by Back after it was confirmed: on to onboarding's first step. */
+    fun recoveryKept(s: Screen.ShowRecovery) {
+        if (s.confirmed) {
+            _screen.value = home()
+            return
+        }
+        _screen.value = Screen.ConfirmRecovery(s.acc)
+    }
+
+    /** An empty account whose person has no code: make a fresh one instead. */
+    fun newCode(s: Screen.EnterRecovery) {
+        if (s.busy) return
+        // busy: one tap makes one root (Back waits), so the code shown is the root stored
+        _screen.value = Screen.EnterRecovery(s.signIn, s.empty, busy = true)
+        io({ _screen.value = Screen.EnterRecovery(s.signIn, s.empty, error = it) }) {
+            val fresh = flows.freshForEmptyAccount(s.signIn) ?: throw FlowError("not_empty", "This account already has devices.")
+            _screen.value = Screen.ShowRecovery(fresh)
+        }
+    }
+
+    /** The recovery file's name and text for [s] (the same layout as the web's), made on [today]. */
+    fun recoveryFile(s: Screen.ShowRecovery, today: java.time.LocalDate): Pair<String, String> =
+        RecoveryFile.name(s.code) to RecoveryFile.text(s.code, s.acc.user.email, today)
 
     /** A join is being stored: nothing may leave its screen or cancel it (a stale tap from the screen before). */
     private fun finishing() = _screen.value == Screen.Finishing
@@ -360,31 +433,53 @@ class AppController(
         io({ _screen.value = Screen.Create(error = it) }) {
             val acc = flows.createAccount(email, password, displayName, invite.ifBlank { null })
             this.email = acc.user.email
-            _screen.value = Screen.ShowWords(acc, words.toWords(acc.root))
+            _screen.value = Screen.ShowRecovery(acc)
         }
     }
 
-    fun wordsWritten(s: Screen.ShowWords) {
-        _screen.value = Screen.Quiz(s.acc, s.words, WordQuiz.pick(SecureRandom()))
-    }
-
-    fun showWordsAgain(s: Screen.Quiz) {
-        _screen.value = Screen.ShowWords(s.acc, s.words)
-    }
-
-    fun checkQuiz(s: Screen.Quiz, answers: List<String>) {
-        if (!s.quiz.check(s.words, answers)) {
-            _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, error = "That doesn't match. Look at your written words and try again.")
+    /** Confirm by typing the code's last group. A mismatch is said at once; no call is made for it. */
+    fun confirmTyped(s: Screen.ConfirmRecovery, typed: String) {
+        if (!CodeConfirm.lastGroupMatches(s.code, typed)) {
+            _screen.value = Screen.ConfirmRecovery(s.acc, typed, error = LAST_GROUP_WRONG)
             return
         }
-        _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, busy = true)
-        io({ _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, error = it) }) {
-            flows.finish(s.acc)
-            homeNote = null // a new account: its check was just written by this root
-            beginOnboarding(Onboarding.Path.ACCOUNT)
-            _screen.value = home()
-            refreshHome()
+        claimNewAccount(s, typed)
+    }
+
+    /**
+     * Confirm by picking the recovery file just saved: [read] gives its first bytes (at most 16 KB + 1, read here
+     * off the main thread). A file without this code is refused before any call.
+     */
+    fun confirmFile(s: Screen.ConfirmRecovery, read: () -> ByteArray) {
+        _screen.value = Screen.ConfirmRecovery(s.acc, s.typed, busy = true)
+        io({ _screen.value = Screen.ConfirmRecovery(s.acc, s.typed, error = it) }) {
+            val bytes = readFile(read)
+            if (!CodeConfirm.fileMatches(s.code, bytes)) throw FlowError(CodeRule.BAD_CODE, FILE_NOT_THIS_CODE)
+            claim(s)
         }
+    }
+
+    private fun claimNewAccount(s: Screen.ConfirmRecovery, typed: String) {
+        _screen.value = Screen.ConfirmRecovery(s.acc, typed, busy = true)
+        io({ _screen.value = Screen.ConfirmRecovery(s.acc, typed, error = it) }) { claim(s) }
+    }
+
+    /** The code was kept: claim the account with it (once), then onboarding. */
+    private suspend fun claim(s: Screen.ConfirmRecovery) {
+        if (flows.codePending()) flows.finish(s.acc)
+        homeNote = null // a new account: its check was just written by this root
+        beginOnboarding(Onboarding.Path.ACCOUNT)
+        _screen.value = home()
+        refreshHome()
+    }
+
+    /** A picked file's bytes; one that can't be read is said plainly (nothing else happens). */
+    private fun readFile(read: () -> ByteArray): ByteArray = try {
+        read()
+    } catch (e: java.io.IOException) {
+        throw FlowError("file_unreadable", FILE_UNREADABLE)
+    } catch (e: SecurityException) {
+        throw FlowError("file_unreadable", FILE_UNREADABLE)
     }
 
     // ---- sign in with email ----
@@ -394,30 +489,49 @@ class AppController(
         io({ _screen.value = Screen.SignIn(again, email, error = it) }) {
             if (again) {
                 flows.signInAgain(email, password)
-                // a new account's words still unchecked: back to them, never Home (the quiz claims the account)
+                // a new account's code still unconfirmed: back to it, never Home (the confirm step claims the account)
                 val pending = flows.pendingAccount()
                 if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
-                _screen.value = if (pending != null) Screen.ShowWords(pending, words.toWords(pending.root)) else home()
+                _screen.value = if (pending != null) Screen.ShowRecovery(pending) else home()
                 if (pending == null) refreshHome()
                 return@io
             }
             val s = flows.signIn(email, password)
             this.email = s.reply.user.email
-            _screen.value = Screen.EnterWords(s, empty = flows.isEmpty(s))
+            _screen.value = Screen.EnterRecovery(s, empty = flows.isEmpty(s))
         }
     }
 
-    fun enterWords(s: Screen.EnterWords, typed: String) {
-        _screen.value = Screen.EnterWords(s.signIn, s.empty, busy = true)
-        io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
-            flows.acceptWords(s.signIn, typed, words)
-            homeNote = null // the words opened the check
-            // joined an account that already exists (as the web: no starters, no sync step), so the account's own
-            // reminders, which arrive by sync, are never overwritten by fresh starter defaults
-            beginOnboarding(Onboarding.Path.PAIRED)
-            _screen.value = home()
-            refreshHome()
+    /** A typed recovery code. One that isn't a code is refused before any call ([AccountFlows.acceptCode]). */
+    fun enterCode(s: Screen.EnterRecovery, typed: String) {
+        _screen.value = Screen.EnterRecovery(s.signIn, s.empty, busy = true)
+        io({ _screen.value = Screen.EnterRecovery(s.signIn, s.empty, error = it) }) { openWithCode(s, typed) }
+    }
+
+    /**
+     * Open recovery file: [read] gives its first bytes (at most 16 KB + 1, read here off the main thread); the code
+     * is the file's first one whose check passes (the web's parse rules). No code in it: `bad_code`, no call.
+     */
+    fun enterCodeFile(s: Screen.EnterRecovery, read: () -> ByteArray) {
+        _screen.value = Screen.EnterRecovery(s.signIn, s.empty, busy = true)
+        io({ _screen.value = Screen.EnterRecovery(s.signIn, s.empty, error = it) }) {
+            val code = try {
+                RecoveryFile.codeFrom(readFile(read))
+            } catch (e: BadCode) {
+                throw FlowError(CodeRule.BAD_CODE, CodeRule.BAD_CODE_TEXT)
+            }
+            openWithCode(s, code)
         }
+    }
+
+    private suspend fun openWithCode(s: Screen.EnterRecovery, code: String) {
+        flows.acceptCode(s.signIn, code)
+        homeNote = null // the code opened the check
+        // joined an account that already exists (as the web: no starters, no sync step), so the account's own
+        // reminders, which arrive by sync, are never overwritten by fresh starter defaults
+        beginOnboarding(Onboarding.Path.PAIRED)
+        _screen.value = home()
+        refreshHome()
     }
 
     // ---- this phone joins by showing a code ----
@@ -477,7 +591,7 @@ class AppController(
         }
     }
 
-    fun useWordsInstead() {
+    fun useEmailInstead() {
         if (finishing()) return
         cancelJobs()
         _screen.value = Screen.SignIn(again = false)
@@ -521,8 +635,8 @@ class AppController(
     private fun claim(code: String, newPub: ByteArray?, id: String?, onError: (String) -> Unit) {
         cancelJobs()
         job = io(onError) {
-            // unchecked words can't be shared ([AccountFlows.rootToShare]): say so before the other device waits
-            if (flows.wordsPending()) throw FlowError(WORDS_PENDING, "Finish checking your recovery words before adding another device.")
+            // an unconfirmed code can't be shared ([AccountFlows.rootToShare]): say so before the other device waits
+            if (flows.codePending()) throw FlowError(CODE_PENDING, CODE_PENDING_TEXT)
             val token = secrets.getString(Secrets.TOKEN) ?: throw ApiError(401, "unauthorized", "You're signed out.")
             val c = ClaimerDriver(api, token, newPub, id)
             claimer = c
@@ -535,7 +649,7 @@ class AppController(
         val c = claimer ?: return
         _screen.value = s.copy(busy = true)
         job = io({ _screen.value = s.copy(error = it) }) { // Back cancels it, like the claim
-            c.approve(flows.rootToShare()) // refused while the words are pending
+            c.approve(flows.rootToShare()) // refused while the code is unconfirmed
             claimer = null
             _screen.value = Screen.Devices(note = "${s.deviceName.ifBlank { "The new device" }} was added. It finishes on its own screen.")
             loadDevices()
@@ -620,6 +734,10 @@ class AppController(
         const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
             "what it saves. Remove this phone from your account, then add it again with \"Sign in with another device\"."
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for OneLifeStack, or skip this for now."
+        const val USAGE_ON = "Usage Access is already on for OneLifeStack. Tap \"I turned it on\" to go on."
+        const val LAST_GROUP_WRONG = "That isn't the last group of your code. Check it and try again."
+        const val FILE_NOT_THIS_CODE = "That file doesn't hold this code. Pick the file you just saved."
+        const val FILE_UNREADABLE = "That file couldn't be opened. Pick it again, or type the code."
         const val UNLINKED = "This phone was removed from your account. Sign in again to add it back."
     }
 

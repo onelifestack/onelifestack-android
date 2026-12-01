@@ -2,10 +2,10 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.account.WordQuiz
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
+import com.onelifestack.android.onboarding.Onboarding.Step
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -13,7 +13,6 @@ import org.junit.Test
 
 class NavTest {
     private val acc = AccountFlows.NewAccount("t", User("u", "a@b.c"), ByteArray(16))
-    private val words = List(12) { "w$it" }
     private val signIn = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 1, ServerCheck.None)
 
     private fun target(s: Screen) = (Nav.back(s, "a@b.c") as Nav.Back.To).screen
@@ -22,8 +21,9 @@ class NavTest {
         for (s in listOf(
             Screen.Create(busy = true),
             Screen.SignIn(again = false, busy = true),
-            Screen.EnterWords(signIn, empty = false, busy = true),
-            Screen.Quiz(acc, words, WordQuiz.pick(java.util.Random(1)), busy = true),
+            Screen.EnterRecovery(signIn, empty = false, busy = true),
+            Screen.ConfirmRecovery(acc, busy = true),
+            Screen.Onboard(Step.USAGE, canGoBack = true, busy = true),
         )) {
             assertSame(s.toString(), Nav.Back.Stay, Nav.back(s, "a@b.c"))
         }
@@ -35,17 +35,36 @@ class NavTest {
         assertEquals(Screen.Home("a@b.c"), target(Screen.Scan()))
     }
 
-    @Test fun theNewAccountsWordsCannotBeLeftForAnotherScreenAndTheQuizGoesBackToThem() {
-        assertSame(Nav.Back.Exit, Nav.back(Screen.ShowWords(acc, words), "a@b.c"))
-        assertTrue(target(Screen.Quiz(acc, words, WordQuiz.pick(java.util.Random(1)))) is Screen.ShowWords)
+    /**
+     * The new account exists with this code only, so the code screen is the first step: it never goes back to Create
+     * (a second account, a second root). The confirm step goes back to the same account's code, its typing dropped.
+     * (Was "theNewAccountsWordsCannotBeLeft…AndTheQuizGoesBackToThem": the code replaced the words, owner 2026-12-01.)
+     */
+    @Test fun theNewAccountsCodeIsTheFirstStepAndTheConfirmStepGoesBackToTheSameCode() {
+        assertSame(Nav.Back.Exit, Nav.back(Screen.ShowRecovery(acc), "a@b.c"))
+        assertSame(Nav.Back.Exit, Nav.back(Screen.ShowRecovery(acc, confirmed = true), "a@b.c"))
+        val back = target(Screen.ConfirmRecovery(acc, typed = "9X4X")) as Screen.ShowRecovery
+        assertSame(acc, back.acc)
+        assertEquals(acc.code, back.code)
     }
 
-    @Test fun signInAgainNeedsTheExplicitExitAndLeavingWordsEndsTheSignIn() {
+    @Test fun signInAgainNeedsTheExplicitExitAndLeavingTheCodeStepEndsTheSignIn() {
         assertSame(Nav.Back.Exit, Nav.back(Screen.SignIn(again = true), "a@b.c"))
         assertSame(Nav.Back.Stay, Nav.back(Screen.SignIn(again = true, busy = true), "a@b.c"))
-        val b = Nav.back(Screen.EnterWords(signIn, empty = false), "a@b.c") as Nav.Back.To
+        val b = Nav.back(Screen.EnterRecovery(signIn, empty = false), "a@b.c") as Nav.Back.To
         assertSame(signIn, b.abandon)
         assertEquals(Screen.Welcome(), b.screen)
+    }
+
+    /**
+     * Owner, 2026-12-01: Back on every onboarding step after the first. (Was: Back on any onboarding step left the
+     * app.) The first step (a QR or code join's name) still leaves the app.
+     */
+    @Test fun everyOnboardingStepAfterTheFirstGoesBackOneStep() {
+        for (step in listOf(Step.NAME, Step.USAGE, Step.NOTIFICATIONS, Step.STARTERS, Step.SYNC)) {
+            assertSame(step.name, Nav.Back.PreviousStep, Nav.back(Screen.Onboard(step, canGoBack = true), "a@b.c"))
+        }
+        assertSame(Nav.Back.Exit, Nav.back(Screen.Onboard(Step.NAME, canGoBack = false), "a@b.c"))
     }
 
     @Test fun startScreensLeaveTheAppToTheSystem() {
@@ -59,20 +78,27 @@ class NavTest {
         assertSame(Nav.Back.Stay, Nav.back(Screen.Finishing, "a@b.c"))
     }
 
-    /** Ruling 2 (phase 2c): an empty account offers only fresh words, never a field for typed ones. */
-    @Test fun anEmptyAccountTakesNoTypedWords() {
+    /** Ruling 2 (phase 2c): an empty account offers only a fresh code, never a field for a typed one. */
+    @Test fun anEmptyAccountTakesNoTypedCode() {
         val empty = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 0, ServerCheck.None)
-        assertTrue(!Screen.EnterWords(empty, empty = true).takesTypedWords)
+        assertTrue(!Screen.EnterRecovery(empty, empty = true).takesTypedCode)
     }
 
-    /** Second review L4: with no check there is nothing for typed words to open, so no field; with one, there is. */
-    @Test fun onlyAnAccountWithACheckTakesTypedWords() {
-        assertTrue(!Screen.EnterWords(signIn, empty = false).takesTypedWords) // devices, no check
+    /** Second review L4: with no check there is nothing for a typed code to open, so no field; with one, there is. */
+    @Test fun onlyAnAccountWithACheckTakesATypedCode() {
+        assertTrue(!Screen.EnterRecovery(signIn, empty = false).takesTypedCode) // devices, no check
         val withCheck = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 1, ServerCheck.Blob("QUJD"))
-        assertTrue(Screen.EnterWords(withCheck, empty = false).takesTypedWords)
+        assertTrue(Screen.EnterRecovery(withCheck, empty = false).takesTypedCode)
     }
 
-    @Test fun messagesArePlainWords() {
+    @Test fun theScreensThatShowOrTakeTheCodeAreKeptOutOfScreenshots() {
+        assertTrue(Screen.ShowRecovery(acc).secret)
+        assertTrue(Screen.ConfirmRecovery(acc).secret)
+        assertTrue(Screen.EnterRecovery(signIn, empty = false).secret)
+        assertTrue(!Screen.Home("a@b.c").secret)
+    }
+
+    @Test fun messagesArePlain() {
         assertEquals("That email and password don't match.", Nav.message(ApiError(401, "bad_credentials", "x"), false))
         assertEquals("Too many tries. Wait 30 seconds and try again.", Nav.message(ApiError(429, "rate_limited", "x", 30), false))
         assertEquals("No device is showing that code.", Nav.message(ApiError(404, "not_found", "x"), onCodeScreen = true))

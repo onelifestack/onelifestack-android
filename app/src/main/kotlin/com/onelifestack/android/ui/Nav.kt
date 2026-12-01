@@ -2,7 +2,6 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.account.WordQuiz
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.pairing.NewDeviceDriver
@@ -16,14 +15,31 @@ sealed interface Screen {
     data object StartFailed : Screen
     data class Welcome(val note: String? = null) : Screen
     data class Create(val busy: Boolean = false, val error: String? = null) : Screen
-    class ShowWords(val acc: AccountFlows.NewAccount, val words: List<String>) : Screen
-    class Quiz(val acc: AccountFlows.NewAccount, val words: List<String>, val quiz: WordQuiz, val busy: Boolean = false, val error: String? = null) : Screen
+
+    /**
+     * A new account's recovery code, in 7 groups of 4, with Copy and Save recovery file. [confirmed]: shown again by
+     * Back from onboarding's first step (the account is already claimed): Continue goes back to onboarding, not to
+     * the confirm step, and nothing is made again.
+     */
+    class ShowRecovery(val acc: AccountFlows.NewAccount, val confirmed: Boolean = false, val note: String? = null) : Screen {
+        val code: String = acc.code
+    }
+
+    /** Type the code's last group, or pick the recovery file just saved. [typed] is kept across Back. */
+    class ConfirmRecovery(
+        val acc: AccountFlows.NewAccount,
+        val typed: String = "",
+        val busy: Boolean = false,
+        val error: String? = null,
+    ) : Screen {
+        val code: String = acc.code
+    }
     data class SignIn(val again: Boolean, val email: String = "", val busy: Boolean = false, val error: String? = null) : Screen
 
-    /** [empty]: the account has no devices and no check, so only "make new words" is offered (ruling 2). */
-    class EnterWords(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
-        /** Typed words need an account check to open (ruling 2): without one, the field could only ever fail. */
-        val takesTypedWords: Boolean get() = signIn.check is ServerCheck.Blob
+    /** [empty]: the account has no devices and no check, so only "make a new code" is offered (ruling 2). */
+    class EnterRecovery(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
+        /** A typed code needs an account check to open (ruling 2): without one, the field could only ever fail. */
+        val takesTypedCode: Boolean get() = signIn.check is ServerCheck.Blob
     }
     data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
 
@@ -46,20 +62,26 @@ sealed interface Screen {
         val notCountedYet: Boolean = false,
     ) : Screen
 
-    /** One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet". */
+    /**
+     * One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet".
+     * [canGoBack]: every step after the first shows Back (owner, 2026-12-01). [picked]: the starters chosen before,
+     * kept when Back returns to that step (null: none chosen yet, so the defaults).
+     */
     data class Onboard(
         val step: com.onelifestack.android.onboarding.Onboarding.Step,
         val name: String = "",
         val note: String? = null,
         val busy: Boolean = false,
+        val canGoBack: Boolean = false,
+        val picked: Set<String>? = null,
     ) : Screen
     data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
     data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
     data class Scan(val error: String? = null) : Screen
     data class Approve(val digits: String, val deviceName: String, val busy: Boolean = false, val error: String? = null) : Screen
 
-    /** Screens that show or take recovery words: kept out of screenshots and Recents. */
-    val secret: Boolean get() = this is ShowWords || this is Quiz || this is EnterWords
+    /** Screens that show or take the recovery code: kept out of screenshots and Recents. */
+    val secret: Boolean get() = this is ShowRecovery || this is ConfirmRecovery || this is EnterRecovery
 }
 
 /** Durations as Home writes them. */
@@ -85,6 +107,12 @@ object Nav {
 
         /** Cancel any running step, end [abandon]'s sign-in if set, and show [screen]. */
         class To(val screen: Screen, val abandon: AccountFlows.PasswordSignIn? = null) : Back
+
+        /**
+         * An onboarding step after the first: the step before it, with what was entered there (the controller reads
+         * it off the main thread). Never makes anything again: the first step goes back to the same recovery code.
+         */
+        data object PreviousStep : Back
     }
 
     fun back(s: Screen, email: String): Back = when (s) {
@@ -96,17 +124,23 @@ object Nav {
             s.again -> Back.Exit
             else -> Back.To(Screen.Welcome())
         }
-        is Screen.EnterWords -> if (s.busy) Back.Stay else Back.To(Screen.Welcome(), abandon = s.signIn)
-        is Screen.Quiz -> if (s.busy) Back.Stay else Back.To(Screen.ShowWords(s.acc, s.words))
-        // the account exists with these words only: the app may close, but never leave them for another screen
-        is Screen.ShowWords -> Back.Exit
+        is Screen.EnterRecovery -> if (s.busy) Back.Stay else Back.To(Screen.Welcome(), abandon = s.signIn)
+        // the same account and code: Back never makes a new root
+        is Screen.ConfirmRecovery -> if (s.busy) Back.Stay else Back.To(Screen.ShowRecovery(s.acc))
+        // the account exists with this code only, so this is the first step: the app may close, but going back to
+        // Create would mean a second account (spec: a step whose work can't be undone is the first step)
+        is Screen.ShowRecovery -> Back.Exit
         // a claim or an approve may be waiting on the other device: Back cancels it
         is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Back.To(Screen.Home(email))
         // a joined account is being stored: leaving now would leave it half kept
         Screen.Finishing -> Back.Stay
         is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
-        // onboarding resumes where it stopped: Back never skips a step, it leaves the app
-        is Screen.Onboard -> if (s.busy) Back.Stay else Back.Exit
+        // every step after the first goes back one step, entries kept; the first (a QR or code join's name) leaves the app
+        is Screen.Onboard -> when {
+            s.busy -> Back.Stay
+            s.canGoBack -> Back.PreviousStep
+            else -> Back.Exit
+        }
         is Screen.Home, is Screen.Loading, is Screen.Welcome, is Screen.StartFailed -> Back.Exit
     }
 

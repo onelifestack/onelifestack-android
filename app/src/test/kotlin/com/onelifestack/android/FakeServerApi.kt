@@ -13,6 +13,25 @@ import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
 
+/**
+ * Every call made through [api], whatever the method (a proxy over the whole [ServerApi], suspend functions included),
+ * so a test can show that a step made no network call at all.
+ */
+class CountingApi(private val target: ServerApi) {
+    var count = 0
+        private set
+    val api: ServerApi = java.lang.reflect.Proxy.newProxyInstance(
+        ServerApi::class.java.classLoader, arrayOf(ServerApi::class.java),
+    ) { _, method, args ->
+        if (method.declaringClass != Any::class.java) count++
+        try {
+            method.invoke(target, *(args ?: emptyArray()))
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            throw e.targetException
+        }
+    } as ServerApi
+}
+
 /** The docs/API.md server in memory, honest unless a test changes its fields. One account per email. */
 class FakeServerApi : ServerApi {
     var now: Long? = 1_764_547_200_000

@@ -1,22 +1,20 @@
 package com.onelifestack.android.account
 
 import com.onelifestack.android.contract.B64
+import com.onelifestack.android.contract.BadCode
+import com.onelifestack.android.contract.RecoveryCode
+import com.onelifestack.android.contract.RecoveryFile
 import com.onelifestack.android.contract.CannotOpen
 import com.onelifestack.android.contract.DataKey
 import com.onelifestack.android.contract.Ed25519Sig
 import com.onelifestack.android.contract.Sealed
-import java.security.MessageDigest
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
-import java.util.Random
-
-/** Typed recovery words that are malformed, fail the checksum, or do not open the account check. */
-class BadWords : Exception("bad_words")
 
 /**
  * What `GET /api/account/vault-check` said. Only a definite "there is none" is [None]; a failed request must not be
- * mapped here at all, or wrong words would be accepted.
+ * mapped here at all, or a wrong code would be accepted.
  */
 sealed interface ServerCheck {
     data object None : ServerCheck
@@ -34,7 +32,7 @@ object AccountCheck {
 
     /**
      * Whether [check] opens under the root's data key to exactly `ols-account-ok`. Never throws on server garbage.
-     * Whether typed words may be kept at all is [WordsRule]'s call, not this one's.
+     * Whether a typed code may be kept at all is [CodeRule]'s call, not this one's.
      */
     fun opens(root: ByteArray, check: ServerCheck.Blob): Boolean =
         try {
@@ -47,28 +45,33 @@ object AccountCheck {
 }
 
 /**
- * Typed recovery words (owner's ruling R-P3-6 as tightened in phase 2c, matching the web's `rootTrust.ts`: "words
- * are refused outright while the account has no check"). Typed words are kept only when they open the account
- * check; they never write it. Only trusted roots write the check: a new account's fresh words (after the quiz), or
- * a root received by pairing. An empty account gets fresh words instead ([AccountFlows.freshForEmptyAccount]).
+ * A typed or uploaded recovery code (owner's ruling R-P3-6 as tightened in phase 2c, matching the web's
+ * `rootTrust.ts`: "refused outright while the account has no check"). A typed code is kept only when it opens the
+ * account check; it never writes it. Only trusted roots write the check: a new account's fresh code (once confirmed),
+ * or a root received by pairing. An empty account gets a fresh code instead ([AccountFlows.freshForEmptyAccount]).
  */
-object WordsRule {
+object CodeRule {
     sealed interface Decision {
-        /** The check opened under these words: keep the root; the check is already there. */
+        /** The check opened under this code: keep the root; the check is already there. */
         data object Verified : Decision
 
-        /** `bad_words`: the check does not open; `no_account_check`: no check (empty account or not), nothing to verify. */
+        /** `bad_code`: the check does not open; `no_account_check`: no check (empty account or not), nothing to verify. */
         data class Refused(val code: String) : Decision
     }
 
-    /** Devices don't matter any more (ruling 2): with no check, typed words are refused whatever the account holds. */
+    /** Devices don't matter any more (ruling 2): with no check, a typed code is refused whatever the account holds. */
     fun decide(root: ByteArray, check: ServerCheck): Decision = when (check) {
-        is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) Decision.Verified else Decision.Refused(BAD_WORDS)
+        is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) Decision.Verified else Decision.Refused(BAD_CODE)
         ServerCheck.None -> Decision.Refused(NO_ACCOUNT_CHECK)
     }
 
-    const val BAD_WORDS = "bad_words"
+    /** contract/README.md "Recovery code" and "Account check": not a code, or not this account's. */
+    const val BAD_CODE = "bad_code"
     const val NO_ACCOUNT_CHECK = "no_account_check"
+
+    /** The spec's copy for [BAD_CODE], whatever made the code wrong. */
+    const val BAD_CODE_TEXT = "That code doesn't look right; check it and try again."
+    const val NO_CHECK_TEXT = "Your code can't be checked yet. Use another device instead."
 }
 
 /** Device re-bind proof (contract/README.md "Device re-bind"). */
@@ -94,92 +97,19 @@ object Rebind {
     }
 }
 
-/** BIP-39 for a 16-byte root: 128 bits + 4 checksum bits = 12 indices of 11 bits. */
-object Bip39 {
-    fun toIndices(entropy: ByteArray): IntArray {
-        require(entropy.size == 16) { "root must be 16 bytes" }
-        val cs = (MessageDigest.getInstance("SHA-256").digest(entropy)[0].toInt() and 0xf0) ushr 4
-        val bits = BitReader(entropy)
-        return IntArray(12) { i -> if (i < 11) bits.take(11) else (bits.take(7) shl 4) or cs }
-    }
-
-    fun fromIndices(indices: IntArray): ByteArray {
-        if (indices.size != 12 || indices.any { it !in 0..2047 }) throw BadWords()
-        val out = ByteArray(17)
-        var acc = 0L
-        var n = 0
-        var o = 0
-        for (v in indices) {
-            acc = (acc shl 11) or v.toLong()
-            n += 11
-            while (n >= 8) {
-                n -= 8
-                out[o++] = ((acc ushr n) and 0xff).toByte()
-            }
-        }
-        // 132 bits: the 16 entropy bytes are out[0..15]; the 4 checksum bits are left in the low bits of acc.
-        val entropy = out.copyOf(16)
-        val cs = (acc and 0xf).toInt()
-        val want = (MessageDigest.getInstance("SHA-256").digest(entropy)[0].toInt() and 0xf0) ushr 4
-        if (cs != want) throw BadWords()
-        return entropy
-    }
-
-    private class BitReader(private val bytes: ByteArray) {
-        private var pos = 0
-        fun take(count: Int): Int {
-            var v = 0
-            repeat(count) {
-                val bit = (bytes[pos / 8].toInt() ushr (7 - pos % 8)) and 1
-                v = (v shl 1) or bit
-                pos++
-            }
-            return v
-        }
-    }
-}
-
 /**
- * A BIP-39 word list. The app uses the English list `@scure/bip39` ships, in `assets/bip39-english.txt` ([english]
- * checks it against the canonical SHA-256); the constructor only checks the shape.
+ * The confirm step after a new account's recovery code is shown: the person types the code's last group (or picks the
+ * recovery file they saved), so the code was really kept before the account is claimed with it.
  */
-class WordList(private val words: List<String>) {
-    companion object {
-        /** SHA-256 of the canonical BIP-39 english.txt (2048 words, each followed by `\n`). */
-        const val ENGLISH_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
-        const val ASSET = "bip39-english.txt"
+object CodeConfirm {
+    /** The typed last group, read like a code (any case, spaces and hyphens ignored, O for 0, I or L for 1). */
+    fun lastGroupMatches(code: String, typed: String): Boolean =
+        RecoveryCode.normalise(typed) == RecoveryCode.lastGroup(code)
 
-        /** Parses the asset's text (any line endings) and refuses anything but the canonical English list. */
-        fun english(text: String): WordList {
-            val words = text.split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() }
-            val digest = MessageDigest.getInstance("SHA-256").digest(words.joinToString("") { "$it\n" }.encodeToByteArray())
-            check(digest.joinToString("") { "%02x".format(it) } == ENGLISH_SHA256) { "not the BIP-39 English list" }
-            return WordList(words)
-        }
-    }
-
-    init {
-        require(words.size == 2048) { "need 2048 words" }
-        require(words.zipWithNext().all { (a, b) -> a < b }) { "words must be sorted and unique" }
-    }
-
-    fun toWords(root: ByteArray): List<String> = Bip39.toIndices(root).map { words[it] }
-
-    /** Words separated by any whitespace, any case. Unknown words or a bad checksum are [BadWords]. */
-    fun toRoot(text: String): ByteArray {
-        val typed = text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val idx = typed.map { w -> words.binarySearch(w).also { if (it < 0) throw BadWords() } }
-        return Bip39.fromIndices(idx.toIntArray())
-    }
-}
-
-/** "Check three": after showing the 12 words, ask for three of them back. */
-class WordQuiz private constructor(val positions: List<Int>) {
-    fun check(words: List<String>, answers: List<String>): Boolean =
-        answers.size == positions.size &&
-            positions.zip(answers).all { (p, a) -> words[p] == a.trim().lowercase() }
-
-    companion object {
-        fun pick(random: Random): WordQuiz = WordQuiz((0 until 12).shuffled(random).take(3).sorted())
+    /** The picked file holds this very code (the same root), not an older one. */
+    fun fileMatches(code: String, file: ByteArray): Boolean = try {
+        RecoveryCode.codeToRoot(RecoveryFile.codeFrom(file)).contentEquals(RecoveryCode.codeToRoot(code))
+    } catch (e: BadCode) {
+        false
     }
 }

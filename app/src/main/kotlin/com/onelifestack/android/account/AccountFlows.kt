@@ -1,6 +1,8 @@
 package com.onelifestack.android.account
 
 import com.onelifestack.android.contract.B64
+import com.onelifestack.android.contract.BadCode
+import com.onelifestack.android.contract.RecoveryCode
 import com.onelifestack.android.contract.DeviceKeys
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.RebindBody
@@ -9,16 +11,18 @@ import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
 import java.security.SecureRandom
 
-/** A step the person can act on (refused words, another account's sign-in, a device that was unlinked). */
+/** A step the person can act on (a refused code, another account's sign-in, a device that was unlinked). */
 class FlowError(val code: String, message: String) : Exception(message) {
     override fun toString() = "FlowError($code)"
 }
 
-/** [FlowError] code: another device set the account up while this one was showing its new words. */
+/** [FlowError] code: another device set the account up while this one was showing its new recovery code. */
 const val ACCOUNT_CHANGED = "account_changed"
 
-/** [FlowError] code: a new account's words were not checked yet. */
-const val WORDS_PENDING = "words_pending"
+/** [FlowError] code: a new account's recovery code is not confirmed yet. */
+const val CODE_PENDING = "code_pending"
+
+const val CODE_PENDING_TEXT = "Finish confirming your recovery code before adding another device."
 
 /** [FlowError] code: a pairing would replace the account already on this phone. */
 const val ACCOUNT_ON_PHONE = "account_on_phone"
@@ -39,12 +43,14 @@ class AccountFlows(
     private val newRoot: () -> ByteArray = { ByteArray(16).also { SecureRandom().nextBytes(it) } },
     private val newKeys: () -> DeviceKeys = DeviceKeys::generate,
 ) {
-    /** A new account before its words were checked; nothing is stored yet. */
+    /** A new account whose recovery code is shown and confirmed before the account is claimed with it. */
     class NewAccount(val token: String, val user: User, val root: ByteArray) {
+        /** The recovery code of [root], as shown (7 groups of 4). */
+        val code: String get() = RecoveryCode.rootToCode(root)
         override fun toString() = "NewAccount(${user.id})"
     }
 
-    /** Signed in with the password; the words still decide whether this phone may keep a root. */
+    /** Signed in with the password; the recovery code still decides whether this phone may keep a root. */
     class PasswordSignIn(val reply: TokenReply, val otherDevices: Int, val check: ServerCheck) {
         override fun toString() = "PasswordSignIn(${reply.user.id})"
     }
@@ -59,25 +65,31 @@ class AccountFlows(
     }
 
     /**
-     * An account with no devices and no check (just created, or a sign-up cut off before its words were kept): a
-     * fresh root, stored at once and marked pending until three of its words are checked. Leaving the words screen
-     * or losing the process then never leaves an account whose words nobody saw ([pendingAccount] resumes it).
+     * An account with no devices and no check (just created, or a sign-up cut off before its code was kept): a fresh
+     * root, stored at once and marked pending until its recovery code is confirmed. Leaving the code screen or losing
+     * the process then never leaves an account whose code nobody saw ([pendingAccount] resumes it). The only place a
+     * root is made: Back never comes here ([storedAccount] shows the same code again).
      */
     fun startFresh(token: String, user: User): NewAccount {
         val acc = NewAccount(token, user, newRoot())
-        keep(acc.root, token, user, mapOf(Secrets.WORDS_PENDING to byteArrayOf(1)))
+        keep(acc.root, token, user, mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
         return acc
     }
 
-    /** The new account whose words were not checked yet, if this phone holds one. */
-    fun pendingAccount(): NewAccount? {
-        if (!wordsPending()) return null
+    /** The new account whose recovery code is not confirmed yet, if this phone holds one. */
+    fun pendingAccount(): NewAccount? = if (codePending()) storedAccount() else null
+
+    /**
+     * The account on this phone as a [NewAccount], to show its recovery code again (Back from onboarding's first
+     * step): the stored root, never a new one. Null without a full sign-in.
+     */
+    fun storedAccount(): NewAccount? {
         val a = StoredAccount.load(secrets) ?: return null
         return NewAccount(a.token ?: return null, User(a.userId ?: return null, a.email.orEmpty()), a.root)
     }
 
     /**
-     * After the three words were checked: claim the account for this root (its check), then register the device and
+     * After the code was confirmed: claim the account for this root (its check), then register the device and
      * clear the pending mark. If another device set the account up meanwhile, this root is no longer trusted: the
      * phone's copy is wiped and [FlowError] `account_changed` sends the person back to Welcome.
      */
@@ -90,14 +102,14 @@ class AccountFlows(
             throw FlowError(ACCOUNT_CHANGED, "This account was set up on another device meanwhile. Sign in with that device instead.")
         }
         ensureRegistered(acc.token, acc.user.id)
-        secrets.remove(Secrets.WORDS_PENDING)
+        secrets.remove(Secrets.CODE_PENDING)
         return r
     }
 
     /**
      * A new account's fresh root may write the check only while the account is still empty: no check, and no device
      * but possibly this phone's own. Both are read now, not from an earlier snapshot. A check another root wrote is
-     * `bad_words`; another device without a check is `no_account_check`.
+     * `bad_code`; another device without a check is `no_account_check`.
      */
     private suspend fun writeCheckAsFirst(token: String, root: ByteArray): CheckResult {
         val others = api.listDevices(token).count { !it.current }
@@ -105,12 +117,12 @@ class AccountFlows(
             is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) {
                 CheckResult.PRESENT
             } else {
-                throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
+                throw FlowError(CodeRule.BAD_CODE, CodeRule.BAD_CODE_TEXT)
             }
             ServerCheck.None -> {
-                if (others > 0) throw FlowError(WordsRule.NO_ACCOUNT_CHECK, "Your words can't be checked yet. Use another device instead.")
+                if (others > 0) throw FlowError(CodeRule.NO_ACCOUNT_CHECK, CodeRule.NO_CHECK_TEXT)
                 when (writeCheck(token, root)) {
-                    CheckResult.MISMATCH -> throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
+                    CheckResult.MISMATCH -> throw FlowError(CodeRule.BAD_CODE, CodeRule.BAD_CODE_TEXT)
                     else -> CheckResult.WRITTEN
                 }
             }
@@ -130,7 +142,7 @@ class AccountFlows(
         return writeCheck(token, StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "Nothing stored."))
     }
 
-    // ---- Sign in with email and words -----------------------------------------------------------------------------
+    // ---- Sign in with email and the recovery code -----------------------------------------------------------------
 
     /** Reads the devices and the check before this phone registers, so it never counts itself. */
     suspend fun signIn(email: String, password: String): PasswordSignIn {
@@ -144,42 +156,38 @@ class AccountFlows(
     }
 
     /**
-     * Typed words ([WordsRule]): kept only when they open the account check, which they never write. Refused words
-     * throw [FlowError] (`bad_words` or `no_account_check`) and store nothing; the sign-in stays open for another try
-     * ([abandon] ends it).
+     * A typed or uploaded recovery code ([CodeRule]): kept only when it opens the account check, which it never
+     * writes. A code that isn't one is refused here, before any call; a refused code throws [FlowError] (`bad_code` or
+     * `no_account_check`) and stores nothing; the sign-in stays open for another try ([abandon] ends it).
      */
-    suspend fun acceptWords(s: PasswordSignIn, words: String, list: WordList) {
+    suspend fun acceptCode(s: PasswordSignIn, code: String) {
         val root = try {
-            list.toRoot(words)
-        } catch (e: BadWords) {
-            throw FlowError(WordsRule.BAD_WORDS, "Those words aren't right. Check each word and try again.")
+            RecoveryCode.codeToRoot(code)
+        } catch (e: BadCode) {
+            throw FlowError(CodeRule.BAD_CODE, CodeRule.BAD_CODE_TEXT)
         }
-        when (val d = WordsRule.decide(root, s.check)) {
-            is WordsRule.Decision.Refused -> throw FlowError(
+        when (val d = CodeRule.decide(root, s.check)) {
+            is CodeRule.Decision.Refused -> throw FlowError(
                 d.code,
-                if (d.code == WordsRule.NO_ACCOUNT_CHECK) {
-                    "Your words can't be checked yet. Use another device instead."
-                } else {
-                    "These words belong to another account, or a word is wrong."
-                },
+                if (d.code == CodeRule.NO_ACCOUNT_CHECK) CodeRule.NO_CHECK_TEXT else CodeRule.BAD_CODE_TEXT,
             )
-            WordsRule.Decision.Verified -> {
+            CodeRule.Decision.Verified -> {
                 keep(root, s.reply.token, s.reply.user)
                 ensureRegistered(s.reply.token, s.reply.user.id)
             }
         }
     }
 
-    /** No devices and no check: there is nothing the words could be checked against or would lose. */
+    /** No devices and no check: there is nothing a code could be checked against or would lose. */
     fun isEmpty(s: PasswordSignIn) = s.otherDevices == 0 && s.check == ServerCheck.None
 
     /**
-     * An empty account (a sign-up cut off before its words were kept): fresh words ([startFresh]), the only way in,
-     * since typed words need a check to open (ruling 2).
+     * An empty account (a sign-up cut off before its code was kept): a fresh code ([startFresh]), the only way in,
+     * since a typed code needs a check to open (ruling 2).
      */
     fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
 
-    /** The person left the words step: end the sign-in the password opened. */
+    /** The person left the code step: end the sign-in the password opened. */
     suspend fun abandon(s: PasswordSignIn) = quietlyEnd(s.reply.token)
 
     /** The sign-in ended (401) but the root and device are kept: sign in with the password and re-bind. */
@@ -197,19 +205,19 @@ class AccountFlows(
             throw FlowError("other_account", "That's a different account from the one on this phone.")
         }
         secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
-        // unchecked words: the quiz claims the account and registers this phone ([finish]), not a sign-in
-        if (!wordsPending()) ensureRegistered(t.token, t.user.id)
+        // an unconfirmed code: the confirm step claims the account and registers this phone ([finish]), not a sign-in
+        if (!codePending()) ensureRegistered(t.token, t.user.id)
     }
 
-    /** A new account whose words were not checked yet is on this phone ([startFresh]). */
-    fun wordsPending(): Boolean = secrets.get(Secrets.WORDS_PENDING) != null
+    /** A new account whose recovery code is not confirmed yet is on this phone ([startFresh]). */
+    fun codePending(): Boolean = secrets.get(Secrets.CODE_PENDING) != null
 
     /**
-     * The root to send a device being added. Refused while this phone's words are unchecked: the account isn't
-     * claimed yet, and another device must not join a root whose words nobody has confirmed.
+     * The root to send a device being added. Refused while this phone's code is unconfirmed: the account isn't
+     * claimed yet, and another device must not join a root whose code nobody has kept.
      */
     fun rootToShare(): ByteArray {
-        if (wordsPending()) throw FlowError(WORDS_PENDING, "Finish checking your recovery words before adding another device.")
+        if (codePending()) throw FlowError(CODE_PENDING, CODE_PENDING_TEXT)
         return StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "This phone has no account to share.")
     }
 
@@ -284,7 +292,7 @@ class AccountFlows(
 
     // ---- Account check ------------------------------------------------------------------------------------------------
 
-    /** Only for a trusted root (first device, pairing, a new account). Words that were merely verified never write. */
+    /** Only for a trusted root (first device, pairing, a new account). A code that was merely verified never writes. */
     suspend fun writeCheck(token: String, root: ByteArray): CheckResult {
         var existing = api.getCheck(token)
         if (existing == ServerCheck.None) {

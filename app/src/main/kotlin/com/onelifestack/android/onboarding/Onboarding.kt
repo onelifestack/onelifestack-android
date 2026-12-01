@@ -61,13 +61,36 @@ interface ReminderStore {
 class Onboarding(private val secrets: Secrets, private val sdk: Int, private val reminders: ReminderStore) {
     enum class Step { NAME, USAGE, NOTIFICATIONS, STARTERS, SYNC, DONE }
 
-    /** ACCOUNT: a new account made here. PAIRED: joined an existing account (by QR, or by its recovery words). */
+    /** ACCOUNT: a new account made here. PAIRED: joined an existing account (by QR, or by its recovery code). */
     enum class Path { ACCOUNT, PAIRED }
 
     /** The step to show; null when this phone never started onboarding (no account arrived through this app). */
     fun step(): Step? = secrets.getString(STEP)?.let { s -> Step.entries.firstOrNull { it.name == s } ?: Step.DONE }
 
-    private fun path(): Path = if (secrets.getString(PATH) == Path.PAIRED.name) Path.PAIRED else Path.ACCOUNT
+    fun path(): Path = if (secrets.getString(PATH) == Path.PAIRED.name) Path.PAIRED else Path.ACCOUNT
+
+    /**
+     * Back from [from]: the step before it that applies to this phone, stored (so a restart resumes there too).
+     * Nothing entered is undone: the name, the chosen starters and the sync choice stay as they were. Null from the
+     * name step (nothing before it here) and from DONE (onboarding is over).
+     */
+    fun back(from: Step): Step? {
+        if (from == Step.NAME || from == Step.DONE) return null
+        var p = Step.entries[from.ordinal - 1]
+        while (p != Step.NAME && !applies(p)) p = Step.entries[p.ordinal - 1]
+        secrets.putAll(mapOf(STEP to p.name.encodeToByteArray()))
+        return p
+    }
+
+    /**
+     * The starters kept on, if the starters step was answered (any starter stored); null otherwise. Reads the
+     * reminder store, so never on the main thread.
+     */
+    fun chosenStarters(): Set<String>? {
+        val ids = Starters.ALL.map { it.id }.toSet()
+        val stored = reminders.all().filter { it.id in ids }
+        return if (stored.isEmpty()) null else stored.filter { it.on }.map { it.id }.toSet()
+    }
 
     /** The record [begin] would write, for a caller that stores it together with the account itself. */
     fun record(path: Path): Map<String, ByteArray> =

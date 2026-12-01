@@ -1,11 +1,28 @@
 package com.onelifestack.android.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.onelifestack.android.contract.RecoveryCode
+import com.onelifestack.android.contract.RecoveryFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.LocalDate
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
@@ -77,22 +94,17 @@ fun AppScreens(model: AppController, screen: Screen) {
             Secondary("Sign in with email", onClick = model::goSignIn)
         }
         is Screen.Create -> CreateForm(model, screen)
-        is Screen.ShowWords -> Page {
-            Title("Your 12 recovery words")
-            Body("Write these down, in order, and keep them somewhere safe. They are the only way back into your data if you lose all your devices. We can't recover them for you.")
-            screen.words.forEachIndexed { i, w -> Text("${i + 1}. $w", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace) }
-            Primary("I've written them down") { model.wordsWritten(screen) }
-        }
-        is Screen.Quiz -> QuizForm(model, screen)
+        is Screen.ShowRecovery -> ShowRecoveryCode(model, screen)
+        is Screen.ConfirmRecovery -> ConfirmRecoveryForm(model, screen)
         is Screen.SignIn -> SignInForm(model, screen)
-        is Screen.EnterWords -> when {
-            screen.takesTypedWords -> WordsForm(model, screen)
-            screen.empty -> NewWordsOnly(model, screen)
-            else -> Page { // devices but no check: typed words can't be checked (ruling 2)
-                Title("Your recovery words")
-                Body("Your words can't be checked yet, because this account has no recovery check. Add this phone from one of your other devices instead.")
+        is Screen.EnterRecovery -> when {
+            screen.takesTypedCode -> EnterRecoveryForm(model, screen)
+            screen.empty -> NewCodeOnly(model, screen)
+            else -> Page { // devices but no check: a typed code can't be checked (ruling 2)
+                Title("Your recovery code")
+                Body("Your code can't be checked yet, because this account has no recovery check. Add this phone from one of your other devices instead.")
                 Primary("Use another device instead") { model.back(); model.showCode() }
-                TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+                BackButton(model)
             }
         }
         is Screen.ShowCode -> ShowCode(model, screen)
@@ -168,19 +180,72 @@ private fun CreateForm(model: AppController, s: Screen.Create) = Page {
     }
 }
 
+/** A new account's recovery code: 7 groups of 4, Copy (marked sensitive), Save recovery file, then confirm. */
 @Composable
-private fun QuizForm(model: AppController, s: Screen.Quiz) = Page {
-    val answers = remember(s.quiz) { s.quiz.positions.map { mutableStateOf("") } }
-    Title("Check three words")
-    Body("Type these words from your list, to be sure they were written down right.")
-    s.quiz.positions.forEachIndexed { i, p ->
-        // Password type: keyboards must not learn the recovery words
-        Field("Word ${p + 1}", answers[i].value, { answers[i].value = it }, KeyboardType.Password)
+private fun ShowRecoveryCode(model: AppController, s: Screen.ShowRecovery) = Page {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var note by remember(s) { mutableStateOf(s.note) }
+    // the system "save to" picker (no permission); the text is written off the main thread
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(RecoveryFile.MIME)) { uri ->
+        if (uri != null) {
+            val text = model.recoveryFile(s, LocalDate.now()).second
+            scope.launch {
+                note = try {
+                    withContext(Dispatchers.IO) {
+                        (context.contentResolver.openOutputStream(uri, "w") ?: throw IOException("no stream")).use { it.write(text.encodeToByteArray()) }
+                    }
+                    "Saved. Keep the file somewhere safe, away from this phone too."
+                } catch (e: Exception) {
+                    "The file couldn't be saved. Try again, or copy the code."
+                }
+            }
+        }
     }
+    Title("Your recovery code")
+    Body("This code is the only way back into your data if you lose all your devices. Save it as a file or write it down, and keep it somewhere safe. We can't recover it for you.")
+    CodeGroups(s.code)
+    Secondary("Copy") {
+        copySensitive(context, "Recovery code", s.code)
+        note = "Copied. Paste it somewhere safe, then clear your clipboard."
+    }
+    Secondary("Save recovery file") { save.launch(RecoveryFile.name(s.code)) }
+    note?.let { Body(it) }
+    Primary(if (s.confirmed) "Continue" else "I've saved my code") { model.recoveryKept(s) }
+}
+
+/** The code's 7 groups of 4, large and monospaced; wraps between groups on a narrow screen or a large font. */
+@Composable
+private fun CodeGroups(code: String) {
+    val groups = RecoveryCode.groups(code)
+    Text(
+        groups.joinToString("  "),
+        Modifier.semantics {
+            // read group by group, symbol by symbol (TalkBack would try to say "2JST" whole)
+            contentDescription = "Recovery code: " + groups.joinToString(", ") { it.toList().joinToString(" ") }
+        },
+        style = MaterialTheme.typography.headlineSmall,
+        fontFamily = FontFamily.Monospace,
+    )
+}
+
+/** Confirm the code was kept: type its last group, or open the recovery file just saved. */
+@Composable
+private fun ConfirmRecoveryForm(model: AppController, s: Screen.ConfirmRecovery) = Page {
+    val context = LocalContext.current
+    var typed by rememberSaveable(s.typed) { mutableStateOf(s.typed) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.confirmFile(s) { readPicked(context, uri) }
+    }
+    Title("Check your code")
+    Body("Type the last group of your code (the last 4 letters and numbers), or open the recovery file you saved.")
+    // Password type: keyboards must not learn the code
+    Field("Last group", typed, { typed = it.take(12) }, KeyboardType.Password, capitalize = true)
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
-        Primary("Check", enabled = answers.all { it.value.isNotBlank() }) { model.checkQuiz(s, answers.map { it.value }) }
-        Secondary("Show the words again") { model.showWordsAgain(s) }
+        Primary("Check", enabled = typed.isNotBlank()) { model.confirmTyped(s, typed) }
+        Secondary("Open recovery file") { open.launch(arrayOf(RecoveryFile.MIME)) }
+        BackButton(model)
     }
 }
 
@@ -202,7 +267,7 @@ private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
             } else {
                 Error(
                     "This removes ${s.email.ifBlank { "the account" }} from this phone, including its key. " +
-                        "If this is your only device, you'll need your 12 recovery words to get back in.",
+                        "If this is your only device, you'll need your recovery code to get back in.",
                 )
                 Secondary("Remove it from this phone", onClick = model::forgetAccount)
                 TextButton(onClick = { confirming = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep it") }
@@ -213,34 +278,60 @@ private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
     }
 }
 
+/** Type the recovery code, or open the recovery file. A code that isn't one is refused before any call. */
 @Composable
-private fun WordsForm(model: AppController, s: Screen.EnterWords) = Page {
+private fun EnterRecoveryForm(model: AppController, s: Screen.EnterRecovery) = Page {
+    val context = LocalContext.current
     var typed by remember { mutableStateOf("") }
-    Title("Your recovery words")
-    Body("Type your 12 words, in order, with spaces between them.")
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.enterCodeFile(s) { readPicked(context, uri) }
+    }
+    Title("Your recovery code")
+    Body("Type your recovery code, or open the recovery file you saved. Capitals, spaces and dashes don't matter.")
     OutlinedTextField(
-        typed, { typed = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
-        label = { Text("12 words") },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+        typed, { typed = it.take(80) }, Modifier.fillMaxWidth(),
+        label = { Text("Recovery code") },
+        // Password type: keyboards must not learn the code
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     )
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
-        Primary("Continue", enabled = typed.isNotBlank()) { model.enterWords(s, typed) }
+        Primary("Continue", enabled = typed.isNotBlank()) { model.enterCode(s, typed) }
+        Secondary("Open recovery file") { open.launch(arrayOf(RecoveryFile.MIME)) }
         Secondary("Use another device instead") { model.back(); model.showCode() }
+        BackButton(model)
     }
 }
 
-/** An empty account has no check for typed words to open (ruling 2): it can only get fresh ones. */
+/** An empty account has no check for a typed code to open (ruling 2): it can only get a fresh one. */
 @Composable
-private fun NewWordsOnly(model: AppController, s: Screen.EnterWords) = Page {
-    Title("Your recovery words")
-    Body("This account has no devices and no recovery words yet. Make your 12 words now; you'll write them down next.")
+private fun NewCodeOnly(model: AppController, s: Screen.EnterRecovery) = Page {
+    Title("Your recovery code")
+    Body("This account has no devices and no recovery code yet. Make your code now; you'll save it next.")
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
-        Primary("I don't have words yet: make new ones") { model.newWords(s) }
-        TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        Primary("Make my recovery code") { model.newCode(s) }
+        BackButton(model)
     }
 }
+
+/** At most 16 KB + 1 of a picked file (the parse refuses more); called by the controller off the main thread. */
+private fun readPicked(context: Context, uri: Uri): ByteArray =
+    (context.contentResolver.openInputStream(uri) ?: throw IOException("no stream")).use(RecoveryFile::readCapped)
+
+/** Copies [text], marked sensitive from Android 13 (the clipboard preview hides it; keyboards don't suggest it). */
+internal fun copySensitive(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(label, text)
+    if (Build.VERSION.SDK_INT >= 33) {
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    cm.setPrimaryClip(clip)
+}
+
+@Composable
+internal fun BackButton(model: AppController) =
+    TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
 
 @Composable
 private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
@@ -315,7 +406,7 @@ internal fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
     content = content,
 )
 
-/** FLAG_SECURE while recovery words are on screen: no screenshots, a blank Recents thumbnail. */
+/** FLAG_SECURE while the recovery code is on screen: no screenshots, a blank Recents thumbnail. */
 @Composable
 private fun SecureWhile(on: Boolean) {
     val view = LocalView.current

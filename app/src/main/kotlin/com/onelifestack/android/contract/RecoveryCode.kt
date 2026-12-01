@@ -55,8 +55,7 @@ object RecoveryCode {
      * 28, set top bits or a wrong check is [BadCode], before any server or vault call.
      */
     fun codeToRoot(input: String): ByteArray {
-        val plain = input.uppercase(Locale.ROOT).replace(IGNORED, "")
-            .map { c -> when (c) { 'O' -> '0'; 'I', 'L' -> '1'; else -> c } }.joinToString("")
+        val plain = normalise(input)
         if (plain.length != SYMBOLS) throw BadCode()
         val values = IntArray(SYMBOLS) { i -> ALPHABET.indexOf(plain[i]).also { if (it < 0) throw BadCode() } }
         if (values[0] >= 8) throw BadCode()
@@ -72,6 +71,10 @@ object RecoveryCode {
         if (checkSymbols(root) != plain.substring(26)) throw BadCode()
         return root
     }
+
+    /** Typed text as code symbols: capitals, no hyphens or whitespace, `O` read as 0 and `I`/`L` as 1. Not checked. */
+    fun normalise(input: String): String = input.uppercase(Locale.ROOT).replace(IGNORED, "")
+        .map { c -> when (c) { 'O' -> '0'; 'I', 'L' -> '1'; else -> c } }.joinToString("")
 
     /** A grouped code's 7 groups (for display), from a code [rootToCode] made. */
     fun groups(code: String): List<String> = code.replace("-", "").chunked(4)

@@ -24,7 +24,7 @@ import javax.crypto.spec.GCMParameterSpec
  * A lost key (the alias is gone, or unwrapping fails) is [SecretsLost], never a new key: [get] does not create one,
  * so the values wrapped with the old key are not silently orphaned. The app then wipes and asks to sign in again.
  * Keystore's unchecked `ProviderException` is left as it is: some are transient (keystore busy or restarting), and
- * wiping on one would lose an account whose words were never written. The app offers "Try again" for those.
+ * wiping on one would lose an account whose recovery code was never kept. The app offers "Try again" for those.
  *
  * Writes are synchronous (`commit`) and [putAll] writes several values in one edit, so a one-shot token and the root
  * it came with reach the disk together or not at all. A failed write throws, but SharedPreferences has already

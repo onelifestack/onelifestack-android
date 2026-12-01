@@ -8,7 +8,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.android.account.SecretStore
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.account.WordList
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.onboarding.Onboarding
@@ -36,7 +35,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         api = screenTime.api,
         secrets = secrets,
         name = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
-        wordList = { WordList.english(app.assets.open(WordList.ASSET).bufferedReader().use { it.readText() }) },
         elapsedMs = SystemClock::elapsedRealtime,
         scope = viewModelScope,
         dispatcher = Dispatchers.IO,

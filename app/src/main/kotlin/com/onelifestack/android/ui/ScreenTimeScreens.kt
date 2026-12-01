@@ -78,7 +78,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.notificationsAnswered() }
             Title("Reminders")
             Body("OneLifeStack can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
-            Body("A reminder uses your own words. It never shows your screen time.")
+            Body("A reminder shows only the text you give it. It never shows your screen time.")
             Body("Reminders start in an update coming soon. Allowing notifications now means they can show then.")
             Primary("Allow notifications") {
                 // the step exists from Android 13 only (Onboarding.after); below, nothing to ask
@@ -87,7 +87,8 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Skip(model)
         }
         Onboarding.Step.STARTERS -> {
-            var picked by rememberSaveable { mutableStateOf(Starters.ALL.filter { it.on }.map { it.id }.toSet().toList()) }
+            // what was picked before (Back from the next step), else the defaults
+            var picked by rememberSaveable(s.picked) { mutableStateOf((s.picked ?: Starters.ALL.filter { it.on }.map { it.id }.toSet()).toList()) }
             Title("Pick some reminders")
             Body("They start working in an update coming soon. You can change or switch them off later.")
             Starters.ALL.forEach { r ->
@@ -120,6 +121,8 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         }
         Onboarding.Step.DONE -> Busy()
     }
+    // every step after the first: back one step, with what was entered there
+    if (s.canGoBack && !s.busy && s.step != Onboarding.Step.DONE) BackButton(model)
 }
 
 @Composable

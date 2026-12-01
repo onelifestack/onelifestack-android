@@ -4,7 +4,7 @@ import com.onelifestack.android.FakeServerApi
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.account.WordList
+import com.onelifestack.android.contract.RecoveryCode
 import com.onelifestack.android.onboarding.MemoryReminders
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Onboarding.Step
@@ -34,8 +34,8 @@ class OnboardingFlowTest {
     private val server = FakeServerApi()
     private val secrets = MemorySecrets()
     private val reminders = MemoryReminders()
-    private val english = WordList.english(java.io.File("src/main/assets/bip39-english.txt").readText())
     private val root = ByteArray(16) { (it * 7).toByte() }
+    private val code = RecoveryCode.rootToCode(root)
 
     private class FakeScreenTime : AppController.ScreenTime {
         var access = false
@@ -63,17 +63,17 @@ class OnboardingFlowTest {
     }
 
     /**
-     * Phase 4 review (high 2): signing in with the recovery words joins an account that already exists, so it is
+     * Phase 4 review (high 2): signing in with the recovery code joins an account that already exists, so it is
      * onboarded like a QR join: no starters (they would overwrite the account's own reminders by sync), no sync step.
      */
-    @Test fun aWordsSignInSkipsTheStartersAndTheSyncStep() = runTest {
+    @Test fun aCodeSignInSkipsTheStartersAndTheSyncStep() = runTest {
         val acc = server.addAccount("a@b.c")
         acc.check = com.onelifestack.android.account.AccountCheck.seal(root)
         server.devices += FakeServerApi.Device("web-1", acc.user.id, "", "", "web-session") // the account's browser
         val c = controller()
         c.signIn(false, "a@b.c", "pw")
         runCurrent()
-        c.enterWords(c.screen.value as Screen.EnterWords, english.toWords(root).joinToString(" "))
+        c.enterCode(c.screen.value as Screen.EnterRecovery, code)
         runCurrent()
         assertEquals(Step.NAME, c.onboard.step)
         c.onboardName("Phone")
@@ -198,19 +198,22 @@ class OnboardingFlowTest {
         fun main(block: () -> Unit) { onCaller = true; try { block() } finally { onCaller = false }; runCurrent() }
         st.access = true
         val c = AppController(
-            server, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
+            server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
             flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
             onboarding = Onboarding(secrets, 34, store), screenTime = watched,
         )
         main { c.retryStart() }
         main { c.create("a@b.c", "password", "A", "") }
-        val shown = c.screen.value as Screen.ShowWords
-        main { c.wordsWritten(shown) }
-        val quiz = c.screen.value as Screen.Quiz
-        main { c.checkQuiz(quiz, quiz.quiz.positions.map { shown.words[it] }) }
+        main { c.recoveryKept(c.screen.value as Screen.ShowRecovery) }
+        main { c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, code.takeLast(4)) }
+        main { c.onboardName("Phone") }
+        main { c.back() } // Back reads what was entered (name; for the starters, the database) off the main thread
         main { c.onboardName("Phone") }
         main { c.usageCheck() }
         main { c.notificationsAnswered() }
+        main { c.startersChosen(setOf("starter-water")) }
+        main { c.back() }
+        assertEquals(setOf("starter-water"), (c.screen.value as Screen.Onboard).picked)
         main { c.startersChosen(setOf("starter-water")) }
         main { c.syncChosen(on = true) }
         assertTrue(c.screen.value is Screen.Home)
@@ -220,6 +223,151 @@ class OnboardingFlowTest {
         assertEquals(setOf("starter-water"), reminders.all().filter { it.on }.map { it.id }.toSet())
         assertTrue(st.reads > 0 && st.syncs > 0)
         assertEquals(emptyList<String>(), inline)
+    }
+
+    // ---- Back on every onboarding step (owner, 2026-12-01) ----
+
+    /**
+     * Back on every step after the first, entries kept, and never a second root: the account's root is made once
+     * (newRoot called once) however often the person goes back, the code shown again is the same one, and the
+     * account is claimed (check written, device registered) once.
+     */
+    @Test fun backOnEveryStepKeepsEntriesAndNeverMakesASecondRoot() = runTest {
+        var roots = 0
+        val c = AppController(
+            server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
+            flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { roots++; root.copyOf() }),
+            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
+        ).also { it.retryStart(); runCurrent() }
+        c.create("a@b.c", "password", "A", "")
+        runCurrent()
+        val shown = c.screen.value as Screen.ShowRecovery
+        assertEquals(code, shown.code)
+        // the code step is the first: Back leaves the app rather than make a second account
+        assertEquals(Nav.Back.Exit, Nav.back(shown, "a@b.c"))
+        c.recoveryKept(shown)
+        val confirm = c.screen.value as Screen.ConfirmRecovery
+        c.back() // confirm → the same code
+        assertEquals(code, (c.screen.value as Screen.ShowRecovery).code)
+        c.recoveryKept(c.screen.value as Screen.ShowRecovery)
+        c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, code.takeLast(4))
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        assertTrue("the name step of a new account has Back (to its code)", c.onboard.canGoBack)
+
+        c.onboardName("Om's phone")
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        c.back()
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        assertEquals("Om's phone", c.onboard.name) // kept
+        c.back() // the name step → the same code again, already confirmed
+        runCurrent()
+        val again = c.screen.value as Screen.ShowRecovery
+        assertEquals(code, again.code)
+        assertTrue(again.confirmed)
+        c.recoveryKept(again) // Continue: straight back to the name, no second confirm or claim
+        assertEquals(Step.NAME, c.onboard.step)
+        assertEquals("Om's phone", c.onboard.name)
+
+        c.onboardName("Om's phone")
+        runCurrent()
+        c.skipStep() // usage
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+        c.back()
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        c.skipStep()
+        runCurrent()
+        c.notificationsAnswered()
+        runCurrent()
+        assertEquals(Step.STARTERS, c.onboard.step)
+        assertNull("nothing picked yet: the defaults", c.onboard.picked)
+        c.startersChosen(setOf("starter-walk"))
+        runCurrent()
+        assertEquals(Step.SYNC, c.onboard.step)
+        c.back()
+        runCurrent()
+        assertEquals(Step.STARTERS, c.onboard.step)
+        assertEquals(setOf("starter-walk"), c.onboard.picked) // kept
+        c.back()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+        c.notificationsAnswered()
+        runCurrent()
+        assertEquals(setOf("starter-walk"), c.onboard.picked) // still kept going forward again
+        c.startersChosen(setOf("starter-walk", "starter-eyes"))
+        runCurrent()
+        c.syncChosen(on = true)
+        runCurrent()
+        assertTrue(c.screen.value is Screen.Home)
+
+        assertEquals("newRoot called once", 1, roots)
+        assertEquals("claimed once", 1, server.putChecks)
+        assertEquals(1, server.devices.size)
+        assertEquals(setOf("starter-walk", "starter-eyes"), reminders.all().filter { it.on }.map { it.id }.toSet())
+        assertEquals("Om's phone", server.names[secrets.getString(Secrets.DEVICE_ID)])
+    }
+
+    /** Back is stored: a process that dies after going back resumes on the step it went back to. */
+    @Test fun aStepGoneBackToIsWhereARestartResumes() = runTest {
+        val c = controller()
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        c.skipStep()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+        c.back()
+        runCurrent()
+        assertEquals(Step.USAGE, Onboarding(secrets, 34, reminders).step())
+        assertEquals(Step.USAGE, controller().onboard.step)
+    }
+
+    /**
+     * Back onto Usage Access with access already on: the step is shown (with a note), not skipped forward again, and
+     * "I turned it on" goes on.
+     */
+    @Test fun backOntoUsageWithAccessOnStaysThereAndSaysSo() = runTest {
+        st.access = true
+        val c = controller()
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        c.usageCheck()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+        c.back()
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        assertEquals("Usage Access is already on for OneLifeStack. Tap \"I turned it on\" to go on.", c.onboard.note)
+        c.usageCheck()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+    }
+
+    /** A code sign-in joins an existing account: its name step is the first (no Back); the steps after it have Back. */
+    @Test fun aJoinsNameStepIsTheFirstAndTheNextGoesBackToIt() = runTest {
+        val acc = server.addAccount("a@b.c")
+        acc.check = com.onelifestack.android.account.AccountCheck.seal(root)
+        server.devices += FakeServerApi.Device("web-1", acc.user.id, "", "", "web-session")
+        val c = controller()
+        c.signIn(false, "a@b.c", "pw")
+        runCurrent()
+        c.enterCode(c.screen.value as Screen.EnterRecovery, code)
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        assertTrue(!c.onboard.canGoBack)
+        assertEquals(Nav.Back.Exit, Nav.back(c.onboard, "a@b.c"))
+        c.onboardName("Tablet")
+        runCurrent()
+        assertTrue(c.onboard.canGoBack)
+        c.back()
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        assertEquals("Tablet", c.onboard.name)
     }
 
     private fun TestScope.onHomeAfterSkipping(c: AppController) {
@@ -287,7 +435,6 @@ class OnboardingFlowTest {
         api = server,
         secrets = secrets,
         name = "Pixel 8",
-        wordList = { english },
         elapsedMs = { testScheduler.currentTime },
         scope = scope,
         dispatcher = StandardTestDispatcher(testScheduler),
@@ -300,10 +447,8 @@ class OnboardingFlowTest {
     private fun TestScope.createdAccount(c: AppController) {
         c.create("a@b.c", "password", "A", "")
         runCurrent()
-        val shown = c.screen.value as Screen.ShowWords
-        c.wordsWritten(shown)
-        val quiz = c.screen.value as Screen.Quiz
-        c.checkQuiz(quiz, quiz.quiz.positions.map { shown.words[it] })
+        c.recoveryKept(c.screen.value as Screen.ShowRecovery)
+        c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, code.takeLast(4))
         runCurrent()
     }
 
@@ -312,7 +457,8 @@ class OnboardingFlowTest {
     @Test fun aNewAccountIsOnboardedStepByStepThenLandsOnHomeWithTodaysMinutes() = runTest {
         val c = controller()
         createdAccount(c)
-        assertEquals(Screen.Onboard(Step.NAME, name = "Pixel 8"), c.screen.value)
+        // a new account's name step has Back, to its recovery code (owner, 2026-12-01)
+        assertEquals(Screen.Onboard(Step.NAME, name = "Pixel 8", canGoBack = true), c.screen.value)
 
         c.onboardName("Om's phone")
         runCurrent()
@@ -386,7 +532,7 @@ class OnboardingFlowTest {
         process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
         st.access = true
         val c2 = AppController(
-            server, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, backgroundScope,
+            server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope,
             StandardTestDispatcher(testScheduler), flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
             onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
         )
@@ -431,7 +577,7 @@ class OnboardingFlowTest {
         }
         val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
         val c = AppController(
-            slowMe, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, process1,
+            slowMe, secrets, "Pixel 8", { testScheduler.currentTime }, process1,
             StandardTestDispatcher(testScheduler), flows = AccountFlows(slowMe, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
             onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
         )

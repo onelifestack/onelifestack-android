@@ -3,6 +3,7 @@ package com.onelifestack.android.account
 import com.onelifestack.android.FakeServerApi
 import com.onelifestack.android.contract.B64
 import com.onelifestack.android.contract.DeviceKeys
+import com.onelifestack.android.contract.RecoveryCode
 import com.onelifestack.android.net.ApiError
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -16,8 +17,8 @@ import org.junit.Test
 class AccountFlowsTest {
     private val server = FakeServerApi()
     private val secrets = MemorySecrets()
-    private val english = WordList.english(java.io.File("src/main/assets/bip39-english.txt").readText())
     private val root = ByteArray(16) { (it * 7).toByte() }
+    private val code = RecoveryCode.rootToCode(root)
     private fun flows(local: Long = 0) = AccountFlows(server, secrets, "Test phone", { local }, { root.copyOf() })
 
     @Test fun createAccountKeepsTheRootPendingThenRegistersAndWritesTheCheck() = runTest {
@@ -35,16 +36,17 @@ class AccountFlowsTest {
         assertNull(f.pendingAccount())
     }
 
-    /** Review H1: leaving the words screen (or losing the process) must not lock the person out. */
-    @Test fun aNewAccountLeftBeforeTheQuizResumesWithTheSameWords() = runTest {
+    /** Review H1: leaving the code screen (or losing the process) must not lock the person out. */
+    @Test fun aNewAccountLeftBeforeTheConfirmStepResumesWithTheSameCode() = runTest {
         flows().createAccount("a@b.c", "pw", "A", null)
         val again = AccountFlows(server, secrets, "Test phone", { 0 }, { ByteArray(16) { 1 } }) // a new process
         val pending = again.pendingAccount()!!
         assertArrayEquals(root, pending.root)
+        assertEquals(code, pending.code)
         assertEquals("u1", pending.user.id)
     }
 
-    @Test fun anEmptyAccountSignedInByEmailGetsFreshWordsInsteadOfAskingForThem() = runTest {
+    @Test fun anEmptyAccountSignedInByEmailGetsAFreshCodeInsteadOfAskingForIt() = runTest {
         server.addAccount("a@b.c") // e.g. a sign-up whose /token failed after /register
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
@@ -56,19 +58,19 @@ class AccountFlowsTest {
         assertNull(flows().freshForEmptyAccount(withDevice))
     }
 
-    /** Ruling 2 (phase 2c): an empty-account snapshot never lets typed words in, stale or not. */
-    @Test fun wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile() = runTest {
+    /** Ruling 2 (phase 2c): an empty-account snapshot never lets a typed code in, stale or not. */
+    @Test fun aCodeTypedOnAnEmptySnapshotIsRefusedEvenIfACheckAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         a.check = AccountCheck.seal(ByteArray(16) { 9 })
-        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
         assertTrue(secrets.values.isEmpty())
         assertTrue(server.devices.isEmpty())
     }
 
-    /** Second review H1: another device set the account up while these words were on screen. */
+    /** Second review H1: another device set the account up while this code was on screen. */
     @Test fun finishingAfterAnotherRootClaimedTheAccountWipesAndRegistersNothing() = runTest {
         val f = flows()
         val acc = f.createAccount("a@b.c", "pw", "A", null)
@@ -92,18 +94,18 @@ class AccountFlowsTest {
         val f = flows()
         val acc = f.createAccount("a@b.c", "pw", "A", null)
         f.finish(acc)
-        secrets.putAll(mapOf(Secrets.WORDS_PENDING to byteArrayOf(1)))
+        secrets.putAll(mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
         assertEquals(CheckResult.PRESENT, f.finish(acc)) // its own device and check don't count against it
         assertEquals(1, server.devices.size)
     }
 
     /** Second review M2: the empty-account snapshot is re-read for devices too, not only for the check. */
-    @Test fun firstDeviceWordsAreRefusedWhenADeviceAppearedMeanwhile() = runTest {
+    @Test fun aFirstDeviceCodeIsRefusedWhenADeviceAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         server.devices += FakeServerApi.Device("other", a.user.id, "B", "S", "elsewhere")
-        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
         assertTrue(secrets.values.isEmpty())
         assertEquals(0, server.putChecks)
@@ -154,33 +156,33 @@ class AccountFlowsTest {
         assertEquals(server.devices.single().id, secrets.getString(Secrets.DEVICE_ID))
     }
 
-    /** Ruling 2 (phase 2c), like the web: no check, no typed words, empty account included. Fresh words only. */
-    @Test fun anEmptyAccountRefusesTypedWordsAndStoresNothing() = runTest {
+    /** Ruling 2 (phase 2c), like the web: no check, no typed code, empty account included. A fresh code only. */
+    @Test fun anEmptyAccountRefusesATypedCodeAndStoresNothing() = runTest {
         server.addAccount("a@b.c")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         assertTrue(f.isEmpty(s))
-        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
         assertTrue(secrets.values.isEmpty())
         assertEquals(0, server.putChecks)
         assertTrue(server.devices.isEmpty())
     }
 
-    /** Review 3 (phase 2c): a new account whose words were not checked yet has no root to give away. */
-    @Test fun noRootIsSharedWhileTheWordsArePending() = runTest {
+    /** Review 3 (phase 2c): a new account whose code is not confirmed yet has no root to give away. */
+    @Test fun noRootIsSharedWhileTheCodeIsPending() = runTest {
         val f = flows()
         val acc = f.createAccount("a@b.c", "pw", "A", null)
-        assertEquals("words_pending", (runCatching { f.rootToShare() }.exceptionOrNull() as FlowError).code)
+        assertEquals("code_pending", (runCatching { f.rootToShare() }.exceptionOrNull() as FlowError).code)
         f.finish(acc)
         assertArrayEquals(root, f.rootToShare())
     }
 
-    /** Review 3: signing in again with the words still unchecked registers nothing; the quiz does that. */
-    @Test fun signingInAgainWithPendingWordsRegistersNoDevice() = runTest {
+    /** Review 3: signing in again with the code still unconfirmed registers nothing; the confirm step does that. */
+    @Test fun signingInAgainWithAPendingCodeRegistersNoDevice() = runTest {
         val f = flows()
         f.createAccount("a@b.c", "pw", "A", null)
-        secrets.remove(Secrets.TOKEN) // a 401 before the quiz
+        secrets.remove(Secrets.TOKEN) // a 401 before the confirm step
         f.signInAgain("a@b.c", "pw")
         assertTrue(server.devices.isEmpty())
         assertNotNull(f.pendingAccount())
@@ -198,18 +200,18 @@ class AccountFlowsTest {
         assertEquals(0, secrets.cleared)
     }
 
-    /** Review fix (a), end to end: an account with devices but no check refuses typed words and stores nothing. */
-    @Test fun wordsAreRefusedWhenTheAccountHasDevicesButNoCheck() = runTest {
+    /** Review fix (a), end to end: an account with devices but no check refuses a typed code and stores nothing. */
+    @Test fun aCodeIsRefusedWhenTheAccountHasDevicesButNoCheck() = runTest {
         val a = server.addAccount("a@b.c")
         server.devices += FakeServerApi.Device("old", a.user.id, "B", "S", "elsewhere")
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
         try {
-            f.acceptWords(s, english.toWords(root).joinToString(" "), english)
+            f.acceptCode(s, code)
             fail("accepted")
         } catch (e: FlowError) {
             assertEquals("no_account_check", e.code)
-            assertEquals("Your words can't be checked yet. Use another device instead.", e.message)
+            assertEquals("Your code can't be checked yet. Use another device instead.", e.message)
         }
         assertTrue(secrets.values.isEmpty())
         assertEquals(0, server.putChecks)
@@ -217,24 +219,42 @@ class AccountFlowsTest {
         assertEquals(listOf(s.reply.token), server.ended)
     }
 
-    @Test fun verifiedWordsAreKeptButNeverWriteTheCheck() = runTest {
+    @Test fun aVerifiedCodeIsKeptButNeverWritesTheCheck() = runTest {
         val a = server.addAccount("a@b.c")
         a.check = AccountCheck.seal(root)
         server.devices += FakeServerApi.Device("old", a.user.id, "B", "S", "elsewhere")
         val f = flows()
-        f.acceptWords(f.signIn("a@b.c", "pw"), english.toWords(root).joinToString("\n"), english)
+        // as read off a screen: lower case, lookalikes, line breaks
+        f.acceptCode(f.signIn("a@b.c", "pw"), code.lowercase().replace("0", "o").replace("-", "\n"))
         assertEquals(0, server.putChecks)
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
     }
 
-    @Test fun anotherAccountsWordsAreBadWords() = runTest {
+    @Test fun anotherAccountsCodeIsBadCode() = runTest {
         server.addAccount("a@b.c").check = AccountCheck.seal(ByteArray(16) { 9 })
         val f = flows()
         val s = f.signIn("a@b.c", "pw")
-        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
-        assertEquals("bad_words", (e as FlowError).code)
-        val typo = runCatching { f.acceptWords(s, "abandon ".repeat(12), english) }.exceptionOrNull()
-        assertEquals("bad_words", (typo as FlowError).code)
+        val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
+        assertEquals("bad_code", (e as FlowError).code)
+        assertEquals("That code doesn't look right; check it and try again.", e.message)
+        assertTrue(secrets.values.isEmpty())
+    }
+
+    /** A code that isn't one (a typo the check symbols catch) is refused before any call: the server sees nothing. */
+    @Test fun aMistypedCodeMakesNoCall() = runTest {
+        server.addAccount("a@b.c").check = AccountCheck.seal(root)
+        val counting = com.onelifestack.android.CountingApi(server)
+        val f = AccountFlows(counting.api, secrets, "Test phone", { 0 }, { root.copyOf() })
+        val s = f.signIn("a@b.c", "pw")
+        val before = counting.count
+        assertTrue(before > 0) // the proxy does count
+        val typo = code.dropLast(1) + (if (code.last() == 'X') 'Y' else 'X')
+        for (bad in listOf(typo, code.dropLast(1), "", "abandon ".repeat(12))) {
+            val e = runCatching { f.acceptCode(s, bad) }.exceptionOrNull()
+            assertEquals(bad, "bad_code", (e as FlowError).code)
+            assertEquals("That code doesn't look right; check it and try again.", e.message)
+        }
+        assertEquals("no call for a code that isn't one", before, counting.count)
         assertTrue(secrets.values.isEmpty())
     }
 
@@ -302,7 +322,7 @@ class AccountFlowsTest {
         assertNull(secrets.getString(Secrets.TOKEN))
     }
 
-    /** The first device of an empty account, the only way under ruling 2: fresh words, checked, then finish. */
+    /** The first device of an empty account, the only way under ruling 2: a fresh code, confirmed, then finish. */
     /** Second review (side note to M1): a join cut off before `me` has no user id yet; the email still guards. */
     @Test fun signingInAgainBeforeTheUserIdIsKnownStillRefusesAnotherAccount() = runTest {
         server.addAccount("a@b.c")
