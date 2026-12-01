@@ -46,9 +46,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import com.onelifestack.android.pairing.NewDeviceDriver
+import com.onelifestack.android.pairing.QrImage
 
 /** Functional first (plan 4: polish later). Buttons are at least 48 dp tall; every screen scrolls for large fonts. */
 @Composable
@@ -353,17 +352,8 @@ private fun Field(
 @Composable
 private fun Qr(payload: String) {
     val bmp = remember(payload) {
-        val m = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 0, 0)
-        val scale = 8
-        val quiet = 4
-        val size = (m.width + quiet * 2) * scale
-        val px = IntArray(size * size) { -1 }
-        for (y in 0 until m.height) for (x in 0 until m.width) if (m.get(x, y)) {
-            for (dy in 0 until scale) for (dx in 0 until scale) {
-                px[((y + quiet) * scale + dy) * size + (x + quiet) * scale + dx] = 0xFF000000.toInt()
-            }
-        }
-        Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val q = QrImage.render(payload)
+        Bitmap.createBitmap(q.argb, q.size, q.size, Bitmap.Config.ARGB_8888).asImageBitmap()
     }
     Image(bmp, "Pairing code as a QR code", Modifier.size(240.dp).background(Color.White))
 }

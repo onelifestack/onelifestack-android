@@ -27,19 +27,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
+import com.onelifestack.android.pairing.QrImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Camera preview that hands each QR it reads to [onCode] until that returns true (a code that isn't ours keeps it
- * scanning). CameraX + ML Kit's bundled model, on the phone. The camera is asked for only here; a refusal, or a phone
- * without a usable camera, falls back to typing the code ([onUnavailable]).
+ * scanning). CameraX frames are decoded by ZXing on the phone ([QrImage.decode], the Y plane only); nothing leaves
+ * it. The camera is asked for only here; a refusal, or a phone without a usable camera, falls back to typing the
+ * code ([onUnavailable]).
  */
-@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class) // ImageProxy.image for ML Kit
 @Composable
 fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
     val context = LocalContext.current
@@ -63,7 +60,6 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
     DisposableEffect(owner) {
         val main = ContextCompat.getMainExecutor(context)
         val executor = Executors.newSingleThreadExecutor()
-        val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
         val future = ProcessCameraProvider.getInstance(context)
         val disposed = AtomicBoolean(false)
         val accepted = AtomicBoolean(false)
@@ -75,22 +71,25 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
                 val p = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
                 val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 analysis.setAnalyzer(executor) { proxy ->
-                    val media = proxy.image
-                    if (media == null || accepted.get() || disposed.get()) {
-                        proxy.close()
-                        return@setAnalyzer
-                    }
-                    scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                        .addOnSuccessListener { codes ->
-                            val text = codes.firstNotNullOfOrNull { it.rawValue }
-                            if (text != null && !accepted.get() && checking.compareAndSet(false, true)) {
-                                main.execute {
-                                    if (!disposed.get() && currentOnCode(text)) accepted.set(true)
-                                    checking.set(false)
-                                }
-                            }
+                    val text = try {
+                        if (accepted.get() || disposed.get()) {
+                            null
+                        } else {
+                            // YUV_420_888: plane 0 is luminance with a pixel stride of 1; a QR reads at any rotation
+                            val plane = proxy.planes[0]
+                            val buf = plane.buffer
+                            val y = ByteArray(buf.remaining()).also { buf.get(it) }
+                            QrImage.decode(y, plane.rowStride, proxy.width, proxy.height)
                         }
-                        .addOnCompleteListener { proxy.close() }
+                    } finally {
+                        proxy.close()
+                    }
+                    if (text != null && !accepted.get() && checking.compareAndSet(false, true)) {
+                        main.execute {
+                            if (!disposed.get() && currentOnCode(text)) accepted.set(true)
+                            checking.set(false)
+                        }
+                    }
                 }
                 val selector = when {
                     provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -111,7 +110,6 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
         onDispose {
             disposed.set(true)
             if (future.isDone) runCatching { future.get().unbindAll() }
-            scanner.close()
             executor.shutdown()
         }
     }
