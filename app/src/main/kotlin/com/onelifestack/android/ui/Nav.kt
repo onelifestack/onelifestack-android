@@ -10,6 +10,9 @@ import com.onelifestack.android.pairing.NewDeviceDriver
 sealed interface Screen {
     data object Loading : Screen
     data object Lost : Screen
+
+    /** Reading the stored sign-in failed in a way that may pass (not a lost key): nothing is wiped. */
+    data object StartFailed : Screen
     data class Welcome(val note: String? = null) : Screen
     data class Create(val busy: Boolean = false, val error: String? = null) : Screen
     class ShowWords(val acc: AccountFlows.NewAccount, val words: List<String>) : Screen
@@ -31,8 +34,11 @@ sealed interface Screen {
 
 object Nav {
     sealed interface Back {
-        /** Back does nothing here (the system handles Welcome and Home: the app closes). */
+        /** A step is storing things: Back is swallowed until it ends. */
         data object Stay : Back
+
+        /** A screen the app may start on: Back goes to the system, which closes the app. */
+        data object Exit : Back
 
         /** Cancel any running step, end [abandon]'s sign-in if set, and show [screen]. */
         class To(val screen: Screen, val abandon: AccountFlows.PasswordSignIn? = null) : Back
@@ -41,15 +47,20 @@ object Nav {
     fun back(s: Screen, email: String): Back = when (s) {
         // a sign-up or sign-in step is storing things: let it finish rather than leave it half done
         is Screen.Create -> if (s.busy) Back.Stay else Back.To(Screen.Welcome())
-        is Screen.SignIn -> if (s.busy || s.again) Back.Stay else Back.To(Screen.Welcome())
+        // Sign in again keeps the account on the phone: leaving it for Welcome needs "Use another account"
+        is Screen.SignIn -> when {
+            s.busy -> Back.Stay
+            s.again -> Back.Exit
+            else -> Back.To(Screen.Welcome())
+        }
         is Screen.EnterWords -> if (s.busy) Back.Stay else Back.To(Screen.Welcome(), abandon = s.signIn)
         is Screen.Quiz -> if (s.busy) Back.Stay else Back.To(Screen.ShowWords(s.acc, s.words))
-        // the account exists with these words only: stay until three of them are checked
-        is Screen.ShowWords -> Back.Stay
+        // the account exists with these words only: the app may close, but never leave them for another screen
+        is Screen.ShowWords -> Back.Exit
         // a claim or an approve may be waiting on the other device: Back cancels it
         is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Back.To(Screen.Home(email))
         is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
-        is Screen.Home, is Screen.Loading, is Screen.Welcome -> Back.Stay
+        is Screen.Home, is Screen.Loading, is Screen.Welcome, is Screen.StartFailed -> Back.Exit
     }
 
     /** Plain words for a failed call. [onCodeScreen]: a 404 then means nobody shows that code. */

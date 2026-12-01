@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.android.BuildConfig
+import com.onelifestack.android.account.ACCOUNT_CHANGED
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.FlowError
 import com.onelifestack.android.account.SecretStore
@@ -59,7 +60,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var claimer: ClaimerDriver? = null
 
     init {
-        io({ _screen.value = Screen.Welcome(it) }) { _screen.value = start() }
+        retryStart()
+    }
+
+    /** Reads the stored sign-in; a failure that isn't a lost key wipes nothing and offers "Try again". */
+    fun retryStart() {
+        _screen.value = Screen.Loading
+        io({ _screen.value = Screen.StartFailed }) { _screen.value = start() }
     }
 
     private suspend fun start(): Screen = when (val s = Session.start(secrets)) {
@@ -95,6 +102,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** An empty account whose person has no words: make fresh ones instead. */
     fun newWords(s: Screen.EnterWords) {
+        if (s.busy) return
+        // busy: one tap makes one root (Back waits), so the words shown are the root stored
+        _screen.value = Screen.EnterWords(s.signIn, s.empty, busy = true)
         io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
             val fresh = flows.freshForEmptyAccount(s.signIn) ?: throw FlowError("not_empty", "This account already has devices.")
             _screen.value = Screen.ShowWords(fresh, words.toWords(fresh.root))
@@ -277,7 +287,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             runCatching { secrets.clear() }
             _screen.value = Screen.Lost
         } catch (e: FlowError) {
-            if (e.code == "unlinked") _screen.value = Screen.Welcome(e.message) else onError(e.message ?: e.code)
+            if (e.code == "unlinked" || e.code == ACCOUNT_CHANGED) _screen.value = Screen.Welcome(e.message) else onError(e.message ?: e.code)
         } catch (e: ApiError) {
             val s = _screen.value
             if (e.status == 401 && hasToken()) signedOut() else onError(Nav.message(e, s is Screen.TypeCode || s is Screen.Scan))

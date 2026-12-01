@@ -14,6 +14,9 @@ class FlowError(val code: String, message: String) : Exception(message) {
     override fun toString() = "FlowError($code)"
 }
 
+/** [FlowError] code: another device set the account up while this one was showing its new words. */
+const val ACCOUNT_CHANGED = "account_changed"
+
 /** What the account check write did (web `writeAccountCheck`). */
 enum class CheckResult { WRITTEN, PRESENT, MISMATCH }
 
@@ -67,12 +70,45 @@ class AccountFlows(
         return NewAccount(a.token ?: return null, User(a.userId ?: return null, a.email.orEmpty()), a.root)
     }
 
-    /** After the three words were checked: register the device, write the account check, clear the pending mark. */
+    /**
+     * After the three words were checked: claim the account for this root (its check), then register the device and
+     * clear the pending mark. If another device set the account up meanwhile, this root is no longer trusted: the
+     * phone's copy is wiped and [FlowError] `account_changed` sends the person back to Welcome.
+     */
     suspend fun finish(acc: NewAccount): CheckResult {
+        val r = try {
+            writeCheckAsFirst(acc.token, acc.root)
+        } catch (e: FlowError) {
+            secrets.clear()
+            quietlyEnd(acc.token)
+            throw FlowError(ACCOUNT_CHANGED, "This account was set up on another device meanwhile. Sign in with that device instead.")
+        }
         ensureRegistered(acc.token, acc.user.id)
-        val r = writeCheck(acc.token, acc.root)
         secrets.remove(Secrets.WORDS_PENDING)
         return r
+    }
+
+    /**
+     * A first device's root may write the check only while the account is still empty (owner ruling): no check, and
+     * no device but possibly this phone's own. Both are read now, not from an earlier snapshot. A check another root
+     * wrote is `bad_words`; another device without a check is `no_account_check`.
+     */
+    private suspend fun writeCheckAsFirst(token: String, root: ByteArray): CheckResult {
+        val others = api.listDevices(token).count { !it.current }
+        return when (val check = api.getCheck(token)) {
+            is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) {
+                CheckResult.PRESENT
+            } else {
+                throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
+            }
+            ServerCheck.None -> {
+                if (others > 0) throw FlowError(WordsRule.NO_ACCOUNT_CHECK, "Your words can't be checked yet. Use another device instead.")
+                when (writeCheck(token, root)) {
+                    CheckResult.MISMATCH -> throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
+                    else -> CheckResult.WRITTEN
+                }
+            }
+        }
     }
 
     /**
@@ -121,11 +157,8 @@ class AccountFlows(
                 },
             )
             WordsRule.Decision.FirstDevice -> {
-                // The empty-account snapshot may be stale: write (or compare) the check before keeping anything.
-                val r = writeCheck(s.reply.token, root)
-                if (r == CheckResult.MISMATCH) {
-                    throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
-                }
+                // The empty-account snapshot may be stale: claim the account (re-read) before keeping anything.
+                val r = writeCheckAsFirst(s.reply.token, root)
                 keep(root, s.reply.token, s.reply.user)
                 ensureRegistered(s.reply.token, s.reply.user.id)
                 r

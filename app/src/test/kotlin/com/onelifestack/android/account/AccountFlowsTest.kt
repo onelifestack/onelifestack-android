@@ -68,6 +68,47 @@ class AccountFlowsTest {
         assertTrue(server.devices.isEmpty())
     }
 
+    /** Second review H1: another device set the account up while these words were on screen. */
+    @Test fun finishingAfterAnotherRootClaimedTheAccountWipesAndRegistersNothing() = runTest {
+        val f = flows()
+        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        server.accounts["a@b.c"]!!.check = AccountCheck.seal(ByteArray(16) { 9 })
+        val e = runCatching { f.finish(acc) }.exceptionOrNull()
+        assertEquals(ACCOUNT_CHANGED, (e as FlowError).code)
+        assertTrue(secrets.values.isEmpty())
+        assertTrue(server.devices.isEmpty())
+        assertEquals(listOf(acc.token), server.ended)
+    }
+
+    @Test fun finishingAfterAnotherDeviceRegisteredWithoutACheckIsRefusedToo() = runTest {
+        val f = flows()
+        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        server.devices += FakeServerApi.Device("other", acc.user.id, "B", "S", "elsewhere")
+        assertEquals(ACCOUNT_CHANGED, (runCatching { f.finish(acc) }.exceptionOrNull() as FlowError).code)
+        assertNull(server.accounts["a@b.c"]!!.check)
+    }
+
+    @Test fun finishingAgainAfterAPartialRunIsFine() = runTest {
+        val f = flows()
+        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        f.finish(acc)
+        secrets.putAll(mapOf(Secrets.WORDS_PENDING to byteArrayOf(1)))
+        assertEquals(CheckResult.PRESENT, f.finish(acc)) // its own device and check don't count against it
+        assertEquals(1, server.devices.size)
+    }
+
+    /** Second review M2: the empty-account snapshot is re-read for devices too, not only for the check. */
+    @Test fun firstDeviceWordsAreRefusedWhenADeviceAppearedMeanwhile() = runTest {
+        val a = server.addAccount("a@b.c")
+        val f = flows()
+        val s = f.signIn("a@b.c", "pw")
+        server.devices += FakeServerApi.Device("other", a.user.id, "B", "S", "elsewhere")
+        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        assertEquals("no_account_check", (e as FlowError).code)
+        assertTrue(secrets.values.isEmpty())
+        assertEquals(0, server.putChecks)
+    }
+
     /** Review M1: a check write that failed is done on the next start. */
     @Test fun resumeWritesAMissingCheckAndRegistersAMissingDevice() = runTest {
         val f = flows()

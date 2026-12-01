@@ -53,11 +53,16 @@ import com.onelifestack.android.pairing.NewDeviceDriver
 /** Functional first (plan 4: polish later). Buttons are at least 48 dp tall; every screen scrolls for large fonts. */
 @Composable
 fun AppScreens(model: AppModel, screen: Screen) {
-    // Home and Welcome leave the app on Back, like any start screen.
-    BackHandler(enabled = screen !is Screen.Home && screen !is Screen.Loading && screen !is Screen.Welcome) { model.back() }
+    // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
+    BackHandler(enabled = Nav.back(screen, "") != Nav.Back.Exit) { model.back() }
     SecureWhile(screen.secret)
     when (screen) {
         Screen.Loading -> Page { CircularProgressIndicator() }
+        Screen.StartFailed -> Page {
+            Title("Something went wrong")
+            Body("This phone couldn't read its saved sign-in just now. Nothing was removed.")
+            Primary("Try again", onClick = model::retryStart)
+        }
         Screen.Lost -> Page {
             Title("Sign in again")
             Body("This phone can no longer read its saved sign-in (its secure key store lost the key), so it was cleared. Anything already synced to your other devices is still there. Sign in again to add this phone back.")
@@ -105,8 +110,13 @@ fun AppScreens(model: AppModel, screen: Screen) {
         is Screen.Scan -> Page {
             Title("Scan a code")
             Body("Point the camera at the code on the new device.")
-            screen.error?.let { Error(it) }
-            QrScanner(onCode = model::scanned, onUnavailable = { model.goTypeCode() })
+            if (screen.error != null) {
+                // stop scanning: the same code is likely still in view, and re-claiming it would hit the rate limit
+                Error(screen.error)
+                Primary("Scan again", onClick = model::goScan)
+            } else {
+                QrScanner(onCode = model::scanned, onUnavailable = { model.goTypeCode() })
+            }
             Secondary("Type the code instead", onClick = model::goTypeCode)
         }
         is Screen.Approve -> Page {
@@ -116,7 +126,8 @@ fun AppScreens(model: AppModel, screen: Screen) {
             screen.error?.let { Error(it) }
             if (screen.busy) {
                 CircularProgressIndicator()
-                Secondary("Cancel", onClick = model::back)
+                Body("If the new device already got the approval, it joins anyway; you can remove it in Devices.")
+                Secondary("Stop waiting", onClick = model::back)
             } else {
                 Primary("They match, add it") { model.approve(screen) }
                 Secondary("They don't match", onClick = model::back)
@@ -173,8 +184,17 @@ private fun SignInForm(model: AppModel, s: Screen.SignIn) = Page {
     if (s.busy) CircularProgressIndicator() else {
         Primary("Sign in", enabled = email.isNotBlank() && password.isNotEmpty()) { model.signIn(s.again, email, password) }
         if (s.again) {
-            Secondary("Use another account", onClick = model::forgetAccount)
-            Body("This removes this phone's copy of ${s.email.ifBlank { "the account" }}. What was synced stays on your other devices.")
+            var confirming by rememberSaveable { mutableStateOf(false) }
+            if (!confirming) {
+                Secondary("Use another account") { confirming = true }
+            } else {
+                Error(
+                    "This removes ${s.email.ifBlank { "the account" }} from this phone, including its key. " +
+                        "If this is your only device, you'll need your 12 recovery words to get back in.",
+                )
+                Secondary("Remove it from this phone", onClick = model::forgetAccount)
+                TextButton(onClick = { confirming = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep it") }
+            }
         } else {
             TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
         }

@@ -35,20 +35,23 @@ class NavTest {
         assertEquals(Screen.Home("a@b.c"), target(Screen.Scan()))
     }
 
-    @Test fun theNewAccountsWordsCannotBeLeftAndTheQuizGoesBackToThem() {
-        assertSame(Nav.Back.Stay, Nav.back(Screen.ShowWords(acc, words), "a@b.c"))
+    @Test fun theNewAccountsWordsCannotBeLeftForAnotherScreenAndTheQuizGoesBackToThem() {
+        assertSame(Nav.Back.Exit, Nav.back(Screen.ShowWords(acc, words), "a@b.c"))
         assertTrue(target(Screen.Quiz(acc, words, WordQuiz.pick(java.util.Random(1)))) is Screen.ShowWords)
     }
 
     @Test fun signInAgainNeedsTheExplicitExitAndLeavingWordsEndsTheSignIn() {
-        assertSame(Nav.Back.Stay, Nav.back(Screen.SignIn(again = true), "a@b.c"))
+        assertSame(Nav.Back.Exit, Nav.back(Screen.SignIn(again = true), "a@b.c"))
+        assertSame(Nav.Back.Stay, Nav.back(Screen.SignIn(again = true, busy = true), "a@b.c"))
         val b = Nav.back(Screen.EnterWords(signIn, empty = false), "a@b.c") as Nav.Back.To
         assertSame(signIn, b.abandon)
         assertEquals(Screen.Welcome(), b.screen)
     }
 
     @Test fun startScreensLeaveTheAppToTheSystem() {
-        for (s in listOf(Screen.Welcome(), Screen.Home("x"), Screen.Loading)) assertSame(Nav.Back.Stay, Nav.back(s, "x"))
+        for (s in listOf(Screen.Welcome(), Screen.Home("x"), Screen.Loading, Screen.StartFailed)) {
+            assertSame(s.toString(), Nav.Back.Exit, Nav.back(s, "x"))
+        }
     }
 
     @Test fun messagesArePlainWords() {

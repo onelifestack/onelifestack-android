@@ -23,6 +23,8 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * A lost key (the alias is gone, or unwrapping fails) is [SecretsLost], never a new key: [get] does not create one,
  * so the values wrapped with the old key are not silently orphaned. The app then wipes and asks to sign in again.
+ * Keystore's unchecked `ProviderException` is left as it is: some are transient (keystore busy or restarting), and
+ * wiping on one would lose an account whose words were never written. The app offers "Try again" for those.
  *
  * Writes are synchronous (`commit`) and [putAll] writes several values in one edit, so a one-shot token and the root
  * it came with reach the disk together or not at all. A failed write throws, but SharedPreferences has already
@@ -55,8 +57,6 @@ class SecretStore internal constructor(context: Context, file: String, private v
             c.updateAAD(name.encodeToByteArray())
             c.doFinal(blob, 12, blob.size - 12)
         } catch (e: GeneralSecurityException) { // bad tag, permanently invalidated key, unrecoverable key
-            throw SecretsLost(e)
-        } catch (e: java.security.ProviderException) { // Keystore's unchecked failures
             throw SecretsLost(e)
         } catch (e: IllegalArgumentException) { // a mangled blob
             throw SecretsLost(e)
@@ -97,8 +97,6 @@ class SecretStore internal constructor(context: Context, file: String, private v
             try {
                 keyStore().getKey(alias, null) as SecretKey?
             } catch (e: GeneralSecurityException) {
-                throw SecretsLost(e)
-            } catch (e: java.security.ProviderException) {
                 throw SecretsLost(e)
             }
 
