@@ -20,8 +20,8 @@ under "What ran" have run.
 - `./gradlew testDebugUnitTest lint --offline --max-workers=2`: BUILD SUCCESSFUL at e7476af. Lint: 5 warnings, all from before
   this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore), no errors. `--offline` as in every
   earlier phase: this Gradle can't reach Maven (PKIX), so the issue's command without it can't resolve anything.
-- `./gradlew assembleRelease --offline --max-workers=2`: BUILD SUCCESSFUL at 88eba49 and again at 17f33c0 (unsigned
-  APK; nothing signed or uploaded). Not rebuilt after e7476af (one Kotlin file of glue changed).
+- `./gradlew assembleRelease --offline --max-workers=2`: BUILD SUCCESSFUL at 88eba49, at 17f33c0, and at 5d917f9
+  (same code as e7476af, the last code commit). Unsigned APK; nothing signed or uploaded.
 - The shared contract vectors still pass (`ContractVectorsTest`, 10 tests; `ContractReviewTest`, 10).
 - **Not run:** `loop gate android` (needs approval), `zipalign -c -P 16 -v 4` (blocked by this session's
   permissions, as was a Python check of the zip offsets), any emulator or device run, anything against the snapshot,
