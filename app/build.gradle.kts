@@ -13,6 +13,8 @@ val allowedPermissions = setOf(
     "com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     "android.permission.INTERNET",
     "android.permission.CAMERA",
+    // WAKE_LOCK: WorkManager (phase 3, the 15-minute usage read) holds a wake lock while a job runs.
+    "android.permission.WAKE_LOCK",
 )
 
 android {
