@@ -111,7 +111,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         }
         Onboarding.Step.SYNC -> {
             Title("Sync your devices")
-            Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted. It syncs when you open the app and about every 15 minutes.")
+            Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted. It syncs when you open the app and about every 15 minutes, or later on some phones.")
             Body("With sync off, everything stays on this phone, and each device will remind you on its own.")
             Primary("Turn sync on") { model.syncChosen(true) }
             Secondary("Keep sync off", onClick = { model.syncChosen(false) })
