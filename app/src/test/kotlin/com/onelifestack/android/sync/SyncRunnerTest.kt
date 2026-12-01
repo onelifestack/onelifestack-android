@@ -238,6 +238,38 @@ class SyncRunnerTest {
         assertEquals(1, most)
     }
 
+    /**
+     * #16 review minor 2: the 404 branch asks the device list whether this phone is gone. A cancel while that list is
+     * out (the app closing, the job stopped) ends the round as cancelled and wipes nothing; it is never read as "not
+     * gone" and turned back into the 404.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun aCancelDuringTheListInThe404BranchWipesNothingAndEndsCancelled() = runBlocking {
+        val phone = Phone(a)
+        Phone(b)
+        val listing = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val api = object : ServerApi by server {
+            override suspend fun setSync(token: String, id: String, sync: Boolean): DeviceView =
+                throw ApiError(404, "not_found", "No such device")
+            override suspend fun listDevices(token: String): List<DeviceView> {
+                listing.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val r = SyncRunner(
+            phone.secrets, api, { phone.db }, { now }, { "UTC" }, { "P" },
+            pendingChoice = { false }, wipe = { phone.wiped++ }, transport = { relay.transportFor(a) },
+        )
+        val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.Default) { r.round() }
+        listing.await()
+        job.cancel()
+        kotlinx.coroutines.yield()
+        while (!job.isCompleted) kotlinx.coroutines.delay(10)
+        assertTrue("ended cancelled, not with the 404", job.getCompletionExceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(0, phone.wiped)
+        assertTrue(phone.secrets.get(Secrets.ROOT) != null)
+    }
+
     @Test fun aSignedOutPhoneKeepsEverything() {
         val phone = Phone(a)
         Phone(b)

@@ -7,6 +7,7 @@ import com.onelifestack.android.contract.Envelope
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.usage.LocalStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -101,9 +102,18 @@ class SyncRunner(
         }
     }
 
-    /** A 404 for this device's own row (the pause PATCH): unlinked only if the list agrees. */
+    /**
+     * A 404 for this device's own row (the pause PATCH): unlinked only if the list agrees. A failed list is "not
+     * gone"; a cancel is passed on (never read as an answer).
+     */
     private suspend fun isGone(token: String, self: String): Boolean =
-        runCatching { api.listDevices(token).none { it.id == self } }.getOrDefault(false)
+        try {
+            api.listDevices(token).none { it.id == self }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
 
     companion object {
         const val PICKUP_DAYS = 30L
