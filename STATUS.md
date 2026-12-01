@@ -31,6 +31,14 @@ have run.
   - **Debug server URL:** `https://homelab.tail38d2ad.ts.net:8445` is a `buildConfigField` for debug, as plan 4
     says. Release has `""` and every call answers "This build has no server set". A reviewer flagged that a
     personal hostname is now in the repo. Kept, because the plan names it.
+- **Typed words on an empty account: please confirm.** Your brief lists the first device (no devices, no check) as
+  a trusted root that writes the check, and the code does that. But the vendored `web-vault/accountCheck.ts`
+  (lines 77, 91–94) says a typed-words root "may only ever match a check, never write the first one". The
+  `rootTrust.ts` it imports isn't vendored, and the local web checkout doesn't have it.
+  - **What the app does:** on an empty account, Enter words offers both typing words and "I don't have words yet:
+    make new ones".
+  - **Safeguard:** either way, the check and the device list are re-read just before the check is written.
+  - **If the web's stricter reading is right,** drop the typed path for empty accounts (`WordsRule.FirstDevice`).
 - **The vendored README is out of date on typed words.** The code follows your ruling R-P3-6 (`WordsRule`):
   - an account with devices but no check refuses the words ("Your words can't be checked yet. Use another device
     instead.");
@@ -58,10 +66,13 @@ have run.
   - **Server time:** `ServerClock` takes it from `Date` and carries it on `elapsedRealtime`.
   - **JSON:** org.json, lenient, so `User.settings` with floats is fine.
 - `account/AccountFlows.kt`:
-  - **Create account:** register → token → a fresh root, stored at once and marked `words_pending`. The quiz checks
-    three words; then the device is registered and the check written.
-  - **Sign in with email + words** (R-P3-6). An empty account (no devices, no check) gets fresh words instead of
-    being asked for some. On the first device, the check is written or compared *before* anything is kept.
+  - **Create account:** register → token → a fresh root, stored at once and marked `words_pending`. The quiz
+    checks three words; then the account is claimed and the device registered.
+    - **Claiming:** the check and devices are re-read; the check is written, or compared if present.
+    - **If another device set the account up meanwhile,** the phone's copy is wiped and the person is sent to
+      Welcome (`account_changed`).
+  - **Sign in with email + words** (R-P3-6). An empty account can type words (first device) or get fresh ones. For
+    a first device, the check and the device list are re-read and the check written before anything is kept.
   - **Sign in again:** after a 401 the root and device are kept, and the device is re-bound. `at` comes from server
     time, strictly above the last one sent, and is stored before the call.
   - **Unlinked device:** everything is wiped and the app returns to Welcome.
@@ -103,8 +114,10 @@ have run.
     ours was sent aborts with `nonce_before_ready`. All three new tests were red first.
   - **(d)** `SecretStore`:
     - KDoc: the key lives in the TEE where there is one, in software otherwise; no StrongBox.
-    - A missing alias, or any unwrap failure (`GeneralSecurityException`, `ProviderException`), is `SecretsLost`.
-      `get` never creates a key, and `putAll` creates one only while nothing is stored.
+    - A missing alias, or an unwrap failure (`GeneralSecurityException`), is `SecretsLost`. `get` never creates a
+      key, and `putAll` creates one only while nothing is stored.
+    - Keystore's `ProviderException` is not treated as lost: some are transient. Start shows "Try again" and
+      wipes nothing. Which errors each maker's Keystore treats as permanent has not been checked on devices.
     - `Session.start` wipes the store and shows "Sign in again" (JVM test with an in-memory `Secrets`).
     - The instrumented `aLostKeystoreKeyIsSecretsLostNotANewKey` compiles; **it has never run**.
   - **(e)** `assets/bip39-english.txt` is copied from `onelifestack-app/apps/web/node_modules/@scure/bip39`
@@ -116,9 +129,27 @@ have run.
 
 **Checks:**
 - **Passing:** `./gradlew --offline --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
-  assembleDebugAndroidTest` passes on f4bcf49. It runs 130 JVM tests, 0 failures: 29 pairing state machine,
-  7 pairing drivers on a fake server with virtual time, 16 account flows, 11 HTTP, 10 BIP-39, 4 words rule,
-  4 session start, 5 account check, 3 rebind, 40 contract, 1 template.
+  assembleDebugAndroidTest` passes on the last code commit. It runs 142 JVM tests, 0 failures:
+  - 29 pairing state machine;
+  - 7 pairing drivers on a fake server with virtual time;
+  - 21 account flows;
+  - 12 HTTP;
+  - 10 BIP-39;
+  - 6 Back rules and error copy;
+  - 4 words rule;
+  - 4 session start;
+  - 5 account check;
+  - 3 rebind;
+  - 40 contract;
+  - 1 template.
+  
+  The plan's "instrumented test for the pairing state machine with a fake server" is **JVM-only** here: it uses
+  the fake server and virtual time, not a device.
+- **Test order:**
+  - Only the (c) nonce tests were seen red before their fix.
+  - (b) was green from the start.
+  - The (a) words-rule tests and the review regression tests (H1, M1–M4, and the second review's H1 and M2) were
+    written alongside their fixes and first ran green. They were never seen failing against the old code.
 - **Not run:**
   - `../pipeline/bin/loop gate android` (approval refused).
   - `adb` and the emulator (refused), so none of the following ran:
@@ -132,8 +163,25 @@ have run.
   - Not checked: 360 dp, large font, dark mode and TalkBack.
   - `loop audit` and `loop lesson list`.
   - The Kan card and the developer site were not updated.
-- **Not unit-tested:** `AppModel` (an AndroidViewModel: navigation, Back while busy, error routing), the Compose
-  screens and the scanner. They only compile and pass lint.
+- **Not unit-tested:**
+  - `AppModel`'s glue (an AndroidViewModel), the Compose screens and the scanner. They only compile and pass lint.
+  - The Back rules and error copy were moved into `ui/Nav.kt` and are tested.
+  - Untested: the double-tap guard on "make new ones" (second review H2) and the scanner's stop after a failed
+    claim (M4).
+- **First device check to run:** a QR scan on an API 34+ emulator, watching logcat for a datatransport
+  `SecurityException` (ML Kit, see "Waiting for the owner").
+
+### Second review (android-reviewer on c05539c..98bb809)
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 finish ignores a MISMATCH; a stale pending root is kept after another device set the account up | accepted | `finish` claims the account (re-reads devices and check) before registering; else wipe + `account_changed` → Welcome. Tests |
+| H2 double tap on "make new ones" can show one root and store another | accepted | Busy state; Back waits. Not tested (model glue) |
+| M1 any ProviderException wipes everything | accepted | No longer SecretsLost; start shows Try again and wipes nothing |
+| M2 first-device words use a stale device count | accepted | Device list re-read before the check is written. Test |
+| M3 "Use another account" wipes in one tap; copy over-promises | accepted | Confirm step; copy names the 12 words for an only device |
+| M4 a failed scan re-claims the same code in a loop | accepted | Scanner stops on an error until "Scan again". Not tested |
+| L1 Cancel during approve can't undo it | accepted | "Stop waiting" and copy that says it may join anyway |
+| L2 Back swallowed on screens the app starts on | accepted | `Nav.Back.Exit` for Welcome, Home, Sign in again, the pending words; tests |
 
 ### Phase 2b review (android-reviewer on b092aba..c05539c)
 | Finding | Label | Why / fix |
