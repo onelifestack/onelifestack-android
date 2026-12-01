@@ -66,8 +66,8 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         }
         Onboarding.Step.USAGE -> {
             Title("See your screen time")
-            Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day and get reminders to take a break.")
-            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone and isn't sent to anyone. With sync on, only your own devices can read it.")
+            Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day.")
+            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone. If you turn sync on, it goes to your other devices end-to-end encrypted: the server passes it on but can't read it.")
             Body("On the next screen, find OneLifeStack and turn on usage access. Then come back here.")
             s.note?.let { Error(it) }
             Primary("Open settings") { openUsageAccess(context) }
@@ -111,9 +111,9 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         }
         Onboarding.Step.SYNC -> {
             Title("Sync your devices")
-            Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted.")
-            Body("With sync off, everything stays on this phone, and each device reminds you on its own.")
             Body("Sync starts in an update coming soon; your choice is kept for it.")
+            Body("With sync on, this phone will share its screen time and reminders with your other devices, end-to-end encrypted.")
+            Body("With sync off, everything will stay on this phone, and each device will remind you on its own.")
             Primary("Turn sync on") { model.syncChosen(true) }
             Secondary("Keep sync off", onClick = { model.syncChosen(false) })
             Secondary("Turn sync on and add your other devices", onClick = { model.syncChosen(on = true, addDevices = true) })
@@ -186,7 +186,8 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             if (facts.isNotEmpty()) Body(facts.joinToString(" · "))
             if (t.apps.isEmpty()) Body(if (s.usageOff) "Nothing counted today yet." else "No app time today yet.")
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                t.apps.forEach { a ->
+                // keyed by app: a re-sorted list must not leave a row with another app's icon
+                t.apps.forEach { a -> androidx.compose.runtime.key(a.appId) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -204,7 +205,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
                         }
                         Text(TimeText.duration(a.seconds), style = MaterialTheme.typography.bodyLarge)
                     }
-                }
+                } }
             }
         }
     }
