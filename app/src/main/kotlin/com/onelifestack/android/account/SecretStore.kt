@@ -56,6 +56,8 @@ class SecretStore internal constructor(context: Context, file: String, private v
             c.doFinal(blob, 12, blob.size - 12)
         } catch (e: GeneralSecurityException) { // bad tag, permanently invalidated key, unrecoverable key
             throw SecretsLost(e)
+        } catch (e: java.security.ProviderException) { // Keystore's unchecked failures
+            throw SecretsLost(e)
         } catch (e: IllegalArgumentException) { // a mangled blob
             throw SecretsLost(e)
         }
@@ -95,6 +97,8 @@ class SecretStore internal constructor(context: Context, file: String, private v
             try {
                 keyStore().getKey(alias, null) as SecretKey?
             } catch (e: GeneralSecurityException) {
+                throw SecretsLost(e)
+            } catch (e: java.security.ProviderException) {
                 throw SecretsLost(e)
             }
 

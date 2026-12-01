@@ -106,7 +106,7 @@ class OlsApi(private val http: Http) : ServerApi {
     override suspend fun token(email: String, password: String, deviceName: String): TokenReply {
         val body = JSONObject().put("email", email).put("password", password).put("deviceName", deviceName.take(80))
         val o = http.send("POST", "/api/auth/token", body).obj()
-        return TokenReply(o.need("token"), user(o.getJSONObject("user")))
+        return TokenReply(o.need("token"), user(o.optJSONObject("user") ?: throw badReply()))
     }
 
     override suspend fun me(token: String): User = user(http.send("GET", "/api/auth/me", bearer = token).obj())
@@ -130,7 +130,7 @@ class OlsApi(private val http: Http) : ServerApi {
 
     override suspend fun listDevices(token: String): List<DeviceView> {
         val a = http.send("GET", "/api/devices", bearer = token).arr()
-        return (0 until a.length()).map { device(a.getJSONObject(it)) }
+        return (0 until a.length()).map { device(a.optJSONObject(it) ?: throw badReply()) }
     }
 
     override suspend fun registerDevice(
@@ -199,8 +199,9 @@ class OlsApi(private val http: Http) : ServerApi {
 
         private fun seg(id: String) = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
 
-        private fun JSONObject.need(name: String): String =
-            str(name) ?: throw ApiError(200, "bad_reply", "The server sent an answer this app can't read.")
+        private fun badReply() = ApiError(200, "bad_reply", "The server sent an answer this app can't read.")
+
+        private fun JSONObject.need(name: String): String = str(name) ?: throw badReply()
 
         private fun user(o: JSONObject) = User(o.need("id"), o.need("email"))
 

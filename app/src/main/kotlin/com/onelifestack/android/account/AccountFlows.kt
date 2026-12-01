@@ -42,18 +42,46 @@ class AccountFlows(
 
     // ---- Create account ------------------------------------------------------------------------------------------
 
-    /** `POST /register`, then `/token`. The root is made here and shown as words; nothing is stored until [finish]. */
+    /** `POST /register`, then `/token`, then [startFresh]. */
     suspend fun createAccount(email: String, password: String, displayName: String, invite: String?): NewAccount {
         api.register(email.trim(), password, displayName.trim(), invite)
         val t = api.token(email.trim(), password, deviceName)
-        return NewAccount(t.token, t.user, newRoot())
+        return startFresh(t.token, t.user)
     }
 
-    /** After the three words were checked: keep the root, register the device, write the account check. */
+    /**
+     * An account with no devices and no check (just created, or a sign-up cut off before its words were kept): a
+     * fresh root, stored at once and marked pending until three of its words are checked. Leaving the words screen
+     * or losing the process then never leaves an account whose words nobody saw ([pendingAccount] resumes it).
+     */
+    fun startFresh(token: String, user: User): NewAccount {
+        val acc = NewAccount(token, user, newRoot())
+        keep(acc.root, token, user, mapOf(Secrets.WORDS_PENDING to byteArrayOf(1)))
+        return acc
+    }
+
+    /** The new account whose words were not checked yet, if this phone holds one. */
+    fun pendingAccount(): NewAccount? {
+        if (secrets.get(Secrets.WORDS_PENDING) == null) return null
+        val a = StoredAccount.load(secrets) ?: return null
+        return NewAccount(a.token ?: return null, User(a.userId ?: return null, a.email.orEmpty()), a.root)
+    }
+
+    /** After the three words were checked: register the device, write the account check, clear the pending mark. */
     suspend fun finish(acc: NewAccount): CheckResult {
-        keep(acc.root, acc.token, acc.user)
         ensureRegistered(acc.token, acc.user.id)
-        return writeCheck(acc.token, acc.root)
+        val r = writeCheck(acc.token, acc.root)
+        secrets.remove(Secrets.WORDS_PENDING)
+        return r
+    }
+
+    /**
+     * On every start while signed in: finishes what an interrupted run left (device registration, the account check).
+     * Safe for any stored root: each one is trusted (new account, first device, pairing) or opened an existing check.
+     */
+    suspend fun resume(token: String, userId: String): CheckResult {
+        ensureRegistered(token, userId)
+        return writeCheck(token, StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "Nothing stored."))
     }
 
     // ---- Sign in with email and words -----------------------------------------------------------------------------
@@ -89,9 +117,14 @@ class AccountFlows(
                 },
             )
             WordsRule.Decision.FirstDevice -> {
+                // The empty-account snapshot may be stale: write (or compare) the check before keeping anything.
+                val r = writeCheck(s.reply.token, root)
+                if (r == CheckResult.MISMATCH) {
+                    throw FlowError(WordsRule.BAD_WORDS, "These words belong to another account, or a word is wrong.")
+                }
                 keep(root, s.reply.token, s.reply.user)
                 ensureRegistered(s.reply.token, s.reply.user.id)
-                writeCheck(s.reply.token, root)
+                r
             }
             WordsRule.Decision.Verified -> {
                 keep(root, s.reply.token, s.reply.user)
@@ -100,6 +133,10 @@ class AccountFlows(
             }
         }
     }
+
+    /** An account with no devices and no check has no words to type: give it fresh ones instead ([startFresh]). */
+    fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? =
+        if (s.otherDevices == 0 && s.check == ServerCheck.None) startFresh(s.reply.token, s.reply.user) else null
 
     /** The person left the words step: end the sign-in the password opened. */
     suspend fun abandon(s: PasswordSignIn) = quietlyEnd(s.reply.token)
@@ -120,6 +157,9 @@ class AccountFlows(
 
     /** The root and token the claimer sent: trusted (it came from a device of the account), so it may write the check. */
     suspend fun joinedByPairing(root: ByteArray, token: String, email: String): CheckResult {
+        // The token is minted once: keep it with the root before any other call can fail.
+        secrets.clear()
+        secrets.putAll(mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
         val user = api.me(token)
         keep(root, token, user.copy(email = user.email.ifEmpty { email }))
         ensureRegistered(token, user.id)
@@ -187,14 +227,20 @@ class AccountFlows(
         return if (AccountCheck.opens(root, existing as ServerCheck.Blob)) CheckResult.PRESENT else CheckResult.MISMATCH
     }
 
-    private fun keep(root: ByteArray, token: String, user: User) {
+    /**
+     * Stores the account. Anything left from another account (a device id, its keys, a re-bind time) is wiped first,
+     * or [ensureRegistered] would look for the old device in the new account and call this phone unlinked.
+     */
+    private fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) {
+        val previous = secrets.getString(Secrets.USER_ID)
+        if (previous != null && previous != user.id) secrets.clear()
         secrets.putAll(
             mapOf(
                 Secrets.ROOT to root,
                 Secrets.TOKEN to token.encodeToByteArray(),
                 Secrets.USER_ID to user.id.encodeToByteArray(),
                 Secrets.EMAIL to user.email.encodeToByteArray(),
-            ),
+            ) + extra,
         )
     }
 

@@ -9,7 +9,19 @@ import kotlinx.coroutines.delay
 import java.util.Base64
 
 /** A pairing that stopped: a one-shot rule broke, or the server said it is over. The person starts again. */
-class PairingFailed(val reason: String) : Exception("pairing_failed: $reason")
+class PairingFailed(val reason: String) : Exception("pairing_failed: $reason") {
+    /** Plain words for the person; the reason code itself is for logs. */
+    val plain: String
+        get() = when (reason) {
+            "expired", "gone" -> "The code expired. Start again with a new code."
+            "already_claimed" -> "That code was already used. Start again with a new code."
+            "rate_limited" -> "Too many tries. Wait a few minutes, then start again."
+            "claimer_gone" -> "The other device was signed out. Start again from a signed-in device."
+            "not_found" -> "That pairing no longer exists. Start again with a new code."
+            "network" -> "Can't reach OneLifeStack. Check your connection and start again."
+            else -> "Pairing stopped for your safety. Start again with a new code."
+        }
+}
 
 /** `ols-pair:1:<id>:<code>:<newPub b64url>` (docs/API.md "Pairing"; web `parseQr`). */
 object PairQr {
@@ -99,7 +111,7 @@ class NewDeviceDriver(
                 if (expired || CodeRotation.due(createdAt, elapsedMs(), claimed)) {
                     expired = false
                     val next = NewDevicePairing()
-                    val c = api.pairCreate(next.pub, name, created.id to created.secret)
+                    val c = create(next.pub, created.id to created.secret)
                     machine.cancel()
                     machine = next
                     created = c
@@ -145,6 +157,18 @@ class NewDeviceDriver(
             }
         } finally {
             machine.cancel()
+        }
+    }
+
+    /** A new code to replace [replaces]; a network blip is retried (the old code stays up meanwhile). */
+    private suspend fun create(pub: ByteArray, replaces: Pair<String, String>): PairCreated {
+        while (true) {
+            try {
+                return api.pairCreate(pub, name, replaces)
+            } catch (e: ApiError) {
+                if (e.status != 0) throw PairingFailed(e.code)
+                delay(pollMs)
+            }
         }
     }
 

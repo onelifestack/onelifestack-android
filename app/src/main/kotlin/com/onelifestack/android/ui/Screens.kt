@@ -1,7 +1,17 @@
 package com.onelifestack.android.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,12 +53,14 @@ import com.onelifestack.android.pairing.NewDeviceDriver
 /** Functional first (plan 4: polish later). Buttons are at least 48 dp tall; every screen scrolls for large fonts. */
 @Composable
 fun AppScreens(model: AppModel, screen: Screen) {
-    BackHandler(enabled = screen !is Screen.Home && screen !is Screen.Loading) { model.back() }
+    // Home and Welcome leave the app on Back, like any start screen.
+    BackHandler(enabled = screen !is Screen.Home && screen !is Screen.Loading && screen !is Screen.Welcome) { model.back() }
+    SecureWhile(screen.secret)
     when (screen) {
         Screen.Loading -> Page { CircularProgressIndicator() }
         Screen.Lost -> Page {
             Title("Sign in again")
-            Body("This phone can no longer read its saved sign-in (its secure key store lost the key), so it was cleared. Your data on your other devices is safe. Sign in again to add this phone back.")
+            Body("This phone can no longer read its saved sign-in (its secure key store lost the key), so it was cleared. Anything already synced to your other devices is still there. Sign in again to add this phone back.")
             Primary("OK", onClick = model::lostSeen)
         }
         is Screen.Welcome -> Page {
@@ -94,7 +106,7 @@ fun AppScreens(model: AppModel, screen: Screen) {
             Title("Scan a code")
             Body("Point the camera at the code on the new device.")
             screen.error?.let { Error(it) }
-            QrScanner(onCode = model::scanned, onDenied = { model.goTypeCode() })
+            QrScanner(onCode = model::scanned, onUnavailable = { model.goTypeCode() })
             Secondary("Type the code instead", onClick = model::goTypeCode)
         }
         is Screen.Approve -> Page {
@@ -136,7 +148,8 @@ private fun QuizForm(model: AppModel, s: Screen.Quiz) = Page {
     Title("Check three words")
     Body("Type these words from your list, to be sure they were written down right.")
     s.quiz.positions.forEachIndexed { i, p ->
-        Field("Word ${p + 1}", answers[i].value, { answers[i].value = it }, capitalize = false)
+        // Password type: keyboards must not learn the recovery words
+        Field("Word ${p + 1}", answers[i].value, { answers[i].value = it }, KeyboardType.Password)
     }
     s.error?.let { Error(it) }
     if (s.busy) CircularProgressIndicator() else {
@@ -156,7 +169,12 @@ private fun SignInForm(model: AppModel, s: Screen.SignIn) = Page {
     s.error?.let { Error(it) }
     if (s.busy) CircularProgressIndicator() else {
         Primary("Sign in", enabled = email.isNotBlank() && password.isNotEmpty()) { model.signIn(s.again, email, password) }
-        TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        if (s.again) {
+            Secondary("Use another account", onClick = model::forgetAccount)
+            Body("This removes this phone's copy of ${s.email.ifBlank { "the account" }}. What was synced stays on your other devices.")
+        } else {
+            TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+        }
     }
 }
 
@@ -230,16 +248,39 @@ private fun TypeCodeForm(model: AppModel, s: Screen.TypeCode) = Page {
 
 @Composable
 private fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
     content = content,
 )
+
+/** FLAG_SECURE while recovery words are on screen: no screenshots, a blank Recents thumbnail. */
+@Composable
+private fun SecureWhile(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(on) {
+        val window = (view.context.findActivity())?.window
+        if (on) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { if (on) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable private fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
 
 @Composable private fun Body(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
 
-@Composable private fun Error(text: String) = Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
+@Composable
+private fun Error(text: String) = Text(
+    text,
+    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    color = MaterialTheme.colorScheme.error,
+    style = MaterialTheme.typography.bodyLarge,
+)
 
 @Composable
 private fun Digits(digits: String) = Text(

@@ -11,6 +11,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +28,16 @@ class FakeWire {
         fun header(name: String): String? = request.header(name)
     }
 
-    class Answer(val code: Int, val body: String = "", val headers: Map<String, String> = emptyMap(), val fail: Boolean = false)
+    class Answer(
+        val code: Int,
+        val body: String = "",
+        val headers: Map<String, String> = emptyMap(),
+        val fail: Boolean = false,
+        val dropBody: Boolean = false,
+    )
+
+    /** The status line arrives, then the connection drops while the body is read. */
+    fun dropMidBody() = apply { answers += Answer(200, dropBody = true) }
 
     val seen = mutableListOf<Seen>()
     val answers = ArrayDeque<Answer>()
@@ -42,8 +52,20 @@ class FakeWire {
             seen += Seen(req, text)
             val a = answers.removeFirstOrNull() ?: Answer(500, """{"code":"no_answer"}""")
             if (a.fail) throw IOException("dropped")
-            val b = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(a.code).message("x")
-                .body(a.body.toResponseBody("application/json".toMediaType()))
+            val body = if (a.dropBody) {
+                object : okhttp3.ResponseBody() {
+                    override fun contentType() = "application/json".toMediaType()
+                    override fun contentLength() = -1L
+                    override fun source(): okio.BufferedSource = object : okio.Source {
+                        override fun read(sink: Buffer, byteCount: Long): Long = throw IOException("reset")
+                        override fun timeout() = okio.Timeout.NONE
+                        override fun close() = Unit
+                    }.buffer()
+                }
+            } else {
+                a.body.toResponseBody("application/json".toMediaType())
+            }
+            val b = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(a.code).message("x").body(body)
             a.headers.forEach { (k, v) -> b.addHeader(k, v) }
             b.build()
         },
@@ -154,6 +176,15 @@ class OlsApiTest {
         assertEquals("Taken", errorOf { api.me("T") }.fieldErrors["email"])
         val net = errorOf { api.me("T") }
         assertEquals(0 to ApiError.NETWORK, net.status to net.code)
+    }
+
+    /** Review M4: a drop while reading the body, or a reply missing a part, is an ApiError, never a crash. */
+    @Test fun aDropMidBodyAndAMalformedReplyAreApiErrors() = runBlocking {
+        val w = FakeWire().dropMidBody().answer(200, """{"token":"T"}""").answer(200, "[1]")
+        val api = w.api()
+        assertEquals(0 to "network", errorOf { api.me("T") }.let { it.status to it.code })
+        assertEquals("bad_reply", codeOf { api.token("a", "b", "c") })
+        assertEquals("bad_reply", codeOf { api.listDevices("T") })
     }
 
     @Test fun theVaultCheckReadsNoneOrABlobAndAConflictingPutIsFalse() = runBlocking {

@@ -93,17 +93,16 @@ class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerC
             else -> ByteArray(0).toRequestBody(null)
         }
         b.method(method, payload)
-        val res = try {
-            client.newCall(b.build()).await()
+        try {
+            return client.newCall(b.build()).await().use { r ->
+                clock.seen(r.header("Date"))
+                val text = r.body?.string().orEmpty() // a drop mid-body is an IOException too
+                val parsed = if (text.isBlank()) null else parse(text)
+                if (!r.isSuccessful) throw problem(r, parsed)
+                Reply(r.code, parsed, r.headers)
+            }
         } catch (e: IOException) {
             throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
-        }
-        return res.use { r ->
-            clock.seen(r.header("Date"))
-            val text = r.body?.string().orEmpty()
-            val parsed = if (text.isBlank()) null else parse(text)
-            if (!r.isSuccessful) throw problem(r, parsed)
-            Reply(r.code, parsed, r.headers)
         }
     }
 

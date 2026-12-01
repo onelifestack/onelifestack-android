@@ -31,6 +31,9 @@ interface Secrets {
         const val USER_ID = "user_id"
         const val EMAIL = "account_email"
 
+        /** Set while a new account's words have not been checked yet; the app resumes on the words screen. */
+        const val WORDS_PENDING = "words_pending"
+
         /** The last re-bind `at` sent: the server needs each proof's `at` above the last one it accepted. */
         const val LAST_REBIND_AT = "last_rebind_at"
     }

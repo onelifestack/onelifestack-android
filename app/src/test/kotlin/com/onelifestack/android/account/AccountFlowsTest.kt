@@ -20,18 +20,91 @@ class AccountFlowsTest {
     private val root = ByteArray(16) { (it * 7).toByte() }
     private fun flows(local: Long = 0) = AccountFlows(server, secrets, "Test phone", { local }, { root.copyOf() })
 
-    @Test fun createAccountStoresNothingUntilTheWordsAreCheckedThenRegistersAndWritesTheCheck() = runTest {
+    @Test fun createAccountKeepsTheRootPendingThenRegistersAndWritesTheCheck() = runTest {
         val f = flows()
         val acc = f.createAccount("a@b.c", "pw", "A", null)
-        assertTrue(secrets.values.isEmpty())
+        assertArrayEquals(root, secrets.get(Secrets.ROOT))
+        assertTrue(server.devices.isEmpty())
         var seedsAtRegister = false
         server.beforeRegister = { seedsAtRegister = secrets.values.containsKey(Secrets.SIGN_SEED) && secrets.values.containsKey(Secrets.ROOT) }
         assertEquals(CheckResult.WRITTEN, f.finish(acc))
         assertTrue("keys and root are on disk before POST /api/devices", seedsAtRegister)
-        assertArrayEquals(root, secrets.get(Secrets.ROOT))
         assertEquals(acc.token, secrets.getString(Secrets.TOKEN))
         assertEquals(server.devices.single().id, secrets.getString(Secrets.DEVICE_ID))
         assertTrue(AccountCheck.opens(root, ServerCheck.Blob(server.accounts["a@b.c"]!!.check!!)))
+        assertNull(f.pendingAccount())
+    }
+
+    /** Review H1: leaving the words screen (or losing the process) must not lock the person out. */
+    @Test fun aNewAccountLeftBeforeTheQuizResumesWithTheSameWords() = runTest {
+        flows().createAccount("a@b.c", "pw", "A", null)
+        val again = AccountFlows(server, secrets, "Test phone", { 0 }, { ByteArray(16) { 1 } }) // a new process
+        val pending = again.pendingAccount()!!
+        assertArrayEquals(root, pending.root)
+        assertEquals("u1", pending.user.id)
+    }
+
+    @Test fun anEmptyAccountSignedInByEmailGetsFreshWordsInsteadOfAskingForThem() = runTest {
+        server.addAccount("a@b.c") // e.g. a sign-up whose /token failed after /register
+        val f = flows()
+        val s = f.signIn("a@b.c", "pw")
+        val fresh = f.freshForEmptyAccount(s)!!
+        assertArrayEquals(root, fresh.root)
+        assertEquals(CheckResult.WRITTEN, f.finish(fresh))
+
+        val withDevice = flows().signIn("a@b.c", "pw")
+        assertNull(flows().freshForEmptyAccount(withDevice))
+    }
+
+    /** Review M2: the empty-account snapshot went stale (another device wrote its check): refuse, keep nothing. */
+    @Test fun firstDeviceWordsAreRefusedWhenAnotherRootWroteTheCheckMeanwhile() = runTest {
+        val a = server.addAccount("a@b.c")
+        val f = flows()
+        val s = f.signIn("a@b.c", "pw")
+        a.check = AccountCheck.seal(ByteArray(16) { 9 })
+        val e = runCatching { f.acceptWords(s, english.toWords(root).joinToString(" "), english) }.exceptionOrNull()
+        assertEquals("bad_words", (e as FlowError).code)
+        assertTrue(secrets.values.isEmpty())
+        assertTrue(server.devices.isEmpty())
+    }
+
+    /** Review M1: a check write that failed is done on the next start. */
+    @Test fun resumeWritesAMissingCheckAndRegistersAMissingDevice() = runTest {
+        val f = flows()
+        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val offline = object : com.onelifestack.android.net.ServerApi by server {
+            override suspend fun putCheck(token: String, check: String) = throw ApiError(0, "network", "offline")
+        }
+        runCatching { AccountFlows(offline, secrets, "Test phone").finish(acc) }
+        assertNull(server.accounts["a@b.c"]!!.check)
+        assertEquals(CheckResult.WRITTEN, f.resume(acc.token, acc.user.id))
+        assertEquals(1, server.devices.size)
+    }
+
+    /** Review M3: another account's leftovers are wiped when a new one is kept, not mistaken for "unlinked". */
+    @Test fun keepingAnotherAccountClearsTheOldDeviceInsteadOfCallingItUnlinked() = runTest {
+        server.addAccount("a@b.c")
+        val f = flows()
+        f.finishFirst()
+        secrets.remove(Secrets.TOKEN) // account A signed out, its device kept
+        val acc = f.createAccount("b@b.c", "pw", "B", null)
+        f.finish(acc)
+        assertEquals(acc.user.id, secrets.getString(Secrets.USER_ID))
+        assertEquals(server.devices.last().id, secrets.getString(Secrets.DEVICE_ID))
+        assertEquals(2, server.devices.size)
+    }
+
+    @Test fun aPairingTokenIsKeptBeforeAnyOtherCallCanFail() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.sessions["paired"] = a.user.id
+        val offline = object : com.onelifestack.android.net.ServerApi by server {
+            override suspend fun me(token: String) = throw ApiError(0, "network", "offline")
+        }
+        runCatching { AccountFlows(offline, secrets, "p").joinedByPairing(root, "paired", "a@b.c") }
+        assertEquals("paired", secrets.getString(Secrets.TOKEN))
+        assertArrayEquals(root, secrets.get(Secrets.ROOT))
+        assertEquals(CheckResult.WRITTEN, flows().joinedByPairing(root, "paired", "a@b.c"))
+        assertEquals("u1", secrets.getString(Secrets.USER_ID))
     }
 
     /** Review fix (a), end to end: an account with devices but no check refuses typed words and stores nothing. */
