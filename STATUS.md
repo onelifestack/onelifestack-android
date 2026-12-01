@@ -181,15 +181,30 @@ Each accepted fix that could be tested on the JVM has a regression test seen red
 | L12 a failed read left Home spinning | accepted (cf9e59f) | Home says the read failed. Test red first |
 | L13 the worker logged its own cancellation as a failure | accepted (e9978c2) | CancellationException is rethrown. `No-test:` WorkManager |
 | (mine, 984786f) Sign in again during onboarding skipped to Home | accepted | The step resumes. Test red first |
-| Advisor (not fixed): with access on but nothing read yet (no device id yet, so `usageUntil` is null), Home shows "0 min", which means "not counted yet", not zero | open, low | Follow-up: show "Counting starts once this phone is set up" while `usageUntil` is null |
+| Advisor: with access on but nothing read yet, Home showed "0 min" | accepted (56c4e1d) | See re-review 1 |
+
+### Re-review of the fixes (android-reviewer on 56515fe..45f05cb)
+The reviewer found that H1 (incl. trampoline, see-through and same-class screens) and L7 hold. Nothing high.
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| 1 (medium) with access on and no device id yet, Home showed "0 min · 0 pickups" | accepted (56c4e1d) | Until the first read (`usageUntil` null) Home shows no number: "Counting starts once this phone has finished joining your account." Test red first |
+| 2 a re-sorted Home list could leave a row with another app's icon | accepted (ce29bcd) | `key(appId)` per row. `No-test:` Compose |
+| 3 the read-failed note was hidden behind old numbers, and over-promised | accepted (56c4e1d) | Shown above old numbers too; says it tries again on the next open. The test was green before (the model already had the flag; the fix is on the screen) |
+| 4 the tracker table changed in 456d1ef without a schema version bump | accepted as a note | Schema 1 has never been installed anywhere (no device run). **Before the first install** this stays version 1. Any later change needs a version bump and a migration |
+| 5 a label for an app outside `<queries>` never arrives; a visible one only when it's used again | **for the owner** | Wider package visibility (QUERY_ALL_PACKAGES) is a Play policy question. Kept to launcher + home apps; the package name shows meanwhile |
+| 6 Usage Access copy still promised reminders and contradicted itself about sync | accepted (ce29bcd) | Copy says what is true. `No-test:` copy |
+| 7 the L6 rule might count a lock-screen glance if the top app resumes behind the lock screen and PAUSED comes late | open, device check | At most the seconds until the screen turns off (SCREEN_OFF closes it). The event order needs a phone with a secure lock screen. First device check for screen time |
 
 The reviewer could not run `loop audit` or `loop lesson list` (refused). It did not read the workspace lessons.
 
-### Checks (this session, after the last code commit 2fee2ef)
+### Checks (this session, after the last code commit ce29bcd)
 - **Passing:** `./gradlew --offline --max-workers=2 --continue testDebugUnitTest lint lintRelease assembleDebug
   assembleRelease check assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
-  `BUILD SUCCESSFUL in 3m 49s` and no `FAILED` or `What went wrong` line in the log.
-  - **JVM tests:** 227, 0 failures. New suites: UsageReaderTest (26), OnboardingTest (7), OnboardingFlowTest (14).
+  `BUILD SUCCESSFUL in 3m 14s` and no `FAILED` or `What went wrong` line in the log.
+  - **The run before it was cut off:** `Gradle build daemon has been stopped: stop command received`, from outside
+    this build. The rerun above passed.
+  - **JVM tests:** 229, 0 failures. New suites: UsageReaderTest (26), OnboardingTest (7), OnboardingFlowTest (16).
     Changed: QrImageTest (6), PairingDriversTest (13), AppControllerTest (16), OlsApiTest (17).
   - **Lint:** `lint-results-debug.txt` and `lint-results-release.txt` each report 0 errors and 5 warnings, all from
     before this phase (OldTargetApi, DataExtractionRules, 3× UseKtx in SecretStore). Two new warnings were
