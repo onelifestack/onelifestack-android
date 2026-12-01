@@ -10,8 +10,10 @@ import org.junit.Test
 
 class MemoryReminders : ReminderStore {
     val rows = LinkedHashMap<String, String>()
+    var zone: String? = null
     override fun put(reminders: List<Reminder>) = reminders.forEach { rows[it.id] = ReminderJson.write(it) }
     override fun all() = rows.values.map(ReminderJson::read)
+    override fun zoneIfUnset(zone: String) { if (this.zone == null) this.zone = zone }
 }
 
 class OnboardingTest {
@@ -58,6 +60,17 @@ class OnboardingTest {
         val skipped = MemoryReminders()
         Onboarding(MemorySecrets(), 34, skipped).apply { begin(Onboarding.Path.ACCOUNT); startersChosen(null) }
         assertTrue(skipped.rows.isEmpty())
+    }
+
+    @Test fun aNewAccountsStartersTakeThisPhonesTimeZoneUnlessTheAccountHasOne() {
+        val o = Onboarding(secrets, 34, reminders, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.startersChosen(setOf("starter-water"))
+        assertEquals("Asia/Kolkata", reminders.zone)
+        // skipped: nothing is stored, the zone included
+        val skipped = MemoryReminders()
+        Onboarding(MemorySecrets(), 34, skipped, zone = { "Asia/Kolkata" }).apply { begin(Onboarding.Path.ACCOUNT); startersChosen(null) }
+        assertNull(skipped.zone)
     }
 
     @Test fun aNameMustBe1To80Characters() {

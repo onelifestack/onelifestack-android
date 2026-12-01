@@ -49,6 +49,9 @@ object Starters {
 interface ReminderStore {
     fun put(reminders: List<Reminder>)
     fun all(): List<Reminder>
+
+    /** The account's reminder time zone becomes [zone] if it has none yet (the web's default is "UTC"). */
+    fun zoneIfUnset(zone: String) = Unit
 }
 
 /**
@@ -58,7 +61,13 @@ interface ReminderStore {
  * reminders and settings by sync). Kept in [Secrets] after every step, so it resumes after the process dies (for
  * example while the person is in system settings).
  */
-class Onboarding(private val secrets: Secrets, private val sdk: Int, private val reminders: ReminderStore) {
+class Onboarding(
+    private val secrets: Secrets,
+    private val sdk: Int,
+    private val reminders: ReminderStore,
+    /** This phone's time zone: a new account's starters follow it (else they'd fire on "UTC" hours). */
+    private val zone: () -> String? = { null },
+) {
     enum class Step { NAME, USAGE, NOTIFICATIONS, STARTERS, SYNC, DONE }
 
     /** ACCOUNT: a new account made here. PAIRED: joined an existing account (by QR, or by its recovery code). */
@@ -145,7 +154,10 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
 
     /** The starters the person kept on (by id); none stored when skipped. */
     fun startersChosen(on: Set<String>?): Step {
-        if (on != null) reminders.put(Starters.ALL.map { it.copy(on = it.id in on) })
+        if (on != null) {
+            reminders.put(Starters.ALL.map { it.copy(on = it.id in on) })
+            zone()?.let(reminders::zoneIfUnset)
+        }
         return go(Step.STARTERS)
     }
 

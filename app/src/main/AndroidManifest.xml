@@ -46,5 +46,9 @@
             </intent-filter>
         </activity>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />
+        <!-- Reminders (plan 4 phase 5): the next check (an inexact alarm, no exact-alarm permission) and the Done,
+             Snooze and Skip buttons of a reminder notification. Only this app's own PendingIntents reach them. -->
+        <receiver android:name=".reminders.ReminderAlarmReceiver" android:exported="false" />
+        <receiver android:name=".reminders.ReminderActionReceiver" android:exported="false" />
     </application>
 </manifest>

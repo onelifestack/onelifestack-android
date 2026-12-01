@@ -79,7 +79,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Title("Reminders")
             Body("OneLifeStack can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
             Body("A reminder shows only the text you give it. It never shows your screen time.")
-            Body("Reminders start in an update coming soon. Allowing notifications now means they can show then.")
+            Body("With sync on, a reminder shows on the device you're using; when you're on none, clock reminders come to this phone.")
             Primary("Allow notifications") {
                 // the step exists from Android 13 only (Onboarding.after); below, nothing to ask
                 if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else model.notificationsAnswered()
@@ -90,7 +90,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             // what was picked before (Back from the next step), else the defaults
             var picked by rememberSaveable(s.picked) { mutableStateOf((s.picked ?: Starters.ALL.filter { it.on }.map { it.id }.toSet()).toList()) }
             Title("Pick some reminders")
-            Body("They start working in an update coming soon. You can change or switch them off later.")
+            Body("You can change them or switch them off later in Reminders. They follow this phone's time zone.")
             Starters.ALL.forEach { r ->
                 val on = r.id in picked
                 Row(

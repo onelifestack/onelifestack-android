@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon: the sprout in one colour (the system tints it). 24 dp grid. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M54,90 L54,50" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,56 C54,38 42,26 18,26 C18,44 30,56 54,56 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,48 C54,30 66,18 90,18 C90,36 78,48 54,48 Z" />
+</vector>

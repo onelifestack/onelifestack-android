@@ -29,6 +29,11 @@ class ReminderRunner(
     private val screenInUse: () -> Boolean,
     /** Sync on for this phone (peers count only then). */
     private val syncOn: () -> Boolean,
+    /**
+     * Notifications allowed? If not, nothing fires here: a `fired` record would close the slot on every device while
+     * nobody saw it. The next check is still armed.
+     */
+    private val canShow: () -> Boolean = { true },
     /** Others' latest pings, still sealed (empty when signed out or offline). */
     private val fetchPresence: suspend () -> List<PresenceItem> = { emptyList() },
     /** This phone's ping, sealed by the caller: `fired` = `<reminderId>|<slot>`. */
@@ -50,7 +55,7 @@ class ReminderRunner(
         val sync = syncOn()
         val peers = if (sync) peers(me) else emptyList()
         val input = input(me, t, sync, peers)
-        val due = Engine.dueOnPhone(input)
+        val due = if (canShow()) Engine.dueOnPhone(input) else emptyList()
         val shown = ArrayList<Due>()
         for (d in due) {
             // recorded first: once `fired` is stored the slot is closed here, so a second tick never shows it twice

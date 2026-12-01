@@ -62,6 +62,9 @@ class AppController(
 
         /** One sync round (no FCM: on app open, on the 15-minute job, after local changes). */
         suspend fun sync(): SyncRunner.Outcome = SyncRunner.Outcome.NotReady
+
+        /** One reminder check (after the round: events from other devices are in). */
+        suspend fun checkReminders() = Unit
     }
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -225,6 +228,7 @@ class AppController(
                     }
                 else -> Unit
             }
+            if (_screen.value is Screen.Home) st.checkReminders()
         }
     }
 

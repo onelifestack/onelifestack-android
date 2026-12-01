@@ -17,7 +17,15 @@ import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.net.Http
 import com.onelifestack.android.net.OlsApi
 import com.onelifestack.android.net.ServerClock
+import com.onelifestack.android.account.StoredAccount
+import com.onelifestack.android.contract.DataKey
+import com.onelifestack.android.contract.Presence
 import com.onelifestack.android.onboarding.Onboarding
+import com.onelifestack.android.reminders.Due
+import com.onelifestack.android.reminders.ReminderAlarm
+import com.onelifestack.android.reminders.ReminderNotifier
+import com.onelifestack.android.reminders.ReminderRunner
+import com.onelifestack.android.reminders.phoneInUse
 import com.onelifestack.android.sync.SyncRunner
 import com.onelifestack.android.ui.AppController
 import okhttp3.OkHttpClient
@@ -85,6 +93,63 @@ class ScreenTimeService private constructor(context: Context, private val secret
 
     val appInfo: AppInfo get() = info
 
+    /** Sync on for this phone: the person's choice (onboarding, or Devices → pause); on unless they chose off. */
+    fun syncOn(): Boolean = secrets.get(Onboarding.SYNC_ON)?.let { it.isNotEmpty() && it[0] == 1.toByte() } ?: true
+
+    /** The phone's reminder host over the current database (looked up per call, like the reader). */
+    val reminders = ReminderRunner(
+        store = ::store,
+        self = { if (secrets.get(Secrets.ROOT) == null) null else secrets.getString(Secrets.DEVICE_ID) },
+        now = System::currentTimeMillis,
+        screenInUse = { phoneInUse(app) },
+        syncOn = ::syncOn,
+        canShow = { ReminderNotifier.canShow(app) },
+        fetchPresence = {
+            val token = secrets.getString(Secrets.TOKEN)
+            if (token == null) emptyList() else api.getPresence(token)
+        },
+        announce = { p ->
+            val acc = StoredAccount.load(secrets)
+            val token = acc?.token
+            val me = acc?.deviceId
+            if (acc != null && token != null && me != null) {
+                try {
+                    api.putPresence(token, Presence.seal(DataKey.derive(acc.root), me, p))
+                } catch (e: com.onelifestack.android.net.ApiError) {
+                    if (e.status != 409) throw e // 409 sync_paused: nothing to tell
+                }
+            }
+        },
+        dataKey = { StoredAccount.load(secrets)?.let { DataKey.derive(it.root) } },
+        notify = { ReminderNotifier.show(app, it) },
+        arm = { ReminderAlarm.arm(app, it) },
+        changed = { syncSoon(app) },
+        log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+    )
+
+    /** One reminder check now; [read] this phone's use first (so a screen-use count is current). */
+    suspend fun remindersNow(read: Boolean): List<Due> {
+        if (secrets.get(Secrets.ROOT) == null || !Onboarding.finished(secrets)) return emptyList()
+        if (read) {
+            try {
+                reader().read()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "usage read failed", e)
+            }
+        }
+        return reminders.tick()
+    }
+
+    override suspend fun checkReminders() {
+        remindersNow(read = false)
+    }
+
+    /** Done, Snooze or Skip from a notification. */
+    suspend fun reminderAction(reminderId: String, slot: String, action: String): Boolean =
+        reminders.act(reminderId, slot, action)
+
     override fun hasAccess() = source.hasAccess()
 
     /** Reads what's new, then today. Null while no account is on this phone (nothing to count for). */
@@ -101,7 +166,7 @@ class ScreenTimeService private constructor(context: Context, private val secret
         return sync.round()
     }
 
-    /** One read, then one sync round, for the job. */
+    /** One read, one sync round (others' events and edits arrive), then one reminder check, for the job. */
     suspend fun readAndSync() {
         if (secrets.get(Secrets.ROOT) == null) return
         try {
@@ -111,7 +176,15 @@ class ScreenTimeService private constructor(context: Context, private val secret
         } catch (e: Exception) { // a failed read still lets others' data arrive
             Log.w(TAG, "usage read failed", e)
         }
-        sync.round()
+        try {
+            sync.round()
+        } finally {
+            // offline or signed out, reminders still show (clock reminders need no network)
+            if (secrets.get(Secrets.ROOT) != null) runCatching { remindersNow(read = false) }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                Log.w(TAG, "reminder check failed", it)
+            }
+        }
     }
 
     companion object {
@@ -125,13 +198,21 @@ class ScreenTimeService private constructor(context: Context, private val secret
             instance ?: ScreenTimeService(context, SecretStore(context.applicationContext)).also { instance = it }
         }
 
-        /** The account left: the next one gets a new reader over a new database. */
+        /** The account left: the next one gets a new reader over a new database, and no reminder check is armed. */
         fun reset(context: Context) = synchronized(this) {
             instance?.let { s -> synchronized(s) { s.current = null } }
+            runCatching { ReminderAlarm.arm(context, null) }
             LocalDb.wipe(context)
         }
 
         private const val WORK = "usage-read"
+        private const val SOON = "sync-soon"
+
+        /** A local change (a reminder answered or edited): one read, sync round and check soon, in the background. */
+        fun syncSoon(context: Context) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<UsageWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(SOON, androidx.work.ExistingWorkPolicy.REPLACE, req)
+        }
 
         /** The 15-minute read and sync (WorkManager's shortest period). Kept if already scheduled; no input data. */
         fun schedule(context: Context) {

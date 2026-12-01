@@ -36,9 +36,10 @@ class ReminderRunnerTest {
     private val key = DataKey.derive(ByteArray(16) { it.toByte() })
     private var deviceId: String? = me
     private var notifyFails = false
+    private var canShow = true
 
     private val runner = ReminderRunner(
-        store = { db }, self = { deviceId }, now = { t }, screenInUse = { screen }, syncOn = { sync },
+        store = { db }, self = { deviceId }, now = { t }, screenInUse = { screen }, syncOn = { sync }, canShow = { canShow },
         fetchPresence = { presence }, announce = { announced += it }, dataKey = { key },
         notify = { if (notifyFails) throw IllegalStateException("no channel"); shown += it },
         arm = { armed += it }, changed = { changes++ },
@@ -154,6 +155,13 @@ class ReminderRunnerTest {
         assertEquals(emptyList<Due>(), runner.tick())
         assertFalse(runner.act("starter-water", "2026-12-01@10:00", "done"))
         assertTrue(db.events.isEmpty())
+    }
+
+    @Test fun notificationsBlockedMeansNothingFiresSoNoFiredHidesItElsewhere() = runTest {
+        canShow = false
+        assertEquals(emptyList<Due>(), runner.tick())
+        assertTrue(db.events.isEmpty())
+        assertEquals(at(11, 0), armed.last())
     }
 
     @Test fun woken11MinutesLateItShowsNothingAndArmsTheNextSlot() = runTest {

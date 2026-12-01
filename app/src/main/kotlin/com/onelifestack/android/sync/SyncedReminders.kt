@@ -29,6 +29,27 @@ class SyncedReminders(
         changed()
     }
 
+    /** Needs this phone's device id (a settings change is stamped at once); without one, Settings offers it later. */
+    override fun zoneIfUnset(zone: String) {
+        val me = self() ?: return
+        val d = db()
+        val wrote = d.tx {
+            if (AccountSettings.read(d).timezoneSet) return@tx false
+            Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now())
+            true
+        }
+        if (wrote) changed()
+    }
+
+    /** Edits one reminder (the editor); a delete is `deleted: true`, as the web's `deleteReminder`. */
+    fun save(r: Reminder) = put(listOf(r))
+
+    fun delete(id: String) {
+        val d = db()
+        d.tx { Own.reminder(d, self(), id, mapOf("deleted" to JsonBool(true)), now()) }
+        changed()
+    }
+
     override fun all(): List<Reminder> = db().let { d -> d.tx { d.allFields(FieldTable.REMINDER) } }.mapNotNull { (id, f) -> read(id, f) }
 
     companion object {
