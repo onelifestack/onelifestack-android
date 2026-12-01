@@ -33,22 +33,47 @@ object AccountCheck {
         B64.encode(Sealed.seal(DataKey.derive(root).key, TEXT.encodeToByteArray(), AAD))
 
     /**
-     * Whether a root typed as words may be kept. The server answered that there is no check: accept. Otherwise the
-     * check must open under the root's data key to exactly `ols-account-ok`. Never throws on server garbage.
+     * Whether [check] opens under the root's data key to exactly `ols-account-ok`. Never throws on server garbage.
+     * Whether typed words may be kept at all is [WordsRule]'s call, not this one's.
      */
-    fun acceptsRoot(root: ByteArray, check: ServerCheck): Boolean {
-        val blob = when (check) {
-            ServerCheck.None -> return true
-            is ServerCheck.Blob -> check.base64
-        }
-        return try {
-            Sealed.open(DataKey.derive(root).key, B64.decode(blob), AAD).contentEquals(TEXT.encodeToByteArray())
+    fun opens(root: ByteArray, check: ServerCheck.Blob): Boolean =
+        try {
+            Sealed.open(DataKey.derive(root).key, B64.decode(check.base64), AAD).contentEquals(TEXT.encodeToByteArray())
         } catch (e: CannotOpen) {
             false
         } catch (e: IllegalArgumentException) { // not base64
             false
         }
+}
+
+/**
+ * Typed recovery words (owner's web ruling R-P3-6, which replaces the vendored README's "when none exists the words
+ * are accepted"). Only a trusted root writes the account check: the first device (no devices, no check), a root
+ * received by pairing, or words verified against an existing check.
+ */
+object WordsRule {
+    sealed interface Decision {
+        /** The account is empty (no devices, no check): keep the root and write the check. */
+        data object FirstDevice : Decision
+
+        /** The check opened under these words: keep the root; the check is already there. */
+        data object Verified : Decision
+
+        /** `bad_words`: the check does not open; `no_account_check`: devices but no check, so nothing to verify. */
+        data class Refused(val code: String) : Decision
     }
+
+    /**
+     * [otherDevices] is the count from a successful `GET /api/devices`, read before this phone registers itself
+     * (or it would count itself). A failed request must not reach here.
+     */
+    fun decide(root: ByteArray, otherDevices: Int, check: ServerCheck): Decision = when (check) {
+        is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) Decision.Verified else Decision.Refused(BAD_WORDS)
+        ServerCheck.None -> if (otherDevices == 0) Decision.FirstDevice else Decision.Refused(NO_ACCOUNT_CHECK)
+    }
+
+    const val BAD_WORDS = "bad_words"
+    const val NO_ACCOUNT_CHECK = "no_account_check"
 }
 
 /** Device re-bind proof (contract/README.md "Device re-bind"). */
@@ -120,10 +145,24 @@ object Bip39 {
 }
 
 /**
- * A BIP-39 word list. Must be the English list `@scure/bip39` uses (to be vendored as an asset; see STATUS.md):
- * this class only checks its shape, so a wrong list would quietly give a different root.
+ * A BIP-39 word list. The app uses the English list `@scure/bip39` ships, in `assets/bip39-english.txt` ([english]
+ * checks it against the canonical SHA-256); the constructor only checks the shape.
  */
 class WordList(private val words: List<String>) {
+    companion object {
+        /** SHA-256 of the canonical BIP-39 english.txt (2048 words, each followed by `\n`). */
+        const val ENGLISH_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
+        const val ASSET = "bip39-english.txt"
+
+        /** Parses the asset's text (any line endings) and refuses anything but the canonical English list. */
+        fun english(text: String): WordList {
+            val words = text.split('\n').map { it.trimEnd('\r') }.filter { it.isNotEmpty() }
+            val digest = MessageDigest.getInstance("SHA-256").digest(words.joinToString("") { "$it\n" }.encodeToByteArray())
+            check(digest.joinToString("") { "%02x".format(it) } == ENGLISH_SHA256) { "not the BIP-39 English list" }
+            return WordList(words)
+        }
+    }
+
     init {
         require(words.size == 2048) { "need 2048 words" }
         require(words.zipWithNext().all { (a, b) -> a < b }) { "words must be sorted and unique" }

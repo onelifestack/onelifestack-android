@@ -16,11 +16,11 @@ import java.security.SecureRandom
  * the sealed root from `approve`: a second `approve` throws, so a failed approve request resends the same string.
  * The machines are not thread-safe: drive each one from a single thread.
  *
- * The views are typed, not JSON. Mapping them to the docs/API.md wire shapes waits for the vendored sources (STATUS.md).
+ * The views are typed; `pairing/PairingDrivers.kt` maps the docs/API.md wire shapes onto them.
  */
 
-/** What the new device reads from its poll (with its X-Pair-Secret). */
-data class NewView(val commit: String?, val claimerPub: ByteArray?, val accountEmail: String?)
+/** What the new device reads from its poll (with its X-Pair-Secret). [nonce] is the server's echo of `ready`. */
+data class NewView(val commit: String?, val claimerPub: ByteArray?, val accountEmail: String?, val nonce: ByteArray?)
 
 /** What the claimer reads from the claimer-only view. */
 data class ClaimerView(val newPub: ByteArray?, val nonce: ByteArray?)
@@ -83,6 +83,10 @@ class NewDevicePairing {
         view.commit?.let { c ->
             if (commit == null) commit = c else if (c != commit) return abort("commit_changed")
         }
+        view.nonce?.let { echoed ->
+            val sent = nonce ?: return abort("nonce_before_ready")
+            if (!echoed.contentEquals(sent)) return abort("nonce_changed")
+        }
         val reveal = view.claimerPub
         if (reveal != null) {
             if (nonce == null) return abort("reveal_before_ready")
@@ -126,7 +130,7 @@ class NewDevicePairing {
                 key.forget()
                 paired = null
             }
-        } catch (e: CannotOpen) {
+        } catch (e: CannotOpen) { // openRoot maps every bad shape (not base64, wrong size, wrong key) to CannotOpen
             abort("root_cannot_open")
             null
         }
