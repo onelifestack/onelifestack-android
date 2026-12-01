@@ -4,7 +4,7 @@ package com.onelifestack.android.usage
  * Screen time on this phone (plan 4 phase 3), as pure Kotlin: the Android pieces ([UsageSource]'s
  * UsageStatsManager reader, the Room store, the WorkManager job) only feed and keep it.
  */
-data class UsageEvent(val time: Long, val type: Type, val pkg: String = "") {
+data class UsageEvent(val time: Long, val type: Type, val pkg: String = "", val cls: String = "") {
     enum class Type {
         /** An activity of [pkg] came to the front (UsageEvents ACTIVITY_RESUMED / MOVE_TO_FOREGROUND). */
         RESUMED,

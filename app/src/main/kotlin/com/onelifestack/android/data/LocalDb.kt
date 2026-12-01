@@ -64,6 +64,8 @@ data class TrackerEntity(
     val tracking: String,
     /** `ms|zone` entries joined by `;`. */
     val zones: String,
+    @ColumnInfo(name = "front_class") val frontClass: String?,
+    @ColumnInfo(name = "resumed_at") val resumedAt: Long?,
 )
 
 /** A reminder's body as the web's field names (JSON); synced from phase 4. */
@@ -166,12 +168,14 @@ class RoomUsageStore(private val db: LocalDb) : UsageStore {
         version, eventsFrom, readUntil, front, openStart, pausedAt, screenOn,
         Tracking.entries.firstOrNull { it.wire == tracking } ?: Tracking.OK,
         ZoneLog(zones.split(';').map { it.substringBefore('|').toLong() to it.substringAfter('|') }),
+        frontClass, resumedAt,
     )
 
     private fun TrackerState.toEntity() = TrackerEntity(
         version = version, eventsFrom = eventsFrom, readUntil = readUntil, front = front, openStart = openStart,
         pausedAt = pausedAt, screenOn = screenOn, tracking = tracking.wire,
         zones = zones.entries.joinToString(";") { "${it.first}|${it.second}" },
+        frontClass = frontClass, resumedAt = resumedAt,
     )
 }
 

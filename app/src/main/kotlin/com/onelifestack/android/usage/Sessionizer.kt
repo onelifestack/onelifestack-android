@@ -24,6 +24,10 @@ data class TrackerState(
     val screenOn: Boolean = true,
     val tracking: Tracking = Tracking.OK,
     val zones: ZoneLog,
+    /** The activity (class) of [front] that is in front: only its own pause counts. */
+    val frontClass: String? = null,
+    /** When [front] last resumed. */
+    val resumedAt: Long? = null,
 ) {
     /** The session still running at [now], if any: shown live, stored only once it ends. */
     fun open(now: Long): Span? {
@@ -54,6 +58,8 @@ object Sessionizer {
         var start = st.openStart
         var paused = st.pausedAt
         var screenOn = st.screenOn
+        var frontClass = st.frontClass
+        var resumedAt = st.resumedAt
         val closed = mutableListOf<Span>()
         val ons = mutableListOf<Long>()
         // the last moment the phone is known to have been on
@@ -73,6 +79,8 @@ object Sessionizer {
             close(paused ?: at)
             front = null
             paused = null
+            frontClass = null
+            resumedAt = null
         }
 
         fun settle(t: Long) {
@@ -95,15 +103,22 @@ object Sessionizer {
                     e.pkg in ignored -> clear(t)
                     e.pkg == front -> {
                         paused = null // back within the merge window: one session
+                        frontClass = e.cls
+                        resumedAt = t
                         if (start == null && screenOn) start = t
                     }
                     else -> {
                         clear(t)
                         front = e.pkg
+                        frontClass = e.cls
+                        resumedAt = t
                         start = if (screenOn) t else null
                     }
                 }
-                UsageEvent.Type.PAUSED -> if (e.pkg == front && paused == null) paused = t
+                // only the screen in front pausing counts: Android 10+ reports the previous screen's STOPPED after
+                // the next screen of the same app resumed
+                UsageEvent.Type.PAUSED ->
+                    if (e.pkg == front && paused == null && (e.cls.isEmpty() || frontClass.isNullOrEmpty() || e.cls == frontClass)) paused = t
                 UsageEvent.Type.SCREEN_OFF -> {
                     clear(t)
                     screenOn = false
@@ -111,6 +126,9 @@ object Sessionizer {
                 UsageEvent.Type.SCREEN_ON -> {
                     screenOn = true
                     ons += t
+                    // resumed a moment before the screen reported on (no lock screen): it's in use from now
+                    val r = resumedAt
+                    if (front != null && start == null && paused == null && r != null && t - r <= MERGE_MS) start = t
                 }
                 UsageEvent.Type.SHUTDOWN -> {
                     clear(t)
@@ -129,6 +147,8 @@ object Sessionizer {
             openStart = start,
             pausedAt = paused,
             screenOn = screenOn,
+            frontClass = frontClass,
+            resumedAt = resumedAt,
         )
         return Out(closed, ons, next)
     }

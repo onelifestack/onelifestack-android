@@ -46,8 +46,8 @@ class UsageReaderTest {
 
     private val r = reader()
 
-    private fun ev(iso: String, type: UsageEvent.Type, pkg: String = "") {
-        source.history += UsageEvent(t(iso), type, pkg)
+    private fun ev(iso: String, type: UsageEvent.Type, pkg: String = "", cls: String = "") {
+        source.history += UsageEvent(t(iso), type, pkg, cls)
     }
 
     private fun readAt(iso: String): UsageReader.Outcome {
@@ -272,6 +272,32 @@ class UsageReaderTest {
         readAt("2026-12-01T10:20:00Z")
         assertEquals(2, store.sessionRows.size)
         assertEquals(600 + 90, store.secondsOf("com.a"))
+    }
+
+    /**
+     * Review H1: Android 10+ reports the first screen's STOPPED a moment after the second screen of the same app
+     * RESUMED. That late event is about a screen no longer in front: the session goes on.
+     */
+    @Test fun theLateStopOfAnAppsPreviousScreenDoesNotEndItsSession() {
+        boot = t("2026-12-01T00:00:00Z")
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.a", "a.ChatList")
+        ev("2026-12-01T10:00:10Z", PAUSED, "com.a", "a.ChatList")
+        ev("2026-12-01T10:00:10.050Z", RESUMED, "com.a", "a.Chat")
+        ev("2026-12-01T10:00:10.400Z", PAUSED, "com.a", "a.ChatList") // ACTIVITY_STOPPED of the chat list
+        ev("2026-12-01T10:10:00Z", PAUSED, "com.a", "a.Chat")
+        readAt("2026-12-01T10:15:00Z")
+        assertEquals(listOf(Triple("com.a", t("2026-12-01T10:00:00Z"), t("2026-12-01T10:10:00Z"))), spans())
+    }
+
+    /** Review L6: an app resumed a moment before the screen reports on (no lock screen) still opens a session. */
+    @Test fun anAppResumedJustBeforeTheScreenTurnsOnCounts() {
+        boot = t("2026-12-01T00:00:00Z")
+        ev("2026-12-01T09:00:00Z", SCREEN_OFF)
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.a")
+        ev("2026-12-01T10:00:00.020Z", SCREEN_ON)
+        ev("2026-12-01T10:10:00Z", PAUSED, "com.a")
+        readAt("2026-12-01T10:15:00Z")
+        assertEquals(listOf(Triple("com.a", t("2026-12-01T10:00:00.020Z"), t("2026-12-01T10:10:00Z"))), spans())
     }
 
     @Test fun aPauseRightAtReadTimeWaitsForTheNextReadToSettle() {

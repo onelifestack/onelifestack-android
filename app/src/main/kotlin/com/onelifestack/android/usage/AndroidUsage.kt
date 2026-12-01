@@ -47,7 +47,7 @@ class AndroidUsageSource(private val context: Context) : UsageSource {
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             val type = map(e.eventType) ?: continue
-            out += UsageEvent(e.timeStamp, type, e.packageName.orEmpty())
+            out += UsageEvent(e.timeStamp, type, e.packageName.orEmpty(), e.className.orEmpty())
         }
         return out
     }
