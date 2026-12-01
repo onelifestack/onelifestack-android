@@ -40,12 +40,38 @@ class OnboardingFlowTest {
         var reads = 0
         var today: Today? = null
         var fails = false
+
+        /** While set, each refresh waits for the test to answer it (in any order). */
+        var holding = false
+        val held = mutableListOf<kotlinx.coroutines.CompletableDeferred<Today?>>()
         override fun hasAccess() = access
         override suspend fun refresh(): Today? {
             reads++
+            if (holding) return kotlinx.coroutines.CompletableDeferred<Today?>().also { held += it }.await()
             if (fails) throw IllegalStateException("database closed")
             return today
         }
+    }
+
+    /** Review follow-up 5 (PR #13): an older read that answers last never replaces a newer one on Home. */
+    @Test fun aStaleReadNeverReplacesANewerOne() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.holding = true
+        c.onStart() // the app comes to the front: a read
+        runCurrent()
+        c.goDevices()
+        c.back() // back to Home: another read, while the first is still out
+        runCurrent()
+        assertEquals(2, st.held.size)
+        val newer = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "A", "Other", 900)), 900, 2, 0, Tracking.OK, 2)
+        val older = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "A", "Other", 600)), 600, 1, 0, Tracking.OK, 1)
+        st.held[1].complete(newer)
+        runCurrent()
+        st.held[0].complete(older) // the first read answers last
+        runCurrent()
+        assertEquals(newer, (c.screen.value as Screen.Home).today)
     }
 
     private fun TestScope.onHomeAfterSkipping(c: AppController) {

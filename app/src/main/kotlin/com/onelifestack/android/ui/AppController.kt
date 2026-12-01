@@ -138,15 +138,24 @@ class AppController(
         }
     }
 
-    /** Reads this phone's screen time (on app open and whenever Home is reached) and puts it on Home. */
+    /** Bumped by every [refreshHome]: only the latest one's answer (or failure) reaches Home. */
+    private val homeReads = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * Reads this phone's screen time (on app open and whenever Home is reached) and puts it on Home. Reads may
+     * overlap (app open, Back, a join finishing); one that started earlier and answers later is dropped.
+     */
     private fun refreshHome() {
         val st = screenTime ?: return
+        val gen = homeReads.incrementAndGet()
         io({
+            if (gen != homeReads.get()) return@io
             log("screen time: $it", null)
             readFailed = true
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }) {
             val t = st.refresh()
+            if (gen != homeReads.get()) return@io // a newer read is out (or has answered): this one is stale
             val access = st.hasAccess()
             usageOff = !access
             readFailed = false
