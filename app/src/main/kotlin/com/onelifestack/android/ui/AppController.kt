@@ -48,6 +48,8 @@ class AppController(
     private val onboarding: Onboarding? = null,
     /** Null: no screen time (the phase 2 tests); the app always passes one. */
     private val screenTime: ScreenTime? = null,
+    /** The account left this phone: its local data goes too (the app deletes the screen-time database). */
+    private val onAccountGone: () -> Unit = {},
 ) {
     /** This phone's screen time, as Home needs it. */
     interface ScreenTime {
@@ -96,6 +98,7 @@ class AppController(
         today = null
         usageOff = false
         homeNote = null
+        runCatching(onAccountGone).onFailure { log("local data not deleted", it) }
     }
 
     private var job: Job? = null

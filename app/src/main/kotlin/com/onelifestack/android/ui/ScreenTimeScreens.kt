@@ -32,6 +32,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import com.onelifestack.android.usage.ScreenTimeService
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
@@ -166,7 +172,14 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             if (t.apps.isEmpty()) Body(if (s.usageOff) "Nothing counted today yet." else "No app time today yet.")
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 t.apps.forEach { a ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val px = with(LocalDensity.current) { 32.dp.roundToPx() }
+                        val icon = remember(a.appId) { ScreenTimeService.get(context).appInfo.icon(a.appId, px)?.asImageBitmap() }
+                        if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
                         Column(Modifier.weight(1f)) {
                             Text(a.name, style = MaterialTheme.typography.titleMedium)
                             Text(a.category, style = MaterialTheme.typography.bodySmall)
