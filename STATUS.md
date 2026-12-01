@@ -1,14 +1,45 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
-**Supersedes #9.** Branch feat/issue-10 holds PR #9 (feat/account-screens, merged in unchanged at 38a3b9d) plus
-the phase 2c fixes below. #9 can be closed once this one merges.
+**Supersedes #11** (and through it #9). Branch feat/issue-12 = feat/issue-10 (PR #11, merged in unchanged at
+f778889), then the #11 review follow-ups, then plan 4 phase 3. #9 and #11 can be closed once this one merges.
 
 **Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session, as in the
-four before), and there has been no device smoke pass and no emulator run. Only the Gradle commands listed below
-have run.
+five before). There has been no device smoke pass and no emulator run: **not proven on the emulator.** Only the
+Gradle commands listed below have run.
 
 ## Waiting for the owner
+- **Plan 4 phase 3 needs your yes on these:**
+  - **New dependencies (c4917cf), from the local Gradle cache (`--offline`):**
+    - Room 2.8.3 (runtime, ktx, compiler) and the KSP plugin 2.2.20-2.0.3;
+    - SQLCipher for Android 4.20.0 (`net.zetetic:sqlcipher-android`, which pulls androidx.sqlite 2.7.0);
+    - WorkManager 2.11.2 (`work-runtime-ktx`).
+  - **New permissions, each in its own commit** (drop any commit you don't want):
+    - PACKAGE_USAGE_STATS (197d20b): Usage Access, asked for after a reason screen;
+    - POST_NOTIFICATIONS (c8ac269): reminders, Android 13+, asked for in onboarding, skippable;
+    - WAKE_LOCK (1656cc5) and RECEIVE_BOOT_COMPLETED (a247e0e): merged in by WorkManager, used at run time (a
+      wake lock while a job runs; the periodic job survives a restart).
+  - **Removed from the merged manifest:** WorkManager's FOREGROUND_SERVICE and its SystemForegroundService
+    (`tools:node="remove"`). No foreground service in the MVP; nothing calls `setForeground`.
+  - **`<queries>`** for launcher and home-screen apps (not a permission, not QUERY_ALL_PACKAGES), so Home can
+    show app names and icons on Android 11+.
+- **Data at rest: SQLCipher (my call, as the plan allows).** The whole Room database is encrypted, with a random
+  32-byte key held only in SecretStore (Keystore-wrapped). With no key (new install, or the account left this
+  phone) the old file is deleted. App icons are kept in memory only, and WorkManager's own plain database gets no
+  input data. Field sealing was rejected: it would leave times and row counts readable and make day queries
+  awkward.
+- **My calls you can overrule:**
+  - **A phone added by QR** gets name → Usage Access → notifications, and no starters or sync step (spec 5.7: it
+    gets the account's reminders by sync). The issue lists every step for every new device; I followed the spec.
+  - **Skipping the sync step** records no choice (phase 4 picks the default).
+  - **An install already signed in with no onboarding record** (only builds from before this phase) is onboarded
+    as a new account.
+  - **A pickup** is the screen turning on (SCREEN_INTERACTIVE), counted by local day. Below Android 9 the phone
+    doesn't report it, so pickups are unknown, not zero.
+  - **The first read** counts from the local midnight of the day it runs (no back-fill of earlier days).
+- **Copy:** the canvas page was not read (the Docs tool's read was refused by this session's permissions). The
+  onboarding and Home words are mine and plain; please check them against the canvas.
+
 - **Plan 4 phase 2b/2c needs your yes on these:**
   - **Permissions, in their own commit (368c756):** INTERNET (the app now syncs with the account's server; the
     owner's brief asked for it) and CAMERA (Devices → Scan a code, asked for only on that screen;
@@ -47,6 +78,135 @@ have run.
   - BouncyCastle 1.81 needs your OK.
   - Commit c055818 (allowlist rename) needs your yes.
   - docs/PLAN.md is still the empty template.
+
+## Plan 4, phase 3: tracking and onboarding (feat/issue-12, 2026-12-01)
+Nothing talked to the homelab server: no sign-up anywhere. Everything is proven with unit tests and fakes.
+
+### PR #11 review follow-ups (issue #12 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | e71e08f | Scanner asks CameraX for 1280x720 analysis frames (`ResolutionSelector`, closest higher then lower); ZXing `TRY_HARDER` | `decodesAScreenSizedQrIn640x480And1280x720FramesAtAnyRotation`: the app's QR area-downscaled into 640x480 and 1280x720 frames, upright and rotated 90°, at 25% and 14% of the height. Red before (the rotated 14% frames need TRY_HARDER). Whether a real camera grants 1280x720 under the default 4:3 aspect strategy is **unchecked** (device only) |
+| 2 | 2e58693 | `analysis.clearAnalyzer()` before unbinding and `executor.shutdown()` | `No-test:` CameraX lifecycle, no camera on the JVM, no emulator |
+| 3 | 4cbf384 | At least 2 s between new pairings (`MIN_CREATE_GAP_MS`) | Virtual clock, constant 410: ≤ 30 creates a minute. Red before (the fake stopped the loop at 500) |
+| 4 | 918b67e | A claim restarts the 10-minute clock | Claim at 9:50, still waiting at 10:52, expired 10 min after the claim. Red before |
+| 5 | 7f29c37 | Everything after `run()` returns (Finishing, the join, the next screen) runs in `withContext(NonCancellable)` | `No-test:`. The guard test (Back / "use words instead" as the done poll arrives, with a suspending `me`) is green before **and** with the protection replaced by `coroutineScope`: `finishJoin`'s catch-all takes the CancellationException and the resume path then completes the join. It guards the outcome, not the mechanism |
+| 7 | 08f2707 | Collecting says "Keep this screen open until it's done." | `No-test:` copy |
+| 8 | 0818bff | An oversized **error** body is dropped and its status's code kept (401 unauthorized, 410 gone, 429 + Retry-After); an oversized success is still `bad_reply` | Red before (`bad_reply`). Plus a pin: `BuildConfig.SERVER_URL` and both `buildConfigField` lines are https or empty (green from the start) |
+
+Items 6 and 9 skipped, as the comment says.
+
+### What is built
+- **Engine (pure Kotlin, `usage/`):**
+  - `UsageSource` (UsageStatsManager on the phone) and `UsageStore` (Room on the phone, memory in tests).
+  - `Sessionizer`:
+    - RESUMED opens a session. A pause closes it, unless the same app resumes within 5 s (moving between its
+      screens). Another app, screen off or a shutdown closes it too.
+    - Screen on opens nothing: a lock-screen glance isn't app time.
+    - A late PAUSED/STOPPED of an app not in front is ignored.
+    - A restart since the last known moment ends an open session at that moment, never later.
+    - The launcher and the system UI count as nothing in front.
+  - `UsageReader`:
+    - **Watermark:** reads from just after the last processed event, so a late job catches up from the system's
+      history. It keeps `usageUntil` (the last read with access) separately.
+    - **Usage Access off,** before or after the read (an empty answer may be the revocation itself): no rows,
+      `tracking = no_access`, no watermark move.
+    - **Running session:** shown on Home only up to the last read with access, and stored only once it ends (never
+      double-counted).
+    - **Racing readers:** single-flight per process, and the store applies a read only over the version it started
+      from.
+  - **Records:**
+    - `usage_hour`: seconds per **UTC** hour, whole-second marks, so an hour never passes 3600.
+    - `session` ids are `deviceId|appId|start`.
+    - Days are **local**, from a zone log in the state. A session across midnight, or across a zone change, splits
+      where the person's day did. The zone change counts from the read that first sees it.
+    - Pickups are counted by local day.
+    - Sessions are kept 30 days.
+  - `Categories`: a built-in map of about 100 common packages; unknown apps are Other.
+- **Phone side:**
+  - `AndroidUsageSource` (AppOps for access; RESUMED/PAUSED/STOPPED, screen events from 28, shutdown from 29).
+  - `LocalDb`: Room, tables like the web's `st_*`, SQLCipher.
+  - `ScreenTimeService`: one reader shared by app open and `UsageWorker`, a unique 15-minute periodic job (KEEP).
+  - `AppInfo`: labels stored, icons in memory.
+- **Onboarding (`onboarding/`, spec 5.7):** name → Usage Access (reason, "Open settings", noticed on return) →
+  notifications (13+) → starters → sync on/off or "Turn sync on and add your other devices" (Devices).
+  - Every step but the name is skippable.
+  - The step is kept in Secrets after each one, so it resumes after process death.
+  - One router: every route to Home shows the unfinished step instead.
+  - The name goes to `PATCH /api/devices/{id}`, and is retried on start until there is a device id.
+  - Starters are copied from the web's `starters.ts`, and pinned to the vendored file by a test.
+- **Home:** today on this phone (total, pickups, longest stretch, apps with icon, name, category and minutes),
+  read on app open, plus a Usage Access warning when it is off ("missing, not zero").
+
+### Tests and red-first record
+- `UsageReaderTest` (22): every "Done when" case: app switch, screen off mid-app, midnight split (IST: local
+  midnight mid UTC hour), hour split, time-zone change mid-session (London → India: 25 + 5 min, not 30/0 or
+  10/20), open session not double-counted, revoked access (no rows; also revoked during the read), a late job
+  catching up. Plus: restart, shutdown, the merge window, a pause right at read time, two racing readers, no
+  device id yet, pickups below Android 9, first read from local midnight, the 30-day drop, hour arithmetic, the
+  stretch, categories.
+- `OnboardingTest` (7), `OnboardingFlowTest` (14).
+- `UsageReaderTest` is now 25, with three review regressions.
+- **Order:** these were written right after their code, in the same session, not before it. To show they bite,
+  protections were removed by temporary edits and reverted:
+  - **Engine** (`22 tests completed, 4 failed`): the after-read access check, the restart rule, the running session
+    capped at the last read, the zone log.
+  - **Controller** (`24 tests completed, 5 failed`): the onboarding router, the grant check on return.
+  - **Seen red before its fix:** `anUnfinishedOnboardingResumesAfterSignInAgain` (`10 tests completed, 1 failed`).
+- **Not unit-tested:** the Android glue (UsageStatsManager mapping, Room/SQLCipher store, WorkManager, AppInfo) and
+  the Compose screens. No Robolectric here, no emulator.
+- **Changed tests:**
+  - `onboardingResumesAfterTheProcessDies` (my own, this phase) now grants access after the restart. Review M2
+    made a grant given before the restart count at start; the test checks the same thing, resuming at the step.
+  - `MemoryUsageStore` (the fake) writes app rows as given, matching the Room store after L11.
+
+### Phase 3 review (android-reviewer on f778889..56515fe)
+Each accepted fix that could be tested on the JVM has a regression test seen red first.
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 a late ACTIVITY_STOPPED of an app's previous screen ended its session (Android 10+): ~10 s counted for 10 min | accepted (456d1ef) | The state keeps the front activity's class; only its own pause counts. Test red first |
+| M2 a grant made while the process was dead went unnoticed (onStart came while Loading) | accepted (a3f95ab) | `start()` checks access when it restores the USAGE step. Test red first |
+| M3 Home showed "0 min" and "0 pickups" under "missing, not zero" | accepted (cf9e59f) | With access off: no total when nothing was counted, earlier time labelled, pickups dropped. Test red first |
+| M4 reminders couldn't be saved for a second account in the same process (closed database kept) | accepted (e9978c2) | The store is looked up on each call. `No-test:` Room on a device |
+| M5 app icons loaded on the main thread | accepted (e9978c2) | `produceState` on IO. `No-test:` Compose |
+| L6 an app resumed just before screen-on never opened a session | accepted (456d1ef) | A resume ≤ 5 s before screen-on opens at screen-on. Test red first. Device ordering unverified |
+| L7 a QR join cut off mid-finish was onboarded as a new account | accepted (00f22f7) | The onboarding record is written with the root, in one `putAll`. Test red first |
+| L8 copy promised reminders and sync this build lacks; "nobody else can read it" was absolute | accepted (3afadc7) | Copy says what is true now. `No-test:` copy |
+| L9 granting access days after skipping pulls in usage from the first no-access day | **for the owner** | It reads the system's own history (kept several days). Keep, or count from the grant only? Unchanged |
+| L10 a wall clock set back loses events until it passes the stored position | rejected for now | Rare (manual clock change); the events since are lost, never doubled. Follow-up: detect `now < eventsFrom` and re-anchor |
+| L11 a package name stored for lack of a label stuck forever | accepted (6355219) | Re-sent when the phone shows the label; app rows written as given. Test red first |
+| L12 a failed read left Home spinning | accepted (cf9e59f) | Home says the read failed. Test red first |
+| L13 the worker logged its own cancellation as a failure | accepted (e9978c2) | CancellationException is rethrown. `No-test:` WorkManager |
+| (mine, 984786f) Sign in again during onboarding skipped to Home | accepted | The step resumes. Test red first |
+
+The reviewer could not run `loop audit` or `loop lesson list` (refused). It did not read the workspace lessons.
+
+### Checks (this session, after the last code commit 3afadc7)
+- **Passing:** `./gradlew --offline --max-workers=2 --continue testDebugUnitTest lint assembleDebug
+  assembleRelease check assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
+  `BUILD SUCCESSFUL in 3m 53s` and no `FAILED` or `What went wrong` line in the log.
+  - **JVM tests:** 226, 0 failures. New suites: UsageReaderTest (25), OnboardingTest (7), OnboardingFlowTest (14).
+    Changed: QrImageTest (6), PairingDriversTest (13), AppControllerTest (16), OlsApiTest (17).
+  - **Lint** (`lint`, so debug and release; the report is `lint-results-debug.txt`): 0 errors, 5 warnings, all
+    from before this phase (OldTargetApi, DataExtractionRules, 3× UseKtx in SecretStore). Two new warnings were
+    answered in 984786f:
+    - InlinedApi: the notification request is guarded to Android 13+.
+    - StaticFieldLeak: suppressed with the reason, since it holds only the application context.
+  - **Merged manifests** (debug and release): 0 matches for `datatransport|mlkit|gms|firebase|FOREGROUND_SERVICE|
+    SystemForegroundService`. The release permissions are INTERNET, CAMERA, PACKAGE_USAGE_STATS,
+    POST_NOTIFICATIONS, WAKE_LOCK, RECEIVE_BOOT_COMPLETED and the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
+- **Not run:**
+  - `../pipeline/bin/loop gate android` (refused by this session's permissions), `loop similar`, `loop audit`,
+    `loop lesson list`.
+  - The emulator, `adb` and the device smoke pass: **not proven on the emulator.** No "Home shows today's minutes
+    after using two apps" check.
+  - Nothing ran against real UsageStatsManager events. Still unverified:
+    - the event order on real phones (H1 and L6 are reasoned from the docs and the reviewer);
+    - SQLCipher opening under R8 in a release build;
+    - the 1280x720 analysis frame;
+    - the Usage Access deep link per maker.
+  - The canvas copy (read refused). Not checked: 360 dp, large font, dark mode, TalkBack.
+  - The Kan card and the developer site were not updated.
 
 ## Plan 4, phase 2c: PR #9 review fixes, ZXing decode, words rule (feat/issue-10, 2026-12-01)
 Commits on top of PR #9 (38a3b9d):
