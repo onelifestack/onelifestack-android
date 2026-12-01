@@ -176,6 +176,52 @@ class OnboardingFlowTest {
         assertEquals(newer, (c.screen.value as Screen.Home).today)
     }
 
+    /**
+     * #16 review minor 5: the database (KeyedOpener.get under LocalDb.get, reached through the reminder store and the
+     * screen-time read and sync) is never touched on the main thread. Every controller call below is made "on the main
+     * thread" (the caller's); with the test dispatcher, work it hands to `io` runs only on runCurrent(), so any store or
+     * screen-time call made while a controller call is still on the stack ran inline on the caller's thread.
+     */
+    @Test fun noDatabaseCallRunsOnTheCallersThread() = runTest {
+        var onCaller = false
+        val inline = mutableListOf<String>()
+        fun seen(what: String) { if (onCaller) inline += what }
+        val store = object : com.onelifestack.android.onboarding.ReminderStore {
+            override fun put(reminders: List<com.onelifestack.android.onboarding.Reminder>) { seen("reminders.put"); this@OnboardingFlowTest.reminders.put(reminders) }
+            override fun all(): List<com.onelifestack.android.onboarding.Reminder> { seen("reminders.all"); return this@OnboardingFlowTest.reminders.all() }
+        }
+        val watched = object : AppController.ScreenTime {
+            override fun hasAccess() = st.hasAccess()
+            override suspend fun refresh(): Today? { seen("refresh"); return st.refresh() }
+            override suspend fun sync(): SyncRunner.Outcome { seen("sync"); return st.sync() }
+        }
+        fun main(block: () -> Unit) { onCaller = true; try { block() } finally { onCaller = false }; runCurrent() }
+        st.access = true
+        val c = AppController(
+            server, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
+            flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
+            onboarding = Onboarding(secrets, 34, store), screenTime = watched,
+        )
+        main { c.retryStart() }
+        main { c.create("a@b.c", "password", "A", "") }
+        val shown = c.screen.value as Screen.ShowWords
+        main { c.wordsWritten(shown) }
+        val quiz = c.screen.value as Screen.Quiz
+        main { c.checkQuiz(quiz, quiz.quiz.positions.map { shown.words[it] }) }
+        main { c.onboardName("Phone") }
+        main { c.usageCheck() }
+        main { c.notificationsAnswered() }
+        main { c.startersChosen(setOf("starter-water")) }
+        main { c.syncChosen(on = true) }
+        assertTrue(c.screen.value is Screen.Home)
+        main { c.onStart() }
+        main { c.goDevices() }
+        main { c.back() }
+        assertEquals(setOf("starter-water"), reminders.all().filter { it.on }.map { it.id }.toSet())
+        assertTrue(st.reads > 0 && st.syncs > 0)
+        assertEquals(emptyList<String>(), inline)
+    }
+
     private fun TestScope.onHomeAfterSkipping(c: AppController) {
         createdAccount(c)
         c.onboardName("Phone")

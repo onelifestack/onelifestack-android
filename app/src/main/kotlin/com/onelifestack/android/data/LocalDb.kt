@@ -187,7 +187,14 @@ abstract class LocalDb : RoomDatabase() {
          * holds. It never outlives that key ([KeyedOpener]): no key (a new install, or the secrets were cleared by an
          * account leaving or a join wiping leftovers) closes and deletes any old file and starts a new one.
          */
-        fun get(context: Context, secrets: Secrets): LocalDb = synchronized(this) { opener(context).get(secrets) }
+        fun get(context: Context, secrets: Secrets): LocalDb {
+            // opening reads the Keystore and the file: never on the main thread (#16 review minor 5). Debug builds
+            // fail loudly so a device run catches a caller that slips; release builds just carry on.
+            if (com.onelifestack.android.BuildConfig.DEBUG) {
+                check(!android.os.Looper.getMainLooper().isCurrentThread) { "LocalDb.get on the main thread" }
+            }
+            return synchronized(this) { opener(context).get(secrets) }
+        }
 
         /** The account left this phone: close and delete the file (its key goes with the cleared secrets). */
         fun wipe(context: Context) = synchronized(this) { opener(context).wipe() }
