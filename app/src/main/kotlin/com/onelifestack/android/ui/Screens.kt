@@ -73,6 +73,11 @@ fun AppScreens(model: AppController, screen: Screen) {
     // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
     BackHandler(enabled = Nav.back(screen, "") != Nav.Back.Exit) { model.back() }
     SecureWhile(screen.secret)
+    WithTabBar(screen, model) { ScreenBody(model, screen) }
+}
+
+@Composable
+private fun ScreenBody(model: AppController, screen: Screen) {
     when (screen) {
         Screen.Loading -> Page { Busy() }
         Screen.StartFailed -> Page {
@@ -116,20 +121,13 @@ fun AppScreens(model: AppController, screen: Screen) {
         }
         is Screen.Home -> HomeScreen(model, screen)
         is Screen.Onboard -> OnboardScreen(model, screen)
-        is Screen.Devices -> Page {
-            Title("Devices")
-            screen.note?.let { Body(it) }
-            screen.error?.let { Error(it) }
-            when (val list = screen.list) {
-                null -> if (screen.error == null) Busy()
-                else -> list.forEach { d ->
-                    Body(d.name + (if (d.current) " (this phone)" else "") + (if (!d.live) " · signed out" else ""))
-                }
-            }
-            Primary("Scan a code", onClick = model::goScan)
-            Secondary("Type a code", onClick = model::goTypeCode)
-            TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-        }
+        is Screen.Devices -> DevicesScreen(model, screen)
+        is Screen.Time -> TimeScreen(model, screen)
+        is Screen.AppDetail -> AppDetailScreen(model, screen)
+        is Screen.Reminders -> RemindersScreen(model, screen)
+        is Screen.EditReminder -> EditReminderScreen(model, screen)
+        is Screen.Settings -> SettingsScreen(model, screen)
+        is Screen.RecoveryCodeShown -> RecoveryCodeShownScreen(model, screen)
         is Screen.TypeCode -> TypeCodeForm(model, screen)
         is Screen.Scan -> Page {
             Title("Scan a code")
@@ -204,7 +202,7 @@ private fun ShowRecoveryCode(model: AppController, s: Screen.ShowRecovery) = Pag
 
 /** The code's 7 groups of 4, large and monospaced; wraps between groups on a narrow screen or a large font. */
 @Composable
-private fun CodeGroups(code: String) {
+internal fun CodeGroups(code: String) {
     val groups = RecoveryCode.groups(code)
     Text(
         groups.joinToString("  "),

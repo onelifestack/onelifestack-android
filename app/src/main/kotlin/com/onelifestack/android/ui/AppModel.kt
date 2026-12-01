@@ -44,7 +44,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onboarding = Onboarding(secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         onAccountGone = { ScreenTimeService.reset(app) },
+        tabsData = AndroidTabsData(app, secrets, screenTime, reminders),
     )
+
+    /** App lock: the last unlock and the last time the app left (elapsed ms), kept across rotation. */
+    @Volatile var unlockedAt: Long? = null
+    @Volatile var stoppedAt: Long? = null
+
+    /** Settings → App lock, read off the main thread by MainActivity. */
+    fun appLock(): Boolean = secrets.get(AppLock.KEY)?.let { it.isNotEmpty() && it[0] == 1.toByte() } ?: false
 
     init {
         controller.retryStart()

@@ -41,8 +41,17 @@ class SyncedReminders(
         if (wrote) changed()
     }
 
-    /** Edits one reminder (the editor); a delete is `deleted: true`, as the web's `deleteReminder`. */
-    fun save(r: Reminder) = put(listOf(r))
+    /**
+     * Saves one reminder from the editor, `deleted: false` included, so a starter added again after a delete comes
+     * back (a newer `deleted` wins, RECORDS.md). A delete is `deleted: true`, as the web's `deleteReminder`.
+     */
+    fun save(r: Reminder) {
+        val d = db()
+        val me = self()
+        val at = now()
+        d.tx { Own.reminder(d, me, r.id, fieldsOf(r) + ("deleted" to JsonBool(false)), at) }
+        changed()
+    }
 
     fun delete(id: String) {
         val d = db()

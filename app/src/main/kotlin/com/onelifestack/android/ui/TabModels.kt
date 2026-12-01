@@ -210,6 +210,32 @@ object TimeModel {
     }
 }
 
+// ---- Data & privacy: export ----
+
+/**
+ * Everything this phone holds for the account, as readable JSON (the person's own copy): usage hours, sessions, apps,
+ * devices, reminders, reminder events and settings, with the RECORDS.md field names. No keys, no tokens.
+ */
+object DataExport {
+    fun text(email: String, exportedAt: Long, rows: UsageRows, snap: com.onelifestack.android.reminders.ReminderRunner.Snapshot): String {
+        val o = org.json.JSONObject()
+        o.put("account", email)
+        o.put("exportedAt", Instant.ofEpochMilli(exportedAt).toString())
+        o.put("usageHours", org.json.JSONArray(rows.hours.map { org.json.JSONObject().put("deviceId", it.deviceId).put("appId", it.appId).put("hourStart", it.hourStart).put("seconds", it.seconds) }))
+        o.put("sessions", org.json.JSONArray(rows.sessions.map { org.json.JSONObject().put("id", it.id).put("deviceId", it.deviceId).put("appId", it.appId).put("start", it.start).put("end", it.end) }))
+        o.put("apps", org.json.JSONArray(rows.apps.map { org.json.JSONObject().put("appId", it.appId).put("name", it.name).put("category", it.category) }))
+        o.put("devices", org.json.JSONArray(rows.devices.map { org.json.JSONObject().put("deviceId", it.deviceId).put("name", it.name).put("kind", it.kind) }))
+        o.put("reminders", org.json.JSONArray(snap.reminders.map { org.json.JSONObject(com.onelifestack.android.onboarding.ReminderJson.write(it)) }))
+        o.put("reminderEvents", org.json.JSONArray(snap.events.map { org.json.JSONObject().put("reminderId", it.reminderId).put("deviceId", it.deviceId).put("slot", it.slot).put("action", it.action).put("at", it.at) }))
+        val q = snap.settings.quietHours
+        o.put("settings", org.json.JSONObject().put("timezone", snap.settings.timezone).put("displayName", snap.settings.displayName)
+            .put("quietHours", org.json.JSONObject().apply { q.from?.let { put("from", it) }; q.to?.let { put("to", it) } }))
+        return o.toString(2)
+    }
+
+    fun fileName(exportedAt: Long) = "OneLifeStack data ${Instant.ofEpochMilli(exportedAt).toString().take(10)}.json"
+}
+
 // ---- Reminders ----
 
 data class ReminderRow(val reminder: Reminder, val trigger: String, val today: String)

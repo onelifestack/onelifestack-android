@@ -60,7 +60,45 @@ sealed interface Screen {
         val readFailed: Boolean = false,
         /** Usage Access is on but nothing has been read yet (e.g. the phone isn't registered yet). */
         val notCountedYet: Boolean = false,
+        /** Every device's day, the next reminder and today's done counts (null until read). */
+        val summary: HomeSummary? = null,
     ) : Screen
+
+    /** Screen time: a day or a week, every device stacked, missing devices hatched; [device] filters to one. */
+    data class Time(
+        val date: String? = null,
+        val week: Boolean = false,
+        val device: String? = null,
+        val view: TimeView? = null,
+        val devices: List<com.onelifestack.android.insights.DeviceStatus> = emptyList(),
+        val error: String? = null,
+    ) : Screen
+
+    /** One app's week (from Screen time); [date] is the day or week Screen time was on. */
+    data class AppDetail(val appId: String, val name: String, val date: String?, val week: com.onelifestack.android.insights.Insights.AppWeek? = null, val error: String? = null) : Screen
+
+    data class Reminders(
+        val rows: List<ReminderRow>? = null,
+        val addable: List<com.onelifestack.android.onboarding.Reminder> = emptyList(),
+        val error: String? = null,
+        val note: String? = null,
+    ) : Screen
+
+    /** The editor: [id] null for a new reminder; [devices] (id, label) to tick. */
+    data class EditReminder(
+        val id: String?,
+        val form: ReminderForm,
+        val devices: List<Pair<String, String>> = emptyList(),
+        val errors: Map<String, String> = emptyMap(),
+        val busy: Boolean = false,
+        val error: String? = null,
+        val syncOn: Boolean = true,
+    ) : Screen
+
+    data class Settings(val view: SettingsView? = null, val note: String? = null, val error: String? = null, val busy: Boolean = false) : Screen
+
+    /** The account's recovery code from Settings, after the phone's screen lock: Copy and Save recovery file. */
+    data class RecoveryCodeShown(val code: String, val email: String, val note: String? = null) : Screen
 
     /**
      * One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet".
@@ -75,14 +113,46 @@ sealed interface Screen {
         val canGoBack: Boolean = false,
         val picked: Set<String>? = null,
     ) : Screen
-    data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
+    data class Devices(
+        val list: List<DeviceView>? = null,
+        val error: String? = null,
+        val note: String? = null,
+        val statuses: List<com.onelifestack.android.insights.DeviceStatus> = emptyList(),
+        /** A rename, pause or unlink is on its way. */
+        val busy: Boolean = false,
+    ) : Screen
     data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
     data class Scan(val error: String? = null) : Screen
     data class Approve(val digits: String, val deviceName: String, val busy: Boolean = false, val error: String? = null) : Screen
 
     /** Screens that show or take the recovery code: kept out of screenshots and Recents. */
-    val secret: Boolean get() = this is ShowRecovery || this is ConfirmRecovery || this is EnterRecovery
+    val secret: Boolean get() = this is ShowRecovery || this is ConfirmRecovery || this is EnterRecovery || this is RecoveryCodeShown
+
+    /** The tab a signed-in screen belongs to (the bottom bar marks it); null outside the tabs. */
+    val tab: Tab?
+        get() = when (this) {
+            is Home -> Tab.HOME
+            is Time, is AppDetail -> Tab.TIME
+            is Reminders, is EditReminder -> Tab.REMINDERS
+            is Devices, is TypeCode, is Scan, is Approve -> Tab.DEVICES
+            is Settings, is RecoveryCodeShown -> Tab.SETTINGS
+            else -> null
+        }
 }
+
+/** What Settings shows (read off the main thread). */
+data class SettingsView(
+    val email: String,
+    val displayName: String,
+    val deviceName: String,
+    val timezone: String,
+    val timezoneSet: Boolean,
+    val phoneZone: String,
+    val quiet: com.onelifestack.android.reminders.QuietHours,
+    val appLock: Boolean,
+    val syncOn: Boolean,
+    val version: String,
+)
 
 /** Durations as Home writes them. */
 object TimeText {
@@ -132,6 +202,11 @@ object Nav {
         is Screen.ShowRecovery -> Back.Exit
         // a claim or an approve may be waiting on the other device: Back cancels it
         is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Back.To(Screen.Home(email))
+        // the tabs go back to Home; a screen inside a tab to its tab (the controller reloads it)
+        is Screen.Time, is Screen.Reminders, is Screen.Settings -> Back.To(Screen.Home(email))
+        is Screen.AppDetail -> Back.To(Screen.Time(date = s.date))
+        is Screen.EditReminder -> if (s.busy) Back.Stay else Back.To(Screen.Reminders())
+        is Screen.RecoveryCodeShown -> Back.To(Screen.Settings())
         // a joined account is being stored: leaving now would leave it half kept
         Screen.Finishing -> Back.Stay
         is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())

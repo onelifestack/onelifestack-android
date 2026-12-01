@@ -98,6 +98,30 @@ class NavTest {
         assertTrue(!Screen.Home("a@b.c").secret)
     }
 
+    /** Phase 5: the tabs go back to Home; a screen inside a tab goes back to its tab. */
+    @Test fun tabsGoBackHomeAndScreensInsideATabGoBackToIt() {
+        for (s in listOf(Screen.Time(), Screen.Reminders(), Screen.Settings(), Screen.Devices())) {
+            assertEquals(s.toString(), Screen.Home("a@b.c"), target(s))
+        }
+        assertTrue(target(Screen.AppDetail("yt", "YouTube", "2026-03-10")) is Screen.Time)
+        assertEquals("2026-03-10", (target(Screen.AppDetail("yt", "YouTube", "2026-03-10")) as Screen.Time).date)
+        assertTrue(target(Screen.EditReminder(null, ReminderForm())) is Screen.Reminders)
+        assertSame(Nav.Back.Stay, Nav.back(Screen.EditReminder(null, ReminderForm(), busy = true), "a@b.c"))
+        assertTrue(target(Screen.RecoveryCodeShown("AAAA", "a@b.c")) is Screen.Settings)
+    }
+
+    @Test fun eachScreenBelongsToItsTab() {
+        assertEquals(Tab.HOME, Screen.Home("x").tab)
+        assertEquals(Tab.TIME, Screen.AppDetail("yt", "YouTube", null).tab)
+        assertEquals(Tab.REMINDERS, Screen.EditReminder(null, ReminderForm()).tab)
+        assertEquals(Tab.DEVICES, Screen.TypeCode().tab)
+        assertEquals(Tab.SETTINGS, Screen.RecoveryCodeShown("AAAA", "a@b.c").tab)
+        assertEquals(null, Screen.Welcome().tab)
+        assertEquals(null, Screen.Onboard(Step.USAGE).tab)
+    }
+
+    @Test fun theRecoveryCodeInSettingsIsKeptOutOfScreenshots() = assertTrue(Screen.RecoveryCodeShown("AAAA", "a@b.c").secret)
+
     @Test fun messagesArePlain() {
         assertEquals("That email and password don't match.", Nav.message(ApiError(401, "bad_credentials", "x"), false))
         assertEquals("Too many tries. Wait 30 seconds and try again.", Nav.message(ApiError(429, "rate_limited", "x", 30), false))

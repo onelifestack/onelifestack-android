@@ -162,8 +162,9 @@ internal fun openUsageAccess(context: Context) {
 @Composable
 internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val context = LocalContext.current
-    Title("Today on this phone")
     s.note?.let { Error(it) }
+    s.summary?.let { HomeSummaryView(model, it) }
+    Title("Today on this phone")
     if (s.usageOff) {
         Error("Screen time is off: Usage Access isn't on for OneLifeStack, so time on this phone isn't being counted. Missing time is shown as missing, not as zero.")
         Primary("Turn on Usage Access") { openUsageAccess(context) }
@@ -213,5 +214,4 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     }
     Body("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the phone keeps when the app next runs.")
     Body("Signed in as ${s.email}.")
-    Primary("Devices", onClick = model::goDevices)
 }

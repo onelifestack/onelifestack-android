@@ -52,7 +52,27 @@ class AppController(
     private val screenTime: ScreenTime? = null,
     /** The account left this phone: its local data goes too (the app deletes the screen-time database). */
     private val onAccountGone: () -> Unit = {},
+    /** Null: no tabs (the phase 2–4 tests); the app always passes one. */
+    tabsData: TabsData? = null,
 ) {
+    /** The signed-in tabs: Home's summary, Screen time, Reminders, Devices, Settings. */
+    val tabs: TabsController? = tabsData?.let { d ->
+        TabsController(
+            d, api, secrets,
+            show = { _screen.value = it },
+            current = { _screen.value },
+            io = { onError, block -> io(onError, block) },
+            email = { email },
+            removedHere = {
+                accountGone()
+                runCatching { secrets.clear() }
+                _screen.value = Screen.Welcome(REMOVED_HERE)
+            },
+            log = log,
+        )
+    }
+
+    @Volatile private var summary: HomeSummary? = null
     /** This phone's screen time, as Home needs it. */
     interface ScreenTime {
         fun hasAccess(): Boolean
@@ -86,7 +106,7 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return onboard(s)
-        return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet)
+        return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet, summary)
     }
 
     /** How this phone's onboarding began (cached off the main thread with [step]). */
@@ -135,6 +155,7 @@ class AppController(
         path = Onboarding.Path.ACCOUNT
         picks = null
         today = null
+        summary = null
         usageOff = false
         readFailed = false
         notCountedYet = false
@@ -203,8 +224,17 @@ class AppController(
                 }
             }
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+            loadSummary()
             syncNow() // after the read: this phone's new records go out, others' come in
         }
+    }
+
+    /** Every device's day, the next reminder and the done counts (after a read, and after a sync round). */
+    private suspend fun loadSummary() {
+        val t = tabs ?: return
+        if (step != null && step != Onboarding.Step.DONE) return
+        t.homeSummary()?.let { summary = it }
+        (_screen.value as? Screen.Home)?.let { _screen.value = home() }
     }
 
     /**
@@ -228,7 +258,10 @@ class AppController(
                     }
                 else -> Unit
             }
-            if (_screen.value is Screen.Home) st.checkReminders()
+            if (_screen.value is Screen.Home) {
+                st.checkReminders()
+                loadSummary() // others' data and events arrived
+            }
         }
     }
 
@@ -357,8 +390,17 @@ class AppController(
             is Nav.Back.To -> {
                 cancelJobs()
                 b.abandon?.let { s -> io { flows.abandon(s) } }
-                _screen.value = if (b.screen is Screen.Home) home() else b.screen
-                if (b.screen is Screen.Home) refreshHome()
+                when (val to = b.screen) {
+                    is Screen.Home -> {
+                        _screen.value = home()
+                        refreshHome()
+                    }
+                    // a tab reached by Back is read again (an edit or another device may have changed it)
+                    is Screen.Time -> tabs?.goTime(to.date, to.week) ?: run { _screen.value = to }
+                    is Screen.Reminders -> tabs?.goReminders() ?: run { _screen.value = to }
+                    is Screen.Settings -> tabs?.goSettings() ?: run { _screen.value = to }
+                    else -> _screen.value = to
+                }
             }
             Nav.Back.Stay, Nav.Back.Exit -> Unit
         }
@@ -605,7 +647,46 @@ class AppController(
 
     // ---- Devices: approve another device ----
 
+    /** The bottom bar: each tab opens fresh (a claim or approve waiting is cancelled, as Back does). */
+    fun goTab(tab: Tab) {
+        if (finishing()) return
+        if (_screen.value.tab == null) return // only between the tabs (never out of onboarding or sign-in)
+        cancelJobs()
+        val t = tabs
+        when (tab) {
+            Tab.HOME -> {
+                _screen.value = home()
+                refreshHome()
+            }
+            Tab.DEVICES -> goDevices()
+            Tab.TIME -> t?.goTime()
+            Tab.REMINDERS -> t?.goReminders()
+            Tab.SETTINGS -> t?.goSettings()
+        }
+    }
+
+    /** Settings → Sign out of this phone: the sign-in ends on the server and this phone's copy goes (root included). */
+    fun signOutHere() {
+        if (finishing()) return
+        io({ (_screen.value as? Screen.Settings)?.let { s -> _screen.value = s.copy(error = it) } }) {
+            secrets.getString(Secrets.TOKEN)?.let { token ->
+                try {
+                    api.endSession(token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("sign-in not ended on the server", e) // signed out here anyway; Devices elsewhere can unlink it
+                }
+            }
+            secrets.clear()
+            email = ""
+            accountGone()
+            _screen.value = Screen.Welcome(SIGNED_OUT_HERE)
+        }
+    }
+
     fun loadDevices() {
+        tabs?.let { it.loadDevices(); return }
         io({ _screen.value = Screen.Devices(error = it) }) {
             val token = secrets.getString(Secrets.TOKEN) ?: throw ApiError(401, "unauthorized", "You're signed out.")
             val list = api.listDevices(token)
@@ -743,6 +824,8 @@ class AppController(
         const val FILE_NOT_THIS_CODE = "That file doesn't hold this code. Pick the file you just saved."
         const val FILE_UNREADABLE = "That file couldn't be opened. Pick it again, or type the code."
         const val UNLINKED = "This phone was removed from your account. Sign in again to add it back."
+        const val REMOVED_HERE = "This phone was removed from your account and its data was cleared. Your other devices keep theirs."
+        const val SIGNED_OUT_HERE = "You're signed out of this phone and its copy of your data was cleared. Your other devices keep theirs."
     }
 
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)
