@@ -71,8 +71,8 @@ private fun raw32(s: String?, what: String): ByteArray? {
  * `ready` once, shows the digits and "Joining <email>", and collects the root and token only after [confirm].
  * Cancel by cancelling the coroutine running [run]; the one-time keys are dropped either way.
  *
- * A session is capped at [sessionMs] (review, phase 2c): from the start until the digits show, and again from
- * [confirm] until the root arrives. Past it, network retries included, [run] shows [State.Expired] and returns null.
+ * A session is capped at [sessionMs] (review, phase 2c): from the start until a claim, again from the claim until
+ * the digits show, and again from [confirm] until the root arrives. Past it, network retries included, [run] shows [State.Expired] and returns null.
  */
 class NewDeviceDriver(
     private val api: ServerApi,
@@ -160,6 +160,8 @@ class NewDeviceDriver(
                 } else {
                     if (p.claimerCommit != null && !claimed) {
                         claimed = true
+                        // a claim late in the window must leave time to reach and compare the digits
+                        deadline = elapsedMs() + sessionMs
                         onState(shown()) // no longer "changes every 30 seconds"
                     }
                     val action = machine.onPoll(NewView(p.claimerCommit, raw32(p.claimerPub, "key"), p.accountEmail, raw32(p.nonce, "nonce")))

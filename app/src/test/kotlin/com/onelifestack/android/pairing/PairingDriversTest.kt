@@ -226,6 +226,26 @@ class PairingDriversTest {
         joined.cancel()
     }
 
+    /**
+     * Review follow-up 4 (PR #11): a claim late in the 10-minute window restarts the clock, so the two people have
+     * time to get to the digits and compare them.
+     */
+    @Test fun aClaimLateInTheWindowRestartsTheClock() = runTest {
+        val token = claimerToken()
+        val nd = newDevice()
+        val joined = async { nd.run() }
+        advanceTimeBy(9 * 60_000L + 50_000) // 9:50
+        server.pairClaim(token, lastCode().bare, B64.encode(ByteArray(32) { 1 })) // the other device claims...
+        advanceTimeBy(2_500)
+        assertTrue(lastCode().claimed)
+        advanceTimeBy(60_000) // ...and is slow to go on: 10:52
+        assertFalse("still waiting on the claimer", joined.isCompleted)
+        assertTrue(states.last() is NewDeviceDriver.State.ShowCode)
+        advanceTimeBy(10 * 60_000L) // the restarted cap still ends it
+        assertNull(joined.await())
+        assertEquals(NewDeviceDriver.State.Expired, states.last())
+    }
+
     @Test fun qrPayloadsRoundTripAndBadOnesAreRefused() {
         val pub = ByteArray(32) { (it * 11).toByte() }
         val qr = PairQr.build("id-1", "ABCD2345", pub)
