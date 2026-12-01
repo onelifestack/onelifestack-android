@@ -88,7 +88,10 @@ class AppController(
     /** An account arrived on this phone ([path]): onboarding begins, unless it already ran here. */
     private fun beginOnboarding(path: Onboarding.Path) {
         val o = onboarding ?: return
-        step = o.begin(path)
+        var s = o.begin(path)
+        // back on the Usage Access step after the process died in settings: the grant may already be there
+        if (s == Onboarding.Step.USAGE && screenTime?.hasAccess() == true) s = o.usageDone()
+        step = s
         suggestedName = o.deviceName() ?: name
     }
 

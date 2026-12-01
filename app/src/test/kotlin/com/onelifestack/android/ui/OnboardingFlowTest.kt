@@ -132,10 +132,30 @@ class OnboardingFlowTest {
         runCurrent()
         assertEquals(Step.USAGE, c.onboard.step)
         process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel() // killed while in system settings
-        st.access = true
         val c2 = controller()
         assertEquals(Step.USAGE, c2.onboard.step) // where it stopped, not Home and not the name again
+        st.access = true
         c2.onStart()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c2.onboard.step)
+    }
+
+    /** Review M2: killed while in settings, the cold start's onStart comes while the screen is still Loading. */
+    @Test fun aGrantMadeWhileTheProcessWasDeadIsNoticedOnTheColdStart() = runTest {
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val c = controller(scope = process1)
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        st.access = true
+        val c2 = AppController(
+            server, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, backgroundScope,
+            StandardTestDispatcher(testScheduler), flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
+            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
+        )
+        c2.retryStart()
+        c2.onStart() // MainActivity.onStart, before start() has read anything
         runCurrent()
         assertEquals(Step.NOTIFICATIONS, c2.onboard.step)
     }
