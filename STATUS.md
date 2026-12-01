@@ -28,6 +28,13 @@ have run.
   - **Debug server URL:** `https://homelab.tail38d2ad.ts.net:8445` is a `buildConfigField` for debug, as plan 4
     says. Release has `""` and every call answers "This build has no server set". A reviewer flagged that a
     personal hostname is now in the repo. Kept, because the plan names it.
+- **Phase 2c choice you can overrule: Collecting keeps polling when the app leaves the foreground.** The brief says
+  ON_STOP cancels pairing. The code cancels a showing code (claimed or not) but not the collect step, after "They
+  match":
+  - **Why:** collecting lasts seconds, and the token is minted once. Cancelling mid-answer could lose it and leave a
+    half-joined account.
+  - **Limit:** the 10-minute cap (counted again from "They match") still ends it, and a test pins that.
+  - **To overrule:** say so, and ON_STOP will cancel Collecting too.
 - **The vendored README is out of date on typed words.** The code follows ruling R-P3-6 as tightened in phase 2c
   (`WordsRule`): typed words are kept only when they open the account check. With no check they are refused
   ("Your words can't be checked yet. Use another device instead."), empty account or not.
@@ -48,6 +55,8 @@ Commits on top of PR #9 (38a3b9d):
   `ServerApi` and `Secrets`, so the screen glue is now JVM-tested. AppModel only builds it with Keystore, OkHttp and
   the clock.
 - 9fee7a9: the fixes below.
+- 9b01728: STATUS.
+- 42e4fac: fixes from the independent review of this phase (table below).
 
 Nothing talked to the homelab server; everything is proven with unit tests and fakes.
 
@@ -179,19 +188,42 @@ Nothing talked to the homelab server; everything is proven with unit tests and f
     existed they passed at once; the render test was red until the double quiet zone was fixed.
 - **One test of mine was wrong:** after the fixes, the Finishing test asserted `secrets.cleared == 0`. The join's
   own first clear, of an empty store, counts too. It now asserts that `showCode()` adds no clear.
+- **Three claims no test pinned yet.** Tests were added for each, then each was seen red with its protection
+  removed by a temporary edit (`23 tests completed, 3 failed`), and the edits were reverted:
+  - `clearingTheModelMidFinishStillStoresTheJoin`: NonCancellable replaced by `coroutineScope`.
+  - `aJoinThatNeverArrivesStopsPollingTenMinutesAfterConfirm`: the deadline after confirm set to `Long.MAX_VALUE`.
+  - `approveIsRefusedWhileTheWordsArePending`: approve sent the stored root directly.
 
-**Checks (this session, `--offline --max-workers=2`):**
-- **Passing:** `./gradlew testDebugUnitTest` runs 165 JVM tests with 0 failures. New suites: AppControllerTest
-  (10), QrImageTest (4). Changed suites: AccountFlowsTest (23), PairingDriversTest (10), OlsApiTest (15),
-  NavTest (8), WordsRuleTest (3).
-- **Passing:** `./gradlew --continue lintDebug assembleDebug check assembleRelease assembleDebugAndroidTest`
-  reported BUILD SUCCESSFUL.
-  - The first run of that command printed "What went wrong" and the output was cut before the cause; the rerun
-    passed.
-  - `lintDebug --rerun` passed too: `lint-results-debug.txt` has 0 errors and 5 warnings (OldTargetApi,
-    DataExtractionRules, 3× UseKtx in SecretStore), none in files this phase changed.
+### Phase 2c review (android-reviewer on 38a3b9d..9b01728)
+No high findings. Each accepted fix has a regression test that was seen red first (`173 tests completed, 5 failed`,
+then `174 tests completed, 1 failed` for the M1 side note).
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| M1 a finishing step that fails after storing the root (e.g. 429 on `me`) showed a cancellable error, so Cancel led to Welcome with an account stored | accepted | Any failure after the root is kept now resumes: `start()` goes to Home and finishes in the background, and a 401 there asks for the password. Unlinked or account_changed still wipe and go to Welcome. A failure with nothing kept still shows "Start again". Test |
+| M1 side note: Sign in again with no user id yet (a join cut off before `me`) accepted any account | accepted | The stored email guards when there is no user id. Test |
+| M2 the key-mismatch note was lost after Devices → Back, set only if Home was showing, and never set by a pairing join | accepted | `homeNote` is kept and applied to every Home; a join that ends in MISMATCH sets it; it is cleared when the account leaves the phone. Two tests |
+| L1 a non-Reader ZXing exception, or the `require`, would throw on the camera thread | accepted | `decode` returns null for a bad shape and catches RuntimeException; the analyzer catches too. Fuzz test (200 random frames plus bad shapes) |
+| L2 "no stale code in Recents" overpromises | accepted (comment) | The comment now says the thumbnail may remain; it is harmless, because nothing answers for that code. ShowCode is not made FLAG_SECURE |
+| L3 the claiming side (TypeCode/Scan busy) still retries in the background, forever on network loss | rejected for now | Outside this brief, which covers the new device. The claimer is a signed-in device waiting on purpose, and Back stops it. Follow-up: give `ClaimerDriver` the same session cap |
+| L4 an account with devices but no check still showed a words field that can only fail | accepted | `EnterWords.takesTypedWords` is true only with a check. Otherwise the screen offers "Use another device instead", or fresh words on an empty account. Test |
+| Advisor: the KEY_MISMATCH copy named a Devices "remove" action the app doesn't have | accepted | The copy now says "Remove this phone from your account" without naming a screen |
+
+**Checks (this session, `--offline --max-workers=2`, after the last code commit 42e4fac):**
+- **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
+  assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
+  `BUILD SUCCESSFUL in 4m 5s` (unfiltered tail).
+  - It runs 174 JVM tests, 0 failures. New suites: AppControllerTest (15), QrImageTest (5). Changed suites:
+    AccountFlowsTest (24), PairingDriversTest (11), OlsApiTest (15), NavTest (9), WordsRuleTest (3).
+  - `lint-results-debug.txt` has 0 errors and 5 warnings (OldTargetApi, DataExtractionRules, 3× UseKtx in
+    SecretStore), none in files this phase changed.
+  - The manifest grep above was re-run on these outputs: still 0 in all four files.
+- **An earlier full run printed "What went wrong", cause not seen:** the first full run, before the review fixes,
+  printed it and my filter cut the cause. The next run started a new daemon and passed. That fits a daemon that
+  died, but it is a guess. It has not recurred.
 - **Not run:**
-  - `../pipeline/bin/loop gate android` (refused by this session's permissions).
+  - `../pipeline/bin/loop gate android` (refused by this session's permissions, tried again in this session).
+  - `loop similar`.
   - The emulator, `adb` and the device smoke pass. Not expected in this run.
   - The ZXing scanner has never read a real camera frame; only synthetic Y planes on the JVM.
   - ON_STOP/ON_START has not been seen on a device.
