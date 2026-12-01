@@ -1,6 +1,144 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Plan 4, phase 5: reminders and the app screens (feat/issue-17, 2026-12-02)
+
+**Stacks on #15's branch (PR #18, `origin/feat/issue-15`), merged at the start; supersedes #18 and through it the
+rest of the stack (#16, #13, #11, #9).** The worker opens the PR.
+
+**Pipeline state: not done.** `../pipeline/bin/loop gate android` was refused by this session's permissions.
+`adb` and `emulator` were refused too, and `winemu` is not on PATH, so **there is no emulator walkthrough, no
+screenshots, and no reminder fired on the emulator**. Nothing was worked around. "Done shows in the browser": **not
+proven against the snapshot (owner's account).** Nothing talked to the homelab server and nothing signed up anywhere.
+
+### What ran (this session, on the Predator)
+- `./gradlew testDebugUnitTest lint assembleRelease --max-workers=2 --offline`: **BUILD SUCCESSFUL** at 7beab05
+  (the last code commit before the review): 441 tests in 36 classes, 0 failures, 0 skipped. Lint: 0 errors,
+  5 warnings, all from before this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore).
+  `assembleRelease`: unsigned APK; nothing signed or uploaded. `--offline` as in every phase (this Gradle can't
+  reach Maven). Baseline before any change (#15's branch merged): `testDebugUnitTest` green.
+- The shared contract vectors still pass (`ContractVectorsTest` 12, `ContractReviewTest` 10).
+- **Not run:** `loop gate android` (refused), `zipalign -c -P 16 -v 4` (not tried again: the gate and adb were
+  refused, and it was refused last phase; the release APK is `app/build/outputs/apk/release/app-release-unsigned.apk`),
+  any emulator or device run, anything against the snapshot, the Kan card and developer-site updates (no access).
+
+### Vendored web reference refreshed (3849bb1, then 2636c35)
+`git fetch https://github.com/onelifestack/onelifestack-app.git develop` worked this time, so the copy is now
+**e623dd99** (was b9715567), each file byte-copied with `git show`. Contract files: same blobs, unchanged. Real
+changes: the sync re-list rule (`sync/engine.ts`, already ported in #16). New in the copy: `reminders/engine.test.ts`,
+`labels.test.ts`, `presenceLoop.ts` (+test), `insights/`, `screentime/firing.ts`, `peers.ts`, `queries.ts`, the
+screen-time pages (`web-pages-screentime/`) and `ReminderHost` (`web-components-screentime/`). So the engine tests
+below **are mirrored** from the web's, case for case.
+
+### PR #18 review follow-ups (issue #17 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | be0d63f | Save recovery file: a `CancellationException` is rethrown; the note says "File written. Keep it somewhere safe." (no promise a cloud upload worked). The write moved into `RecoverySave` | `RecoverySaveTest` (4): a stream that throws on close, no stream, a cancel during the write. **Red before** (the old logic moved verbatim first: the cancel became the failure note; the copy said "Saved") |
+| 2 | 51c7ac4 | Open recovery file offers `text/plain`, `application/octet-stream` and `*/*`, on the confirm step and sign-in; the 16 KB parse refuses the rest | `PickerTypesTest` (2): the list and both pickers use it. **Red before** (text/plain only) |
+| 3 | 83ed060 | Copy clears the clipboard 60 s later if it still holds the code (a newer copy restarts the 60 s; something else copied is left alone; if Android hides the clipboard because the app is in the background, nothing is cleared). Below API 33 the note adds "Until then, other apps may be able to see it." | `ClipboardGuardTest` (3, virtual time). **Red before** (never cleared, old note) |
+| 4 | 6316930 | Traced every `LocalDb.get` caller: `SyncedReminders` (only from `AppController.io` on IO), `ScreenTimeService.store()` (refresh/sync from `io`, and the worker), `LocalDb.wipe` (only from `accountGone`, always inside `io`). None on the main thread. Debug builds also turn on StrictMode disk reads/writes with `penaltyLog`. The new phase 5 callers: receivers use `goAsync` + IO; the tabs read through `TabsController` on IO | `No-test:` Android glue (StrictMode); the JVM test from 9f86747 drives every onboarding and Home call. **Not proven on a device** (adb refused) |
+| 5 | (this file) | (a)–(d) below | `No-test:` docs |
+| 6 | (this file) | Checks | `loop gate android` and adb refused to this session; zipalign not run. Written here as asked, not worked around |
+
+**Follow-up 5, recorded:**
+- (a) Past 3 unknown senders in one round, a just-paired device's batch can still be skipped and acked, so this
+  device misses it until a full resync (the same trade-off as the web's #771).
+- (b) `appLabel`'s equal-stamp rule: a label is written with the lowest stamp `0000000000000-0000-<deviceId>`, the
+  same as the unlabelled made-up record, so a device that already took the unlabelled one ignores the label (equal
+  stamps are ignored) and keeps showing the package name until a real `app_meta` arrives.
+- (c) The `words_pending` → `recovery_code_pending` key rename has no migration: a homelab-only install from before
+  #15 with an unconfirmed new account loses the pending flag (acceptable: no released installs).
+- (d) CLAUDE.md "Where we left off" updated.
+
+### What is built
+- **Engine (`reminders/`, pure Kotlin):** `Schedule` (the web's `schedule.ts`; `zoned` keeps the web's own offset
+  arithmetic so a repeated autumn hour lands on the same instant everywhere), `Engine` (`engine.ts` rule for rule:
+  device in use, stretch, slots, snooze, late window, no burst, `nextAt`/`nextDue`), `Labels` (`labels.ts`).
+  - `Engine.due` is the web's, unchanged. **`Engine.dueOnPhone` is the phone's rule (spec 5.5, 5.11):** a web or
+    desktop device in use takes every reminder, even with the phone screen on (the web's rule would let the phone's
+    "input now" beat any peer); otherwise clock reminders show on the phone (the fallback when nobody is in use) and
+    screen-use ones only while the phone is in use. Sync off: clock reminders always show here, peers ignored.
+  - `selfSpans`: the phone's own per-app sessions (and the app in front now) chain into one stretch, so an app
+    switch doesn't reset a screen-use count.
+- **Host (`ReminderRunner`, pure; the web's `ReminderHost` + `firing.ts`):** reads the reminders, two days of
+  events, the account's `settings` (time zone, quiet hours), this phone's spans and others' sessions, opens others'
+  presence (`GET /api/relay/presence`) with the data key (kinds from `device_meta`; unknown or unopenable pings left
+  out). For each due slot: records `fired` (a synced `reminder_event`) **first** and shows it only if that stored,
+  so it never shows twice; announces it (`PUT /api/relay/presence`, state `idle`, `fired` = `<id>|<slot>`, so the
+  phone never claims to be "in use" for routing; 409 while paused ignored); then the notification. Then arms the
+  next check. Notifications blocked → nothing fires (a `fired` would close the slot everywhere unseen).
+- **Notifications:** the reminder's own words, never usage numbers; Done (only when the reminder counts it) ·
+  Snooze 10 min · Skip. Each action is a synced `reminder_event` (`Own.event`, id `<rid>|<slot>|<device>|<action>|<at>`)
+  and plans a sync round soon (a one-time WorkManager job). Receivers are not exported and work off the main thread.
+- **When it checks:** an inexact alarm (`setAndAllowWhileIdle`, **no SCHEDULE_EXACT_ALARM**) at the next due time;
+  the 15-minute job (read, sync, check; it re-arms after a reboot); app open (after the sync round).
+- **Time zone:** slots use the account's `settings.timezone`, default "UTC" exactly as the web (so every device names
+  the same slot). A new account made on this phone writes the phone's zone at the starters step if the account has
+  none; Settings shows the zone and offers "Use this phone's time zone". **Note for the web:** the web's screen-time
+  onboarding never sets `settings.timezone`, so a web-made account's reminders follow UTC hours until someone sets it.
+- **Screens** (a bottom bar: Home, Screen time, Reminders, Devices, Settings; functional, following the web pages
+  since the canvas could not be read here):
+  - **Home:** greeting, date, every device's total with its split, "about the usual", notes for devices behind or
+    missing, the next reminder, today's done counts (the canvas's "water ×6" labels), top 5 apps; then this phone's
+    own list and the Usage Access warning as before.
+  - **Screen time:** Day/Week, earlier/later, bars stacked by device (one colour each), missing or paused devices
+    **hatched** at their 7-day average (never 0) with a legend, a device filter, pickups, longest stretch, apps with
+    their trend; tap an app → **app detail** (its week, vs last week, per day, busiest 90 minutes).
+  - **Reminders:** the web's trigger and today lines, an on switch, New reminder, starters not on the account (or
+    deleted) offered again. **Editor:** the web's fields and checks.
+  - **Devices:** status (this phone / up to date / behind / paused / missing), last seen, Rename, Pause/Resume sync
+    (this phone's reminders follow at once), Unlink with a confirm (`DELETE /api/devices/{id}`; for this phone,
+    "Remove this phone" also clears it here), Scan or type a code.
+  - **Settings:** profile (the synced display name), account and security (App lock, Sign out of this phone with a
+    confirm), **recovery code + file** (shown after the phone's screen lock, Copy clears after 60 s, Save recovery
+    file: no words anywhere), notifications and quiet hours (synced), the time zone, data and privacy (Export my data
+    as JSON, how to erase), about.
+  - **App lock ("biometric lock"):** asks for the phone's own screen lock (which includes its fingerprint or face
+    if set) through `KeyguardManager.createConfirmDeviceCredentialIntent`: **no androidx.biometric, no
+    USE_BIOMETRIC**. Asks on open and after a minute away.
+  - Theme: the sprout's greens on warm neutrals, light and dark. Every screen scrolls; buttons ≥ 48 dp.
+
+### Tests (phase 5)
+124 new JVM tests this phase. "Mirrored" = every case of the web's test at e623dd99, same inputs and expectations.
+- `EngineTest` (54): **mirrors `engine.test.ts`** (clock: once per slot, missed by >10 min, active hours with the
+  end inclusive (11 water slots), weekdays, quiet hours, no burst after waking, fired elsewhere, peer ping, done,
+  skip, snooze 10 min, devices list, off; DST gap and overlap, Friday-night window, account time zone; where it
+  shows; screen use: 50 min, desktop + self with a 3-min gap, a 6-min gap resets, phone sessions, count from the last
+  event, ping, Friday window, snoozed screen slot; `nextDue`). **Phone cases:** nobody in use → clock on the phone,
+  screen use nowhere; a desktop in use takes it with the phone screen on; a stale or idle desktop doesn't; screen use
+  fires while the phone is in use; sync off; fired event from any device; peer ping; snooze back at +10 min, skip
+  closes; quiet hours; woken 11 min late shows nothing and `nextDue` is the next slot; an app switch keeps the count;
+  `zoned` in a real zone (gap, repeated hour, Kolkata).
+- `LabelsTest` (6): mirrors `labels.test.ts`.
+- `ReminderRunnerTest` (15): fallback on the phone records `fired`, queues the `reminder_event` for sync, announces,
+  arms the next; no second show; Done/Snooze/Skip events and their outbox changes; snooze re-armed at +10 min and
+  shown again; desktop in use; foreign or wrong-key pings left out; fired synced from elsewhere; sync off; account
+  zone names the slot; quiet hours; a failing notification keeps the record; no device id; notifications blocked;
+  woken 11 min late.
+- `InsightsTest` (16): mirrors `insights.test.ts`. `TabModelsTest` (10), `TabsControllerTest` (8), `NavTest` (+3),
+  `AppLockTest` (2), `OnboardingTest` (+1, the starters' time zone), and the follow-ups' 9 above.
+- **Not mirrored:** the web's screen tests (`*Page.test.tsx`) are React; their rules (labels, done counts, editor
+  checks, statuses, hatching) are tested on the pure models instead. Compose drawing has no test (no emulator).
+
+### Review (android-reviewer on origin/feat/issue-15..7beab05, without my reasoning)
+REVIEW_PLACEHOLDER
+
+### Waiting for the owner (phase 5)
+- **No new permission and no new dependency.** No SCHEDULE_EXACT_ALARM: an inexact alarm can come late under Doze,
+  and a clock slot more than 10 minutes late is skipped (the engine's no-burst rule, tested) and the next one armed.
+  If you want reminders on the minute, SCHEDULE_EXACT_ALARM (or USE_EXACT_ALARM) is the permission to approve.
+- **No androidx.biometric / USE_BIOMETRIC:** App lock uses the screen-lock confirm screen instead. Say if you want
+  the biometric prompt itself (needs the dependency and the permission).
+- **My calls you can overrule:** the phone's routing rule above (`dueOnPhone`); the phone's presence ping is
+  `idle` with `fired` only (it never claims to be in use); a new account's starters take the phone's zone; nothing
+  fires while notifications are blocked; App lock asks again after 60 s away.
+- **For the web:** `settings.timezone` is never set by the web's onboarding (UTC slots).
+- **The look:** the canvas (claude.ai artifact) was not opened from this session; the screens follow the web pages.
+  Please check them against the canvas on the emulator.
+- **Device checks still to do (adb refused here):** the walkthrough of every screen at 360 dp, large font, light
+  and dark; one reminder firing on the emulator and its Done writing a `reminder_event`; Done showing in the
+  browser on your snapshot account.
+
 **Supersedes #13** (and through it #11 and #9). Branch feat/issue-14 = feat/issue-12 (PR #13, taken unchanged: the
 merge fast-forwarded to bdf9bd3), then the vendored web copy refreshed to onelifestack-app develop 28e651b3 (bc35641,
 b4e2899), then the #13 review follow-ups (issue #14 comment), then plan 4 phase 4. #9, #11 and #13 can be closed

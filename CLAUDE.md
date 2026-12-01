@@ -6,4 +6,4 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
 - 360 dp, touch targets >= 44 dp, text >= 12 sp, light and dark, large font.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
-Plan 4 phase 2b (feat/account-screens): HTTP layer, sign-in and pairing screens, PR #6 review fixes; JVM-tested only, never on a device. Owner items (permissions, deps, ML Kit telemetry) in STATUS.md. Resume from STATUS.md.
+Plan 4 phase 5 (feat/issue-17, stacked on #15/#18): reminders engine (the web's, plus the phone rule), notifications with Done/Snooze/Skip writing synced reminder_events, and the Home, Screen time, app detail, Reminders, Devices and Settings screens. JVM-tested only: adb, the emulator and `loop gate` were refused to the worker, so nothing has run on a device. Owner items in STATUS.md "Waiting for the owner". Resume from STATUS.md.
