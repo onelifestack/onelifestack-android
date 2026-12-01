@@ -6,6 +6,7 @@ import org.junit.Test
 
 /** Owner ruling (phase 2c): ZXing reads the pairing QR from the camera's Y plane, no ML Kit. */
 class QrImageTest {
+
     private val payload = PairQr.build("pair-123", "ABCD2345", ByteArray(32) { (it * 9).toByte() })
 
     /** The app's own QR, as a camera's Y (luminance) plane: [rowStride] ≥ the frame width, the QR at ([left], [top]). */
@@ -48,6 +49,62 @@ class QrImageTest {
         }
         assertNull(QrImage.decode(ByteArray(10), rowStride = 2, width = 5, height = 2)) // stride below width
         assertNull(QrImage.decode(ByteArray(0), 0, 0, 0))
+    }
+
+    /**
+     * A phone's screen seen by the camera: the QR (quiet zone included) covers [cover] of the frame's height, scaled
+     * by area averaging (so module edges are grey, as through a lens), centred on a light grey background.
+     * [rotate90]: the frame as a sensor mounted sideways delivers it (CameraX doesn't rotate analysis frames).
+     */
+    private fun cameraFrame(width: Int, height: Int, cover: Double, rotate90: Boolean = false): Triple<ByteArray, Int, Int> {
+        val q = QrImage.render(payload, scale = 1, quiet = 4)
+        val side = (height * cover).toInt()
+        val left = (width - side) / 2
+        val top = (height - side) / 2
+        val y = ByteArray(width * height) { 0xB4.toByte() }
+        val k = q.size.toDouble() / side
+        for (r in 0 until side) for (c in 0 until side) {
+            // the average of the source modules this pixel covers
+            val x0 = c * k
+            val y0 = r * k
+            var sum = 0.0
+            var area = 0.0
+            var sy = y0
+            while (sy < y0 + k - 1e-9) {
+                val ny = minOf(Math.floor(sy) + 1, y0 + k)
+                var sx = x0
+                while (sx < x0 + k - 1e-9) {
+                    val nx = minOf(Math.floor(sx) + 1, x0 + k)
+                    val a = (nx - sx) * (ny - sy)
+                    val dark = q.argb[minOf(q.size - 1, sy.toInt()) * q.size + minOf(q.size - 1, sx.toInt())] == QrImage.BLACK
+                    sum += a * (if (dark) 0x18 else 0xE8)
+                    area += a
+                    sx = nx
+                }
+                sy = ny
+            }
+            y[(top + r) * width + left + c] = (sum / area).toInt().toByte()
+        }
+        if (!rotate90) return Triple(y, width, height)
+        val rot = ByteArray(width * height)
+        for (r in 0 until height) for (c in 0 until width) rot[c * height + (height - 1 - r)] = y[r * width + c]
+        return Triple(rot, height, width)
+    }
+
+    /**
+     * Review follow-up 1 (PR #11): a QR on another phone's screen covers only part of the frame. The analysis
+     * frame is 1280x720 where the camera has it ([QrImage.ANALYSIS_WIDTH]); at a 640x480 fallback the same code is
+     * half as many pixels a module, and the decoder must try harder to read it. Both sizes, both orientations.
+     */
+    @Test fun decodesAScreenSizedQrIn640x480And1280x720FramesAtAnyRotation() {
+        assertEquals(1280 to 720, QrImage.ANALYSIS_WIDTH to QrImage.ANALYSIS_HEIGHT)
+        // the same physical QR covers the same share of the frame's height whatever the resolution: a phone held
+        // close (25%: ~2.9 px a module at 480 rows) and one held far (14%: ~1.6 px; only TRY_HARDER reads the
+        // rotated frames at that size)
+        for (cover in listOf(0.25, 0.14)) for ((w, h) in listOf(640 to 480, 1280 to 720)) for (rot in listOf(false, true)) {
+            val (y, fw, fh) = cameraFrame(w, h, cover, rotate90 = rot)
+            assertEquals("${w}x$h cover=$cover rotated=$rot", payload, QrImage.decode(y, fw, fw, fh))
+        }
     }
 
     @Test fun theRenderIsBlackOnWhiteWithAQuietZone() {

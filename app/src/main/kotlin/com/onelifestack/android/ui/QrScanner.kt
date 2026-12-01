@@ -8,6 +8,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import android.util.Size
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,7 +72,17 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
             try {
                 val provider = future.get()
                 val p = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
-                val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                // the default (~640x480) leaves a QR on another phone's screen too few pixels to read
+                val resolution = ResolutionSelector.Builder().setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(QrImage.ANALYSIS_WIDTH, QrImage.ANALYSIS_HEIGHT),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    ),
+                ).build()
+                val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolution)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
                 analysis.setAnalyzer(executor) { proxy ->
                     val text = try {
                         if (accepted.get() || disposed.get()) {

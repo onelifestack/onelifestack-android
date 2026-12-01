@@ -15,6 +15,10 @@ object QrImage {
     const val BLACK = 0xFF000000.toInt()
     const val WHITE = -1
 
+    /** The analysis frame size asked of CameraX (closest higher, then lower, where the camera lacks it). */
+    const val ANALYSIS_WIDTH = 1280
+    const val ANALYSIS_HEIGHT = 720
+
     /** [size] × [size] ARGB pixels, row by row. */
     class Pixels(val size: Int, val argb: IntArray)
 
@@ -32,7 +36,8 @@ object QrImage {
         return Pixels(size, px)
     }
 
-    private val HINTS = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))
+    // TRY_HARDER: a QR on another phone's screen is often small in the frame (review follow-up 1, PR #11)
+    private val HINTS = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)
 
     /**
      * The text of a QR in a camera frame's luminance (Y) plane, or null. [y] is the plane with [rowStride] bytes a
