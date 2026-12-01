@@ -190,16 +190,7 @@ private fun ShowRecoveryCode(model: AppController, s: Screen.ShowRecovery) = Pag
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(RecoveryFile.MIME)) { uri ->
         if (uri != null) {
             val text = model.recoveryFile(s, LocalDate.now()).second
-            scope.launch {
-                note = try {
-                    withContext(Dispatchers.IO) {
-                        (context.contentResolver.openOutputStream(uri, "w") ?: throw IOException("no stream")).use { it.write(text.encodeToByteArray()) }
-                    }
-                    "Saved. Keep the file somewhere safe, away from this phone too."
-                } catch (e: Exception) {
-                    "The file couldn't be saved. Try again, or copy the code."
-                }
-            }
+            scope.launch { note = RecoverySave.write(Dispatchers.IO, { context.contentResolver.openOutputStream(uri, "w") }, text) }
         }
     }
     Title("Your recovery code")
