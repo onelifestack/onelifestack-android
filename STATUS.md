@@ -1,20 +1,157 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
-**Supersedes #11** (and through it #9). Branch feat/issue-12 = feat/issue-10 (PR #11, merged in unchanged at
-f778889), then the #11 review follow-ups, then plan 4 phase 3. #9 and #11 can be closed once this one merges.
+**Supersedes #13** (and through it #11 and #9). Branch feat/issue-14 = feat/issue-12 (PR #13, taken unchanged: the
+merge fast-forwarded to bdf9bd3), then the vendored web copy refreshed to onelifestack-app develop 28e651b3 (bc35641,
+b4e2899), then the #13 review follow-ups (issue #14 comment), then plan 4 phase 4. #9, #11 and #13 can be closed
+once this one merges.
 
-**Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session, as in the
-five before). There has been no device smoke pass and no emulator run: **not proven on the emulator.** Only the
-Gradle commands listed below have run.
+**Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session: the
+command needs an approval this headless session can't give). There has been no device smoke pass and no emulator
+run: **not proven on the emulator.** The plan's "emulator + browser on the snapshot" check: **not proven against the
+snapshot (unowned).** Nothing talked to the homelab server and nothing signed up anywhere. Only the commands listed
+under "What ran" have run.
+
+## Plan 4, phase 4: sync (feat/issue-14, 2026-12-01)
+
+### What ran (this session, on the Predator)
+- `./gradlew testDebugUnitTest --offline --max-workers=2`: BUILD SUCCESSFUL at 17f33c0 (the last code commit):
+  280 tests in 23 classes, 0 failures, 0 skipped.
+- `./gradlew testDebugUnitTest lint --offline --max-workers=2`: BUILD SUCCESSFUL at 17f33c0. Lint: 5 warnings, all from before
+  this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore), no errors. `--offline` as in every
+  earlier phase: this Gradle can't reach Maven (PKIX), so the issue's command without it can't resolve anything.
+- `./gradlew assembleRelease --offline --max-workers=2`: BUILD SUCCESSFUL at 88eba49 and again at 17f33c0 (unsigned
+  APK; nothing signed or uploaded).
+- The shared contract vectors still pass (`ContractVectorsTest`, 10 tests; `ContractReviewTest`, 10).
+- **Not run:** `loop gate android` (needs approval), `zipalign -c -P 16 -v 4` (blocked by this session's
+  permissions, as was a Python check of the zip offsets), any emulator or device run, anything against the snapshot.
+
+### #13 review follow-ups (issue #14 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | 56090ef | Nullable `hlc` on `st_app`, `st_usage_hour`, `st_session`; `st_device` table; pure `RecordMerge` (the web's `merge.ts`, rule for rule) over a narrow `SyncDb` | `RecordMergeTest` (10): strictly greater wins, equal/older ignored, stamp kept and nothing queued, lowest-HLC `app_meta` loses to a real one and is stored when none exists, two made-up ones settle the same everywhere, an event kept once. Red before: did not compile (no `RecordMerge`) |
+| 2 | df49c68 | While Finishing, Back, "Use words instead", "Type a code", "Sign in" and "Show code" do nothing (they used to leave the screen) | `nothingLeavesFinishingEarlyAndTheRootIsStoredOnce`: the join's `/me` suspends; every way off the screen plus `clear()` happens mid-join; Finishing holds, one join, one registration. **Red before** (left for SignIn). **Red with `withContext(NonCancellable)` removed** (`clear()` cancels, `finishJoin` catches the cancellation and lands on Home before the join is stored); green with it |
+| 3 | (this file) | Release build check | `No-test:` see below |
+| 4 | 1b7e7a7 | `KeyedOpener`: the open database is compared with the stored `db_key` on every get; a key cleared by `joinedByPairing` (or replaced) closes it and deletes its file before a new one starts. `ScreenTimeStore`: a session already stored adds no hours; session and hours in one transaction | `KeyedOpenerTest` (3, red before: did not compile; the rule was in Android-only `LocalDb`). `aSessionSeenAgainDoesNotAddItsHoursAgain`: **red before** (2400 s for 1200, run on the previous commit in a scratch worktree) |
+| 5 | df48e5a | `refreshHome` takes a generation number; an older answer (or failure) is dropped | `aStaleReadNeverReplacesANewerOne`: **red before** (the older 600 s read that answered last won) |
+| 6 | 09902f8 | Usage step: "Sync comes in a later update"; Home: the 15-minute update may be delayed on OxygenOS, HyperOS and others. **Then 88eba49**, which ships sync, says what sync does on the Usage and Sync steps (no "coming soon" for sync any more) | `No-test:` copy |
+
+**Follow-up 3, release build:** `assembleRelease` passed (above). **16 KB alignment: not run** (zipalign blocked;
+the APK is `app/build/outputs/apk/release/app-release-unsigned.apk` if you want to run
+`zipalign -c -P 16 -v 4` on it). Merged release manifest, exported components:
+- `MainActivity` (launcher);
+- WorkManager's `SystemJobService` (exported, `BIND_JOB_SERVICE`);
+- WorkManager's `DiagnosticsReceiver` (exported, `android.permission.DUMP`);
+- ProfileInstaller's `ProfileInstallReceiver` (exported, `android.permission.DUMP`).
+Everything else is `exported="false"` (CameraX's metadata service, the startup provider, WorkManager's
+ForceStop and Reschedule receivers, Room's invalidation service).
+
+### What is built
+- **Merge (`sync/RecordMerge`)**: whole-record LWW by HLC as plain strings, strictly greater wins, for `usage_hour`,
+  `session`, `app_meta`, `device_meta`; `reminder_event` first-seen-kept; `reminder` and `settings` field by field
+  (a tie keeps the stored value). Malformed changes are ignored, never thrown. A received record is never
+  re-stamped and never queued.
+- **Own writes (`sync/Own`)**: every write of this phone stamps a fresh HLC (`st.hlc`, never backwards) and queues
+  its change in the same transaction: `usage_hour` (whole record), `session`, `device_meta`, reminders (only changed
+  fields, one stamp), `reminder_event` (API ready for phase 5).
+  - **Made-up `app_meta`** for an app this phone has no record of: category from the built-in map or Other, stamp
+    `0000000000000-0000-<deviceId>`, written only if still no row. A category the person picks gets a fresh HLC
+    (`Own.setCategory`; no screen for it until phase 5).
+  - **My call: a label for a made-up record** (the app was stored under its package name, the phone now shows a
+    label) stays in the made-up range: `0000000000000-<counter+1>-<deviceId>`, so it reaches devices holding the
+    made-up one but never beats a real record. A real record is never relabelled automatically.
+- **Engine (`sync/SyncEngine`, the web's `engine.ts`)**: list devices; not listed → unlinked; paused → no pull, no
+  push. Pull page by page (each batch opened with its sender's key from the list; unknown, revoked, spoofed or
+  tampered: skipped and acked), merge, follow received stamps up to a day ahead, ack. Push the outbox in batches of
+  at most 500 changes and 900 KiB sealed; the seq range is saved before sending (never reused); one change too big
+  alone is dropped with a logged reason. **Full resync:** a copy of every row held here (every device's) goes to
+  each live device that never had one from here; a device seen signed out is forgotten and gets a fresh copy, so a
+  device away longer than the relay's 30 days, or a new one, is caught up by whoever is online.
+- **Runner (`sync/SyncRunner`)**, run after each read: on app open (Home), by the 15-minute job (read, then sync),
+  and at the end of onboarding (starters saved). No FCM. Nothing at all until onboarding is over. Relay pages that
+  would pass the 1 MiB answer cap are fetched in smaller pages. Before each round:
+  - own `device_meta`: kind `android`, `tracking` `ok` or `no_access` (the wire value; the issue says "revoked", and
+    RECORDS.md and the web accept only `ok`, `no_access`, `none`), `usageUntil` = the watermark of the last fully
+    processed UsageStats read, pickups of the last 30 days; written only when something changed;
+  - reminder fields saved before this phone had a device id are stamped and queued;
+  - onboarding's sync choice is sent once as `PATCH /api/devices/{id}` `{sync}`.
+- **Unlink:** this device no longer in `GET /api/devices` (or a 404 on its own `PATCH` that the list confirms) →
+  the runner deletes the database and every Keystore-wrapped secret (`secrets.clear()` drops the wrapping key too),
+  and the app goes to Welcome ("This phone was removed from your account…"). If the job wiped while the app was
+  open, the next round finds no account and goes to Welcome too. **How I read Review Focus 4 ("next sync gets 401
+  → wipe"):** a bare 401 is not a wipe, because an expired sign-in answers 401 too. A 401 asks for the password
+  (root kept); signing in again then re-binds, and a device the account no longer lists is wiped there
+  (`ensureRegistered`). So an unlinked phone ends wiped either way.
+- **Pause/resume:** a paused device (`sync: false`) neither pulls nor sends; its outbox waits and goes on resume.
+  Onboarding's "Keep sync off" pauses this phone on the server; "Turn sync on" sends `sync: true`; skipping the step
+  leaves the server's default (on). There is no pause toggle on a screen yet (Devices is phase 5).
+- **Storage:** Room schema 1 is still unreleased, so no migration: `st_device`, `st_settings`,
+  `st_reminder_event`, `st_kv`, `st_outbox` added; `st_reminder` is now the web's field map (`{field: {v, h}}`).
+  Home counts only this phone's sessions (other devices' arrive in the same table).
+- **Transport:** `OlsApi` gained `setSync`, `sendBatch`, `fetchBatches` (`limit=200`), `ack`; `DeviceView` gained
+  `sync`. The relay only ever gets sealed envelopes (a test checks the fake relay never saw a reminder title or an
+  app id).
+
+### Tests (phase 4)
+- `SyncEngineTest` (21, on a Kotlin port of the web's `fakeRelay.ts`, pages of 3): every case of the web's
+  `engine.test.ts`, plus: two devices exchange usage, sessions, app and device meta, reminders and events both ways
+  (stamps kept); made-up `app_meta` vs a real one and a picked category; a re-delivered batch changes nothing; pause
+  stops both ways and resume sends what queued; a late round pulls 40 queued batches; reminder fields kept before a
+  device id are sent once it has one.
+- `SyncRunnerTest` (8, the real reader and store, a relay that answers 401 to a revoked token as the server does):
+  the phone's usage and `device_meta` reach the other device and Home counts only the phone; Usage Access revoked →
+  `no_access` with `usageUntil` at the last good read; an unlinked token is signed out, not wiped; a list without
+  this phone wipes data and secrets; 401 keeps everything; nothing leaves before onboarding is over; "Keep sync off" pauses and stops both ways until resumed; a job nine
+  hours late catches up from the system's history and the relay.
+- `OnboardingFlowTest` (+4): a words sign-in skips the starters and the sync step; an unlinked round lands on Welcome with the account gone; a wipe by the job is noticed
+  on the next open; a 401 asks for the password and keeps the root.
+
+### Review (android-reviewer on origin/feat/issue-12..88eba49, without my reasoning)
+It read the code against the vendored API.md, RECORDS.md, engine.ts, merge.ts and the plan. It ran nothing (its
+`loop audit` and `loop lesson list` were refused). Each finding is labelled below, with its commit and test. "Red
+before" means run on 88eba49 in a scratch worktree.
+
+| Finding | Label | Commit | Test |
+|---|---|---|---|
+| H1: a relay page over Http's 1 MiB cap (two big envelopes, e.g. a full copy) was refused every round, so the cursor never moved | accepted | d849730: `fetchBatches` halves the page size until it fits (one batch is under 900 KiB) | `aRelayPageOverTheCapIsFetchedInSmallerPages`, red before (`bad_reply`) |
+| H2: a words sign-in went through the new-account path, and its starters step overwrote the account's edited starters by sync | accepted | 06dcfe7: a words sign-in onboards as a join (no starters, no sync step), like the web | `aWordsSignInSkipsTheStartersAndTheSyncStep`, red before |
+| M3: an unlinked device's token is 401 everywhere, so "not listed → wipe" never happens for real; the test's fake listed devices without auth | accepted (tests and docs) | fc37f00: the fake has a bearer mode; tests show 401 → SignedOut, nothing wiped; a list without this phone → wipe | 401 and "unlinked" can't be told apart, so the phone is wiped when someone signs in again on it (`ensureRegistered`), **not** on the next sync. A lost phone that nobody signs in on keeps its encrypted data. **Your call:** this matches API.md; Review Focus 4's "next sync gets 401 → wipe" would also wipe phones whose sign-in only expired |
+| M4: Home's read is followed by a sync, so a phone could send data before the person answered the sync step | accepted | fc37f00: no sync until onboarding is over | `nothingIsSentBeforeOnboardingIsOverAndKeepSyncOffSendsNothingEver` (red before: did not compile) |
+| M5: a device paused (or away) for more than the relay's 30 days stays in its peers' `st.peers`, so it never gets a new full copy and misses that period | **not fixed: for you and the web** | none | The web's engine does exactly the same. Fixing it only here would make the two disagree on when a full copy is due. Proposal: a device whose last pull is over 30 days old asks for one, or peers resend when they see `lastSeenAt` is over 30 days old. Needs a contract change |
+| L: Room schema changed while still at version 1 | accepted (note) | none | **Uninstall or clear the app's data** on any phone with an issue-12/13 build before the smoke pass, or Room refuses the old file |
+| L: one `usage_hour` change per session in an hour | accepted | 17f33c0 | `aReadQueuesOneUsageHourChangePerHour`, red before (4 for 1) |
+| L: a batch from a device registered after this round's device list is skipped and acked | not fixed (same as the web): **for you, with M5** | none | The relay counted it as delivered, so the sender never resends it. If it was the new device's full copy, this device misses that device's history until a contract-level resync exists (M5). The window is one round (seconds). A fix (don't ack a batch whose sender isn't listed yet) must land in the web too |
+| L: Home said "nothing is lost, it catches up" | accepted | 17f33c0 | `No-test:` copy: "catches up from the last few days the phone keeps when the app next runs" |
+
+Also ruled out by the reviewer: `KeyedOpener` can't wipe on a Keystore hiccup (`SecretsLost` is thrown, never a
+null). Merge, field changes, `maxStamp`, sealing and seq reservation match the web rule for rule.
+
+## Approved by the owner (2026-12-01)
+(Issue #14 comment.) Permissions: INTERNET, CAMERA, PACKAGE_USAGE_STATS, POST_NOTIFICATIONS, WAKE_LOCK,
+RECEIVE_BOOT_COMPLETED. Dependencies: OkHttp, kotlinx-coroutines, core-splashscreen, CameraX, ZXing,
+lifecycle-compose, BouncyCastle, Room (+KSP), SQLCipher, WorkManager. The snapshot hostname in the debug build's
+server URL.
 
 ## Waiting for the owner
-- **Plan 4 phase 3 needs your yes on these:**
+- **Phase 4 adds no permission and no dependency.** ACCESS_NETWORK_STATE stays removed: the sync runs inside the
+  existing 15-minute job with no network constraint (offline, the round fails and the next one tries again).
+- **Phase 4 calls you can overrule:** the made-up label rule, the reading of Review Focus 4 (review M3), "skipping
+  the sync step leaves sync on", no sync at all until onboarding is over, and a words sign-in onboarding as a join
+  (no starters, no sync step; all above).
+- **Phase 4, needs a decision with the web (review M5 and the last low):** a full resync for a device away more
+  than 30 days, and not acking a batch from a sender not yet listed. Both are the web's behaviour today.
+- **Before the device smoke pass:** uninstall or clear data on any phone with an issue-12/13 build (schema 1
+  changed while unreleased).
+- **Not named in the approval, so still waiting:** test-only org.json 20240303 and kotlinx-coroutines-test; the
+  lifted transitive versions in `constraints {}` (exifinterface, okio, kotlin-stdlib-jdk8, appcompat, fragment);
+  the `<queries>` element; commit c055818 (allowlist rename); docs/PLAN.md.
+- **Earlier notes, kept for the record** (the permissions and dependencies in them are approved above):
+- **Plan 4 phase 3 asked for these (now approved):**
   - **New dependencies (c4917cf), from the local Gradle cache (`--offline`):**
     - Room 2.8.3 (runtime, ktx, compiler) and the KSP plugin 2.2.20-2.0.3;
     - SQLCipher for Android 4.20.0 (`net.zetetic:sqlcipher-android`, which pulls androidx.sqlite 2.7.0);
     - WorkManager 2.11.2 (`work-runtime-ktx`).
-  - **New permissions, each in its own commit** (drop any commit you don't want):
+  - **New permissions, each in its own commit:**
     - PACKAGE_USAGE_STATS (197d20b): Usage Access, asked for after a reason screen;
     - POST_NOTIFICATIONS (c8ac269): reminders, Android 13+, asked for in onboarding, skippable;
     - WAKE_LOCK (1656cc5) and RECEIVE_BOOT_COMPLETED (a247e0e): merged in by WorkManager, used at run time (a
@@ -34,7 +171,7 @@ Gradle commands listed below have run.
 - **My calls you can overrule:**
   - **A phone added by QR** gets name → Usage Access → notifications, and no starters or sync step (spec 5.7: it
     gets the account's reminders by sync). The issue lists every step for every new device; I followed the spec.
-  - **Skipping the sync step** records no choice (phase 4 picks the default).
+  - **Skipping the sync step** records no choice (phase 4: sync stays as the server has it, on).
   - **An install already signed in with no onboarding record** (only builds from before this phase) is onboarded
     as a new account.
   - **A pickup** is the screen turning on (SCREEN_INTERACTIVE), counted by local day. Below Android 9 the phone
@@ -43,7 +180,7 @@ Gradle commands listed below have run.
 - **Copy:** the canvas page was not read (the Docs tool's read was refused by this session's permissions). The
   onboarding and Home words are mine and plain; please check them against the canvas.
 
-- **Plan 4 phase 2b/2c needs your yes on these:**
+- **Plan 4 phase 2b/2c asked for these (permissions, dependencies and the debug URL now approved):**
   - **Permissions, in their own commit (368c756):** INTERNET (the app now syncs with the account's server; the
     owner's brief asked for it) and CAMERA (Devices → Scan a code, asked for only on that screen;
     `uses-feature camera.any required=false`, so phones without a camera type the code). You can drop the commit.
@@ -78,7 +215,7 @@ Gradle commands listed below have run.
 - **Contract question, still open:** README line 114 says the claimer "ignores any later ready"; line 116 says any
   nonce change aborts. The code aborts (`nonce_changed`), as the web's `claimPairing` does after the reveal.
 - **Still open from phase 2:**
-  - BouncyCastle 1.81 needs your OK.
+  - BouncyCastle 1.81: approved 2026-12-01.
   - Commit c055818 (allowlist rename) needs your yes.
   - docs/PLAN.md is still the empty template.
 
