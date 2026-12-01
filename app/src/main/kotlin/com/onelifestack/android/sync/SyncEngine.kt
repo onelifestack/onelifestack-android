@@ -72,9 +72,25 @@ class SyncEngine(
 
         // ---- pull ----
         val signKeys = HashMap<String, ByteArray>()
-        for (d in devices) {
-            if (d.id == self) continue
-            runCatching { B64.decode(d.signPub) }.getOrNull()?.takeIf { it.size == 32 }?.let { signKeys[d.id] = it }
+        fun learnKeys(list: List<DeviceView>) {
+            for (d in list) {
+                if (d.id == self) continue
+                // an unreadable key: that sender's batches are skipped
+                runCatching { B64.decode(d.signPub) }.getOrNull()?.takeIf { it.size == 32 }?.let { signKeys[d.id] = it }
+            }
+        }
+        learnKeys(devices)
+        // A sender missing from the list may have paired after it was taken: list again before skipping (and acking)
+        // its batch, or that batch is lost. Once per unknown sender, so a stranger can't use up the re-list a device
+        // pairing later in the round needs; at most MAX_RELISTS a round, so a flood of strangers can't make it list
+        // without end. Still missing after a fresh list = unknown or revoked. (The web's engine.ts, #771.)
+        val relistedFor = HashSet<String>()
+        suspend fun keyFor(from: String): ByteArray? {
+            if (from !in signKeys && from !in relistedFor && relistedFor.size < MAX_RELISTS) {
+                relistedFor += from
+                learnKeys(transport.listDevices())
+            }
+            return signKeys[from]
         }
         var cursor = db.tx { db.kv(CURSOR) }?.toLongOrNull() ?: 0L
         while (true) {
@@ -84,7 +100,7 @@ class SyncEngine(
             var lastId = cursor
             for (item in page.items) {
                 lastId = maxOf(lastId, item.id)
-                val key = signKeys[item.from]
+                val key = keyFor(item.from)
                 val env = item.envelope
                 // an unknown or revoked sender, or an envelope naming someone other than who the relay says sent it
                 if (key == null || env == null || env.from != item.from) {
@@ -221,6 +237,9 @@ class SyncEngine(
     companion object {
         const val MAX_CHANGES = 500
         const val MAX_BYTES = 900 * 1024
+
+        /** Re-lists of the account's devices one round may make for senders it doesn't know. */
+        const val MAX_RELISTS = 3
 
         /** Plaintext budget per batch: the envelope is base64 (4/3) of [1 + 12 + plaintext + 16] plus ~300 bytes. */
         const val PLAIN_BUDGET = ((MAX_BYTES - 400) * 3) / 4 - 29

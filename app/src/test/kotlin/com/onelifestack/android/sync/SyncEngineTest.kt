@@ -6,6 +6,7 @@ import com.onelifestack.android.contract.DeviceKeys
 import com.onelifestack.android.contract.Envelope
 import com.onelifestack.android.contract.Json
 import com.onelifestack.android.contract.JsonString
+import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.usage.MemoryLocalStore
 import kotlinx.coroutines.runBlocking
@@ -404,6 +405,84 @@ class SyncEngineTest {
         assertEquals(40, r.pulled)
         assertTrue(relay.mailbox(b).isEmpty())
         assertEquals((0 until 40).map { 60 + it }, (0 until 40).map { db.db.hour(a, "app.x", it * 3_600_000L)!!.seconds })
+    }
+
+    // ---- unknown senders (#16 review minor 1, the web's onelifestack-app#771) ----
+
+    private val good = listOf(Change("reminder", "x", "1800000000000-0000-x", Json.parse("""{"title":{"v":"X","h":"1800000000000-0000-x"}}""")))
+
+    /** [t] with a count of `listDevices` calls and [onList] run after the call numbered by its argument (0 first). */
+    private class Listing(private val t: Transport, private val onList: suspend (Int) -> Unit = {}) : Transport by t {
+        var lists = 0
+        override suspend fun listDevices(): List<DeviceView> {
+            val l = t.listDevices()
+            onList(lists++)
+            return l
+        }
+    }
+
+    @Test fun appliesABatchFromADeviceThatPairedAfterTheRoundListedDevices() {
+        val db = Dev(b)
+        val dc = Dev(c, join = false) // not on the list yet
+        db.round()
+        // C pairs and sends right after B's first list of the round: B's list is stale when C's batch arrives
+        val stale = Listing(relay.transportFor(b)) { n ->
+            if (n == 0) {
+                relay.addDevice(c, dc.keys.signPub)
+                dc.reminders.put(listOf(water.copy(id = "from-new")))
+                dc.engine.round()
+            }
+        }
+        db.transport = stale
+        val r = db.round()
+        assertEquals(0, r.skipped)
+        assertTrue("from-new" in db.ids())
+        assertEquals(2, stale.lists) // re-listed once for the unknown sender
+    }
+
+    @Test fun reListsOncePerUnknownSenderNotOncePerBatch() {
+        val db = Dev(b)
+        db.round()
+        repeat(4) { i -> relay.inject(b, x, Envelope.seal(dataKey, DeviceKeys.generate(), x, i + 1L, good)) }
+        val spy = Listing(relay.transportFor(b))
+        db.transport = spy
+        assertEquals(4, db.round().skipped)
+        assertEquals(2, spy.lists)
+        assertTrue(relay.mailbox(b).isEmpty()) // still unknown after a fresh list: a real stranger, acked
+    }
+
+    @Test fun aStrangersBatchFirstDoesNotStopADeviceThatPairsLaterInTheRoundFromBeingPickedUp() {
+        val db = Dev(b)
+        val dc = Dev(c, join = false)
+        db.round()
+        // 4 stranger batches fill the first page (size 3), so C's batch comes on a later page of the same round
+        repeat(4) { i -> relay.inject(b, x, Envelope.seal(dataKey, DeviceKeys.generate(), x, i + 1L, good)) }
+        val racing = Listing(relay.transportFor(b)) { n ->
+            if (n == 1) { // C pairs and sends right after the re-list the stranger caused
+                relay.addDevice(c, dc.keys.signPub)
+                dc.reminders.put(listOf(water.copy(id = "from-new")))
+                dc.engine.round()
+            }
+        }
+        db.transport = racing
+        val r = db.round()
+        assertEquals(4, r.skipped) // only the stranger's
+        assertTrue("from-new" in db.ids())
+        assertEquals(3, racing.lists) // the round's list, X's re-list, C's re-list
+    }
+
+    @Test fun reListsAtMost3TimesARoundHoweverManyStrangersSend() {
+        val db = Dev(b)
+        db.round()
+        repeat(6) { i ->
+            val id = "eeeeeeee-0000-4000-8000-00000000001$i"
+            relay.inject(b, id, Envelope.seal(dataKey, DeviceKeys.generate(), id, 1, good))
+        }
+        val spy = Listing(relay.transportFor(b))
+        db.transport = spy
+        assertEquals(6, db.round().skipped)
+        assertEquals(4, spy.lists) // the round's list + 3 re-lists
+        assertTrue(relay.mailbox(b).isEmpty())
     }
 
     @Test fun reminderFieldsKeptBeforeTheDeviceHadAnIdAreSentOnceItHasOne() {
