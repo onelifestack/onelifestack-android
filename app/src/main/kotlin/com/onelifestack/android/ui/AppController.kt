@@ -80,8 +80,10 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return Screen.Onboard(s, name = suggestedName)
-        return Screen.Home(email, homeNote, today, usageOff)
+        return Screen.Home(email, homeNote, today, usageOff, readFailed)
     }
+
+    @Volatile private var readFailed = false
 
     @Volatile private var suggestedName = name
 
@@ -100,6 +102,7 @@ class AppController(
         step = null
         today = null
         usageOff = false
+        readFailed = false
         homeNote = null
         runCatching(onAccountGone).onFailure { log("local data not deleted", it) }
     }
@@ -136,10 +139,17 @@ class AppController(
     /** Reads this phone's screen time (on app open and whenever Home is reached) and puts it on Home. */
     private fun refreshHome() {
         val st = screenTime ?: return
-        io({ log("screen time: $it", null) }) {
+        io({
+            log("screen time: $it", null)
+            readFailed = true
+            (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+        }) {
             val t = st.refresh()
-            usageOff = !st.hasAccess()
-            if (t != null) today = t
+            val access = st.hasAccess()
+            usageOff = !access
+            readFailed = false
+            // with access off, nothing counted is "missing", not 0 min, and pickups since are unknown
+            if (t != null) today = if (access) t else t.takeIf { it.totalSeconds > 0 }?.copy(pickups = null)
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }
     }

@@ -39,11 +39,46 @@ class OnboardingFlowTest {
         var access = false
         var reads = 0
         var today: Today? = null
+        var fails = false
         override fun hasAccess() = access
         override suspend fun refresh(): Today? {
             reads++
+            if (fails) throw IllegalStateException("database closed")
             return today
         }
+    }
+
+    private fun TestScope.onHomeAfterSkipping(c: AppController) {
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        repeat(4) { c.skipStep(); runCurrent() }
+    }
+
+    /** Review M3: with Usage Access off, Home presents no "0 min" and no "0 pickups" as if they were real. */
+    @Test fun withUsageAccessOffHomeShowsNoZeroTotal() = runTest {
+        st.today = Today(LocalDate.parse("2026-12-01"), emptyList(), 0, 0, 0, Tracking.NO_ACCESS, null)
+        val c = controller()
+        onHomeAfterSkipping(c)
+        val home = c.screen.value as Screen.Home
+        assertTrue(home.usageOff)
+        assertNull(home.today)
+        // time counted before access went off is still shown, but no pickups count (unknown since)
+        st.today = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "A", "Other", 600)), 600, 4, 0, Tracking.NO_ACCESS, 1)
+        c.onStart()
+        runCurrent()
+        val later = (c.screen.value as Screen.Home).today!!
+        assertEquals(600L, later.totalSeconds)
+        assertNull(later.pickups)
+    }
+
+    /** Review L12: a failed read says so instead of a spinner that never stops. */
+    @Test fun aFailedReadSaysSo() = runTest {
+        st.access = true
+        st.fails = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        assertTrue((c.screen.value as Screen.Home).readFailed)
     }
 
     private val st = FakeScreenTime()

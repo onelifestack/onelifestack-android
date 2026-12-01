@@ -40,6 +40,8 @@ sealed interface Screen {
         val note: String? = null,
         val today: com.onelifestack.android.usage.Today? = null,
         val usageOff: Boolean = false,
+        /** The last read of screen time failed: say so rather than wait forever. */
+        val readFailed: Boolean = false,
     ) : Screen
 
     /** One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet". */

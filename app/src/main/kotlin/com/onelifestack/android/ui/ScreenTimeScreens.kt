@@ -164,9 +164,14 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     }
     val t = s.today
     when {
-        t == null -> if (!s.usageOff) Busy()
+        t == null -> when {
+            s.readFailed -> Error("Screen time couldn't be read just now. It catches up on its own.")
+            !s.usageOff -> Busy()
+            else -> Unit // nothing counted: missing, so no number at all
+        }
         else -> {
             Text(TimeText.duration(t.totalSeconds), style = MaterialTheme.typography.displaySmall)
+            if (s.usageOff) Body("Counted until Usage Access went off; the time since is missing.")
             val facts = listOfNotNull(
                 t.pickups?.let { "$it pickups" },
                 if (t.longestStretchMs > 0) "longest stretch ${TimeText.duration(t.longestStretchMs / 1000)}" else null,
