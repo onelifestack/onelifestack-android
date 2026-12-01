@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
@@ -38,7 +39,7 @@ android {
             buildConfigField("String", "SERVER_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
@@ -83,6 +84,13 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
+    // Phase 3 (plan 4): screen time kept in Room, encrypted on disk by SQLCipher (key wrapped by the Keystore), read
+    // by a 15-minute WorkManager job.
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.sqlcipher)
+    implementation(libs.work.runtime)
     // OkHttp 4.12 (and its okio 3.6) ask for an old kotlin-stdlib-jdk8, CameraX for exifinterface 1.3.2: lift them to
     // current versions (the Kotlin 2.x jdk8 artifact is an empty shim). CameraX's camera-view asks for appcompat
     // 1.1.0 / fragment 1.1.0: lifted to the versions ML Kit used to pull in (the ones in the offline cache).
