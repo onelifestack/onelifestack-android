@@ -114,7 +114,10 @@ fun AppScreens(model: AppModel, screen: Screen) {
             Body("Add ${screen.deviceName.ifBlank { "this device" }} only if it shows the same numbers:")
             Digits(screen.digits)
             screen.error?.let { Error(it) }
-            if (screen.busy) CircularProgressIndicator() else {
+            if (screen.busy) {
+                CircularProgressIndicator()
+                Secondary("Cancel", onClick = model::back)
+            } else {
                 Primary("They match, add it") { model.approve(screen) }
                 Secondary("They don't match", onClick = model::back)
             }
@@ -191,7 +194,12 @@ private fun WordsForm(model: AppModel, s: Screen.EnterWords) = Page {
     s.error?.let { Error(it) }
     if (s.busy) CircularProgressIndicator() else {
         Primary("Continue", enabled = typed.isNotBlank()) { model.enterWords(s, typed) }
-        Secondary("Use another device instead") { model.back(); model.showCode() }
+        if (s.empty) {
+            Body("This account has no devices yet.")
+            Secondary("I don't have words yet: make new ones") { model.newWords(s) }
+        } else {
+            Secondary("Use another device instead") { model.back(); model.showCode() }
+        }
     }
 }
 
@@ -238,7 +246,11 @@ private fun TypeCodeForm(model: AppModel, s: Screen.TypeCode) = Page {
     Body("Type the code shown on the new device.")
     Field("Code, like ABCD-2345", code, { code = it }, capitalize = true)
     s.error?.let { Error(it) }
-    if (s.busy) CircularProgressIndicator() else {
+    if (s.busy) {
+        Body("Waiting for the new device…")
+        CircularProgressIndicator()
+        Secondary("Cancel", onClick = model::back)
+    } else {
         Primary("Continue", enabled = code.isNotBlank()) { model.claimTyped(code) }
         TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
     }

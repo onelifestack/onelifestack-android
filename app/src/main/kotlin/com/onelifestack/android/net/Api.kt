@@ -88,14 +88,18 @@ class OlsApi(private val http: Http) : ServerApi {
 
     override suspend fun register(email: String, password: String, displayName: String, inviteToken: String?) {
         // /register is public but not exempt from CSRF: fetch the token, send it as cookie and header.
-        val csrf = http.send("GET", "/api/auth/csrf").obj()
+        // API.md: the header carries the value of the XSRF-TOKEN cookie; the JSON token is the fallback.
+        val reply = http.send("GET", "/api/auth/csrf")
+        val csrf = reply.obj()
         val header = csrf.str("headerName") ?: "X-XSRF-TOKEN"
-        val value = csrf.str("token") ?: throw ApiError(200, "bad_reply", "The server sent an answer this app can't read.")
+        val cookie = reply.headers.values("Set-Cookie").firstOrNull { it.startsWith("XSRF-TOKEN=") }
+            ?.substringAfter('=')?.substringBefore(';')?.takeIf { it.isNotEmpty() }
+        val value = cookie ?: csrf.str("token") ?: throw badReply()
         val body = JSONObject().put("email", email).put("password", password).put("displayName", displayName)
         inviteToken?.takeIf { it.isNotBlank() }?.let { body.put("inviteToken", it.trim()) }
-        val reply = http.send("POST", "/api/auth/register", body, headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value"))
+        val registered = http.send("POST", "/api/auth/register", body, headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value"))
         // The register call also opened a browser-style session (a cookie we don't keep): end it, best effort.
-        val session = reply.headers.values("Set-Cookie").firstOrNull { it.startsWith("ols_session=") }?.substringBefore(';')
+        val session = registered.headers.values("Set-Cookie").firstOrNull { it.startsWith("ols_session=") }?.substringBefore(';')
         if (session != null) {
             runCatching {
                 http.send("POST", "/api/auth/logout", headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value; $session"))

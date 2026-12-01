@@ -107,6 +107,16 @@ class OlsApiTest {
         assertTrue(w.seen[2].header("Cookie")!!.contains("ols_session=JWT"))
     }
 
+    @Test fun theCsrfValueComesFromTheXsrfCookieWhenTheServerSetsOne() = runBlocking {
+        val w = FakeWire()
+            .answer(200, """{"headerName":"X-XSRF-TOKEN","token":"masked"}""", mapOf("Set-Cookie" to "XSRF-TOKEN=raw123; Path=/"))
+            .answer(201, """{"id":"u1","email":"a@b.c"}""")
+        w.api().register("a@b.c", "pw", "A", null)
+        assertEquals("raw123", w.seen[1].header("X-XSRF-TOKEN"))
+        assertEquals("XSRF-TOKEN=raw123", w.seen[1].header("Cookie"))
+        assertFalse(w.seen[1].json.has("inviteToken"))
+    }
+
     @Test fun pairCreateAndPollSendNoBearerAndPollCarriesTheSecret() = runBlocking {
         val w = FakeWire()
             .answer(200, """{"id":"p 1","code":"ABCD2345","secret":"S","expiresAt":"x"}""")

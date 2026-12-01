@@ -1,0 +1,71 @@
+package com.onelifestack.android.ui
+
+import com.onelifestack.android.account.AccountFlows
+import com.onelifestack.android.account.WordQuiz
+import com.onelifestack.android.net.ApiError
+import com.onelifestack.android.net.DeviceView
+import com.onelifestack.android.pairing.NewDeviceDriver
+
+/** Every screen of phase 2, as data (pure Kotlin: the rules below are JVM-tested). */
+sealed interface Screen {
+    data object Loading : Screen
+    data object Lost : Screen
+    data class Welcome(val note: String? = null) : Screen
+    data class Create(val busy: Boolean = false, val error: String? = null) : Screen
+    class ShowWords(val acc: AccountFlows.NewAccount, val words: List<String>) : Screen
+    class Quiz(val acc: AccountFlows.NewAccount, val words: List<String>, val quiz: WordQuiz, val busy: Boolean = false, val error: String? = null) : Screen
+    data class SignIn(val again: Boolean, val email: String = "", val busy: Boolean = false, val error: String? = null) : Screen
+
+    /** [empty]: the account has no devices and no check, so "I have no words yet" is offered too. */
+    class EnterWords(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen
+    data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
+    data class Home(val email: String) : Screen
+    data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
+    data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
+    data class Scan(val error: String? = null) : Screen
+    data class Approve(val digits: String, val deviceName: String, val busy: Boolean = false, val error: String? = null) : Screen
+
+    /** Screens that show or take recovery words: kept out of screenshots and Recents. */
+    val secret: Boolean get() = this is ShowWords || this is Quiz || this is EnterWords
+}
+
+object Nav {
+    sealed interface Back {
+        /** Back does nothing here (the system handles Welcome and Home: the app closes). */
+        data object Stay : Back
+
+        /** Cancel any running step, end [abandon]'s sign-in if set, and show [screen]. */
+        class To(val screen: Screen, val abandon: AccountFlows.PasswordSignIn? = null) : Back
+    }
+
+    fun back(s: Screen, email: String): Back = when (s) {
+        // a sign-up or sign-in step is storing things: let it finish rather than leave it half done
+        is Screen.Create -> if (s.busy) Back.Stay else Back.To(Screen.Welcome())
+        is Screen.SignIn -> if (s.busy || s.again) Back.Stay else Back.To(Screen.Welcome())
+        is Screen.EnterWords -> if (s.busy) Back.Stay else Back.To(Screen.Welcome(), abandon = s.signIn)
+        is Screen.Quiz -> if (s.busy) Back.Stay else Back.To(Screen.ShowWords(s.acc, s.words))
+        // the account exists with these words only: stay until three of them are checked
+        is Screen.ShowWords -> Back.Stay
+        // a claim or an approve may be waiting on the other device: Back cancels it
+        is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Back.To(Screen.Home(email))
+        is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
+        is Screen.Home, is Screen.Loading, is Screen.Welcome -> Back.Stay
+    }
+
+    /** Plain words for a failed call. [onCodeScreen]: a 404 then means nobody shows that code. */
+    fun message(e: ApiError, onCodeScreen: Boolean): String = when {
+        e.code == "no_server" -> "This build has no server set."
+        e.status == 0 -> e.message ?: "Can't reach OneLifeStack."
+        e.status == 429 -> "Too many tries. Wait ${e.retryAfterSeconds?.let { "$it seconds" } ?: "a little"} and try again."
+        e.code == "bad_credentials" -> "That email and password don't match."
+        e.code == "account_locked" -> "Too many wrong passwords. Wait 15 minutes and try again."
+        e.code == "expired" -> "That code has expired. Ask for a new one."
+        e.code == "already_claimed" -> "That code was already used. Ask for a new one."
+        e.status == 404 && onCodeScreen -> "No device is showing that code."
+        e.code == "no_device" -> "Finish setting up this phone before adding another device."
+        e.code == "invite_required" -> "This server needs an invite to sign up."
+        e.code == "registration_closed" -> "This server isn't taking new accounts."
+        e.fieldErrors.isNotEmpty() -> e.fieldErrors.values.joinToString("\n")
+        else -> e.message ?: "Something went wrong. Try again."
+    }
+}

@@ -94,7 +94,8 @@ class AccountFlowsTest {
         assertEquals(2, server.devices.size)
     }
 
-    @Test fun aPairingTokenIsKeptBeforeAnyOtherCallCanFail() = runTest {
+    /** A join cut off right after collect (the token is minted once) is finished by the next start's resume. */
+    @Test fun aPairingJoinCutOffBeforeMeIsFinishedOnTheNextStart() = runTest {
         val a = server.addAccount("a@b.c")
         server.sessions["paired"] = a.user.id
         val offline = object : com.onelifestack.android.net.ServerApi by server {
@@ -103,8 +104,22 @@ class AccountFlowsTest {
         runCatching { AccountFlows(offline, secrets, "p").joinedByPairing(root, "paired", "a@b.c") }
         assertEquals("paired", secrets.getString(Secrets.TOKEN))
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
-        assertEquals(CheckResult.WRITTEN, flows().joinedByPairing(root, "paired", "a@b.c"))
+        assertTrue(server.devices.isEmpty())
+
+        val start = Session.start(secrets) as Session.Start.SignedIn // the next app start
+        assertNull(start.account.userId)
+        assertEquals(CheckResult.WRITTEN, flows().resume(start.account.token!!, start.account.userId))
         assertEquals("u1", secrets.getString(Secrets.USER_ID))
+        assertEquals(server.devices.single().id, secrets.getString(Secrets.DEVICE_ID))
+    }
+
+    /** The owner's rule: typed words on an empty account are a first device (trusted), alongside fresh words. */
+    @Test fun anEmptyAccountTakesTypedWordsToo() = runTest {
+        server.addAccount("a@b.c")
+        val f = flows()
+        val s = f.signIn("a@b.c", "pw")
+        assertTrue(f.isEmpty(s))
+        assertEquals(CheckResult.WRITTEN, f.acceptWords(s, english.toWords(root).joinToString(" "), english))
     }
 
     /** Review fix (a), end to end: an account with devices but no check refuses typed words and stores nothing. */

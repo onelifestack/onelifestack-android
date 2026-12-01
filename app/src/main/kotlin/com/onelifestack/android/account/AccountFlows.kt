@@ -79,8 +79,12 @@ class AccountFlows(
      * On every start while signed in: finishes what an interrupted run left (device registration, the account check).
      * Safe for any stored root: each one is trusted (new account, first device, pairing) or opened an existing check.
      */
-    suspend fun resume(token: String, userId: String): CheckResult {
-        ensureRegistered(token, userId)
+    suspend fun resume(token: String, userId: String?): CheckResult {
+        // a pairing join cut off before `me` answered has the root and token but no user id yet
+        val id = userId ?: api.me(token).also { u ->
+            secrets.putAll(mapOf(Secrets.USER_ID to u.id.encodeToByteArray(), Secrets.EMAIL to u.email.encodeToByteArray()))
+        }.id
+        ensureRegistered(token, id)
         return writeCheck(token, StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "Nothing stored."))
     }
 
@@ -134,9 +138,14 @@ class AccountFlows(
         }
     }
 
-    /** An account with no devices and no check has no words to type: give it fresh ones instead ([startFresh]). */
-    fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? =
-        if (s.otherDevices == 0 && s.check == ServerCheck.None) startFresh(s.reply.token, s.reply.user) else null
+    /** No devices and no check: there is nothing the words could be checked against or would lose. */
+    fun isEmpty(s: PasswordSignIn) = s.otherDevices == 0 && s.check == ServerCheck.None
+
+    /**
+     * An empty account whose person has no words (a sign-up cut off before its words were kept): fresh ones
+     * ([startFresh]). Typed words stay possible for an empty account too ([acceptWords], first device).
+     */
+    fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
 
     /** The person left the words step: end the sign-in the password opened. */
     suspend fun abandon(s: PasswordSignIn) = quietlyEnd(s.reply.token)

@@ -35,39 +35,6 @@ import okhttp3.OkHttpClient
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
-/** Every screen of phase 2, as data. */
-sealed interface Screen {
-    data object Loading : Screen
-    data object Lost : Screen
-    data class Welcome(val note: String? = null) : Screen
-    data class Create(val busy: Boolean = false, val error: String? = null) : Screen
-    class ShowWords(val acc: AccountFlows.NewAccount, val words: List<String>) : Screen
-    class Quiz(val acc: AccountFlows.NewAccount, val words: List<String>, val quiz: WordQuiz, val busy: Boolean = false, val error: String? = null) : Screen
-    data class SignIn(val again: Boolean, val email: String = "", val busy: Boolean = false, val error: String? = null) : Screen
-    class EnterWords(val signIn: AccountFlows.PasswordSignIn, val busy: Boolean = false, val error: String? = null) : Screen
-    data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
-    data class Home(val email: String) : Screen
-    data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
-    data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
-    data class Scan(val error: String? = null) : Screen
-    data class Approve(val digits: String, val deviceName: String, val busy: Boolean = false, val error: String? = null) : Screen
-
-    /** A step is talking to the server; Back waits for it rather than leave it half done. */
-    val working: Boolean
-        get() = when (this) {
-            is Create -> busy
-            is Quiz -> busy
-            is SignIn -> busy
-            is EnterWords -> busy
-            is TypeCode -> busy
-            is Approve -> busy
-            else -> false
-        }
-
-    /** Screens that show or take recovery words: kept out of screenshots and Recents. */
-    val secret: Boolean get() = this is ShowWords || this is Quiz || this is EnterWords
-}
-
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val secrets: Secrets = SecretStore(app)
     private val api = OlsApi(
@@ -114,29 +81,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Finishes what an interrupted run left (registration, the account check); quiet unless it says unlinked. */
     private fun resumeInBackground(a: StoredAccount) {
         val token = a.token ?: return
-        val user = a.userId ?: return
-        io({ Log.i(TAG, "resume: $it") }) { flows.resume(token, user) }
+        io({ Log.i(TAG, "resume: $it") }) { flows.resume(token, a.userId) }
     }
 
     // ---- navigation ----
 
     fun back() {
-        val s = _screen.value
-        if (s.working) return
+        val b = Nav.back(_screen.value, email) as? Nav.Back.To ?: return
         cancelJobs()
-        _screen.value = when (s) {
-            is Screen.Devices, is Screen.TypeCode, is Screen.Scan, is Screen.Approve -> Screen.Home(email)
-            is Screen.EnterWords -> {
-                io { flows.abandon(s.signIn) }
-                Screen.Welcome()
-            }
-            is Screen.Quiz -> Screen.ShowWords(s.acc, s.words)
-            // the account exists with these words only: stay until three of them are checked
-            is Screen.ShowWords -> return
-            // the phone still holds this account: leaving needs the explicit "use another account"
-            is Screen.SignIn -> if (s.again) return else Screen.Welcome()
-            is Screen.Home, is Screen.Loading, is Screen.Welcome -> return
-            else -> Screen.Welcome()
+        b.abandon?.let { s -> io { flows.abandon(s) } }
+        _screen.value = b.screen
+    }
+
+    /** An empty account whose person has no words: make fresh ones instead. */
+    fun newWords(s: Screen.EnterWords) {
+        io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
+            val fresh = flows.freshForEmptyAccount(s.signIn) ?: throw FlowError("not_empty", "This account already has devices.")
+            _screen.value = Screen.ShowWords(fresh, words.toWords(fresh.root))
         }
     }
 
@@ -198,15 +159,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             val s = flows.signIn(email, password)
             this.email = s.reply.user.email
-            // an account with no devices and no check has no words yet: make them now
-            val fresh = flows.freshForEmptyAccount(s)
-            _screen.value = if (fresh != null) Screen.ShowWords(fresh, words.toWords(fresh.root)) else Screen.EnterWords(s)
+            _screen.value = Screen.EnterWords(s, empty = flows.isEmpty(s))
         }
     }
 
     fun enterWords(s: Screen.EnterWords, typed: String) {
-        _screen.value = Screen.EnterWords(s.signIn, busy = true)
-        io({ _screen.value = Screen.EnterWords(s.signIn, error = it) }) {
+        _screen.value = Screen.EnterWords(s.signIn, s.empty, busy = true)
+        io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
             flows.acceptWords(s.signIn, typed, words)
             _screen.value = Screen.Home(email)
         }
@@ -222,7 +181,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         job = io({ _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting, error = it) }) {
             val joined = d.run()
             email = joined.accountEmail
-            flows.joinedByPairing(joined.root, joined.token, joined.accountEmail)
+            try {
+                flows.joinedByPairing(joined.root, joined.token, joined.accountEmail)
+            } catch (e: ApiError) {
+                // the root and token are already stored (the token is minted once): finish on the next start
+                if (e.status != 0 && e.status < 500) throw e
+                Log.i(TAG, "join finishes later: ${e.code}")
+            }
             _screen.value = Screen.Home(email)
         }
     }
@@ -281,7 +246,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun approve(s: Screen.Approve) {
         val c = claimer ?: return
         _screen.value = s.copy(busy = true)
-        io({ _screen.value = s.copy(error = it) }) {
+        job = io({ _screen.value = s.copy(error = it) }) { // Back cancels it, like the claim
             val root = StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "This phone has no account to share.")
             c.approve(root)
             claimer = null
@@ -314,7 +279,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } catch (e: FlowError) {
             if (e.code == "unlinked") _screen.value = Screen.Welcome(e.message) else onError(e.message ?: e.code)
         } catch (e: ApiError) {
-            if (e.status == 401 && hasToken()) signedOut() else onError(message(e))
+            val s = _screen.value
+            if (e.status == 401 && hasToken()) signedOut() else onError(Nav.message(e, s is Screen.TypeCode || s is Screen.Scan))
         } catch (e: PairingFailed) {
             if (e.reason == "unauthorized" && hasToken()) signedOut() else onError(e.plain)
         } catch (e: Exception) { // never crash the app over one step; say so and let the person retry
@@ -330,22 +296,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         cancelJobs()
         secrets.remove(Secrets.TOKEN)
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
-    }
-
-    private fun message(e: ApiError): String = when {
-        e.code == "no_server" -> "This build has no server set."
-        e.status == 0 -> e.message ?: "Can't reach OneLifeStack."
-        e.status == 429 -> "Too many tries. Wait ${e.retryAfterSeconds?.let { "$it seconds" } ?: "a little"} and try again."
-        e.code == "bad_credentials" -> "That email and password don't match."
-        e.code == "account_locked" -> "Too many wrong passwords. Wait 15 minutes and try again."
-        e.code == "expired" -> "That code has expired. Ask for a new one."
-        e.code == "already_claimed" -> "That code was already used. Ask for a new one."
-        e.status == 404 && (_screen.value is Screen.TypeCode || _screen.value is Screen.Scan) -> "No device is showing that code."
-        e.code == "no_device" -> "Finish setting up this phone before adding another device."
-        e.code == "invite_required" -> "This server needs an invite to sign up."
-        e.code == "registration_closed" -> "This server isn't taking new accounts."
-        e.fieldErrors.isNotEmpty() -> e.fieldErrors.values.joinToString("\n")
-        else -> e.message ?: "Something went wrong. Try again."
     }
 
     private companion object {
