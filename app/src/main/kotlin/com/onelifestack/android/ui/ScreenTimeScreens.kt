@@ -208,7 +208,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             }
         }
     }
-    Body("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; nothing is lost, it catches up.")
+    Body("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the phone keeps when the app next runs.")
     Body("Signed in as ${s.email}.")
     Primary("Devices", onClick = model::goDevices)
 }

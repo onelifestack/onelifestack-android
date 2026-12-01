@@ -33,14 +33,18 @@ class ScreenTimeStore(private val db: LocalStore) : UsageStore {
 
     override fun apply(expectedVersion: Long?, batch: Batch): Boolean = db.tx {
         if (db.tracker()?.version != expectedVersion) return@tx false
+        val added = LinkedHashMap<Pair<String, Long>, Int>() // (appId, hourStart) -> seconds this read adds
         for (s in batch.sessions) {
             // a session already stored (a read that ran again over the same events) adds nothing, its hours included
             if (db.session(s.id) != null) continue
             Own.session(db, SessionRec(s.id, s.deviceId, s.appId, s.start, s.end, null), batch.now)
-            for ((h, sec) in Hours.split(s.start, s.end)) {
-                val cur = db.hour(s.deviceId, s.appId, h)?.seconds ?: 0
-                Own.hour(db, s.deviceId, s.appId, h, minOf(3600, cur + sec), batch.now)
-            }
+            for ((h, sec) in Hours.split(s.start, s.end)) added.merge(s.appId to h, sec, Int::plus)
+        }
+        // one usage_hour record (and one outbox change) per hour a read touched, however many sessions fell in it
+        for ((k, sec) in added) {
+            val (app, h) = k
+            val cur = db.hour(batch.deviceId, app, h)?.seconds ?: 0
+            Own.hour(db, batch.deviceId, app, h, minOf(3600, cur + sec), batch.now)
         }
         for ((day, n) in batch.pickups) db.putPickups(day, (db.pickups(day) ?: 0) + n)
         for (a in batch.apps) {

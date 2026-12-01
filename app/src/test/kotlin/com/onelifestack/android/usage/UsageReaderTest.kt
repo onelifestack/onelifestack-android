@@ -371,6 +371,22 @@ class UsageReaderTest {
         assertEquals(600, store.secondsOf("com.b")) // a new session in the same read still counts
     }
 
+    /** Phase 4 review (low): a read queues one usage_hour change per hour it touched, not one per session in it. */
+    @Test fun aReadQueuesOneUsageHourChangePerHour() {
+        boot = t("2026-12-01T00:00:00Z")
+        for (m in listOf(0, 10, 20, 30)) {
+            ev("2026-12-01T10:%02d:00Z".format(m), RESUMED, "com.a")
+            ev("2026-12-01T10:%02d:00Z".format(m + 5), PAUSED, "com.a")
+            ev("2026-12-01T10:%02d:30Z".format(m + 5), RESUMED, launcher)
+        }
+        readAt("2026-12-01T11:00:00Z")
+        assertEquals(4, store.sessionRows.size)
+        val hours = store.db.outboxRows.values.filter { it.t == "usage_hour" }
+        assertEquals(1, hours.size)
+        assertEquals(1200L, ((hours.single().body as com.onelifestack.android.contract.JsonObject)["seconds"] as com.onelifestack.android.contract.JsonNumber).value)
+        assertEquals(4, store.db.outboxRows.values.count { it.t == "session" })
+    }
+
     @Test fun withNoDeviceIdYetNothingIsReadAndNothingIsLost() {
         boot = t("2026-12-01T00:00:00Z")
         device = null
