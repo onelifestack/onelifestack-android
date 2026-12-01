@@ -140,9 +140,13 @@ Every account has at most one check blob on the server (`GET`/`PUT /api/account/
 `account-check`, base64. The first device whose vault is open writes it when `GET` says there is none (a `PUT` that
 gets 409 `exists` lost a race and leaves it alone); the server never replaces it. Every device that opens a vault from
 typed recovery words (web, Android, desktop) must first derive the data key from them and, when a check exists, refuse
-the words (`bad_words`) unless the check opens to exactly that text, writing nothing; when none exists the words are
-accepted. A root received by pairing needs no check (it came from a device of the account). TypeScript:
-`apps/web/src/vault/accountCheck.ts`.
+the words (`bad_words`) unless the check opens to exactly that text, writing nothing. When none exists and the account
+already has devices, the words are refused too (`no_account_check`: "Your words can't be checked yet. Use another
+device instead."), so a mistyped or foreign word list can never become a device's root or the account's first check
+(ruling R-P3-6). Only a device whose root is trusted writes the check: the account's first device (no devices and no
+check yet), a device that received the root by pairing (it came from a device of the account), or a device whose
+words were verified against an existing check. TypeScript: `apps/web/src/vault/accountCheck.ts` and
+`apps/web/src/vault/rootTrust.ts`.
 
 ## Vectors (`vectors/v1.json`)
 
