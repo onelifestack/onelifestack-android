@@ -1,93 +1,171 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
-**Pipeline state: not done.** `loop gate android` has never run on this work (refused in all three sessions), and
-there has been no device smoke pass. Only the Gradle commands listed below have run.
+**Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session, as in the
+three before), and there has been no device smoke pass and no emulator run. Only the Gradle commands listed below
+have run.
 
 ## Waiting for the owner
-- **Plan 4 phase 2 is blocked on sources (branch feat/account-pairing, 2026-12-01).** This session could not read
-  onelifestack-app: `gh api` was refused, and nothing outside this worktree can be read. Please vendor these files
-  at `3f55c1d3` into `app/src/test/resources/` the way phase 1 vendored `contract/`, or allow `gh api` for the next
-  session:
-  - `docs/API.md` (Devices, Pairing, Relay, Account vault check, `/api/auth/register`, `/api/auth/token`)
-  - `apps/web/src/platform/pairing.ts`, `apps/web/src/platform/devices.ts`
-  - `apps/web/src/vault/accountCheck.ts`, plus whatever the web uses to turn the root into words (with
-    `@scure/bip39`'s English word list) and one web-generated root → words vector
-  - `docs/superpowers/plans/2026-11-30-p4-android.md`, and spec §5.2, §5.7 and §5.11 of
-    `docs/superpowers/specs/2026-11-30-screen-time-platform-design.md`
+- **Plan 4 phase 2b (branch feat/account-screens, 2026-12-01) needs your yes on these:**
+  - **Permissions, in their own commit (368c756):** INTERNET (the app now syncs with the account's server; the
+    owner's brief asked for it) and CAMERA (Devices → Scan a code, asked for only on that screen;
+    `uses-feature camera.any required=false`, so phones without a camera type the code). You can drop the commit.
+  - **New dependencies (e013736):** OkHttp 4.12.0, kotlinx-coroutines 1.10.2, core-splashscreen 1.0.1, CameraX
+    1.5.1, ML Kit barcode-scanning 17.3.0 (bundled model), lifecycle-viewmodel/runtime-compose 2.9.4, and **ZXing
+    core 3.5.3, which the brief did not name**: it draws the QR. Test-only: coroutines-test, org.json 20240303.
+    The versions are the ones already in the local Gradle cache. This session's Gradle cannot reach Maven (TLS
+    handshake refused, PKIX), so `--offline` is used. CameraX 1.5.1 asks for exifinterface 1.3.2, which isn't
+    cached, so it is lifted to 1.4.1. okio is lifted to 3.16.0 and kotlin-stdlib-jdk8 to 2.2.10: OkHttp 4.12 asks
+    for Kotlin 1.8/1.9 artifacts that aren't cached. All of this is in `constraints {}`.
+  - **ML Kit telemetry: please decide.** The merged manifest now has Google's `datatransport` (the CCT/Firelog
+    backend, `JobInfoSchedulerService`, `AlarmManagerSchedulerBroadcastReceiver`), which ML Kit uses to send usage
+    logs to Google. CLAUDE.md says no analytics without you.
+    - **Also unverified:** `ACCESS_NETWORK_STATE` stays removed. On Android 14+ a JobScheduler job with a network
+      constraint may then throw on the first scan (a reviewer concern, not seen on a device).
+    - **Options:**
+      - decode with ZXing instead of ML Kit (no Play code, no telemetry; ZXing is already here for drawing);
+      - keep ML Kit and allow `ACCESS_NETWORK_STATE`;
+      - keep ML Kit and strip the datatransport components with `tools:node="remove"`. That needs a device test.
+    
+    I left ML Kit as briefed and changed neither.
+  - **Debug server URL:** `https://homelab.tail38d2ad.ts.net:8445` is a `buildConfigField` for debug, as plan 4
+    says. Release has `""` and every call answers "This build has no server set". A reviewer flagged that a
+    personal hostname is now in the repo. Kept, because the plan names it.
+- **The vendored README is out of date on typed words.** The code follows your ruling R-P3-6 (`WordsRule`):
+  - an account with devices but no check refuses the words ("Your words can't be checked yet. Use another device
+    instead.");
+  - the old test "accepted when no check" was replaced by the R-P3-6 tests.
   
-  Without them, the wire shapes (JSON field names, status values, QR and typed-code formats, the register and token
-  bodies) would be guesses. So the HTTP adapter, sign-up and sign-in, device registration and every screen that
-  calls the server are **not written**.
-- **BouncyCastle 1.81 (`org.bouncycastle:bcprov-jdk18on`) is a new dependency** and needs your OK. It supplies
-  X25519/Ed25519, which the platform only has from API 31/33 (minSdk 26). Only the lightweight API is used, and no JCA
-  provider is registered.
-- **Commit c055818** (allowlist) renames the allowlisted androidx.core receiver permission to the new applicationId.
-  The build has failed without it since d7f0088. It is not a new permission, but it edits the guarded list, so it
-  needs your yes. It is a separate commit you can drop.
+  `AccountCheck.acceptsRoot` is now `AccountCheck.opens` and takes only a blob, so "no check" can't be mistaken
+  for "accepted".
+- **Contract question, still open:** README line 114 says the claimer "ignores any later ready"; line 116 says any
+  nonce change aborts. The code aborts (`nonce_changed`), as the web's `claimPairing` does after the reveal.
+- **Still open from phase 2:**
+  - BouncyCastle 1.81 needs your OK.
+  - Commit c055818 (allowlist rename) needs your yes.
+  - docs/PLAN.md is still the empty template.
 
-## Plan 4, phase 2: account, pairing and registration (feat/account-pairing): partial, not done
-What is built covers only what the vendored contract README fully specifies. All of it is pure Kotlin with tests
-written first, plus one Android class. **Nothing is called from the app yet. There are no screens. The app makes no
-network calls (INTERNET stays removed), and no permission or dependency was added.**
-- `account/Account.kt`:
-  - `AccountCheck`: seal `ols-account-ok` (AAD `account-check`) and `acceptsRoot(root, ServerCheck)`. The check
-    takes `ServerCheck.None` or `ServerCheck.Blob` rather than a nullable string, so a failed GET cannot pass as
-    "no check".
-  - `Rebind.proof` and `Rebind.serverTimeMs` (from the HTTP `Date` header).
-  - `Bip39` index packing and checksum.
-  - `WordList`, which checks only the shape of a list: 2048 words, sorted, unique.
-  - `WordQuiz`, which checks three of the words.
-- `pairing/PairingFlow.kt`: `NewDevicePairing` and `ClaimerPairing` are state machines with no I/O. They take typed
-  views and enforce every one-shot rule:
-  - single commit, single ready, single reveal;
-  - the commit must match the revealed key;
-  - `newPub` is pinned to the QR and the claim;
-  - the nonce is pinned;
-  - the email is pinned; with no email there are no digits;
-  - the root is collected only after confirm;
-  - cancel forgets the keys.
+## Plan 4, phase 2b: HTTP layer, screens and review fixes (feat/account-screens, 2026-12-01)
+**What is built (unit-tested on the JVM; no screen has been seen on a device):**
+- `net/Http.kt`, `net/Api.kt`: OkHttp, cancelled with the coroutine, off the main thread.
+  - **Bearer:** only on signed-in calls.
+  - **`X-Pair-Secret`:** only on `ready` and the poll. Pairing create, ready and poll have no bearer.
+  - **CSRF for `/register`:** `GET /auth/csrf`, then the header and the cookie. The browser-style session that
+    `/register` opens is logged out, best effort. **Untested against the real server.**
+  - **Errors:** problem details become `ApiError(status, code, message, retryAfter, fieldErrors)`. Bodyless 409/410
+    on claim become `already_claimed`/`expired`, like the web. A network failure, including a drop mid-body, is
+    status 0. A malformed reply is `bad_reply`.
+  - **Server time:** `ServerClock` takes it from `Date` and carries it on `elapsedRealtime`.
+  - **JSON:** org.json, lenient, so `User.settings` with floats is fine.
+- `account/AccountFlows.kt`:
+  - **Create account:** register → token → a fresh root, stored at once and marked `words_pending`. The quiz checks
+    three words; then the device is registered and the check written.
+  - **Sign in with email + words** (R-P3-6). An empty account (no devices, no check) gets fresh words instead of
+    being asked for some. On the first device, the check is written or compared *before* anything is kept.
+  - **Sign in again:** after a 401 the root and device are kept, and the device is re-bound. `at` comes from server
+    time, strictly above the last one sent, and is stored before the call.
+  - **Unlinked device:** everything is wiped and the app returns to Welcome.
+  - **`409 already_registered`:** adopted only when the current device's `boxPub` is ours.
+  - **Account check:** written only for trusted roots: first device, pairing, or a new account.
+  - **Resume:** every signed-in start finishes registration and the check.
+- `pairing/PairingDrivers.kt`:
+  - **New device:**
+    - Shows a QR (`ols-pair:1:<id>:<code>:<b64url newPub>`) and an `XXXX-XXXX` code.
+    - Rotates every 30 s with `replaces` until claimed, and rotates at once on a 410 before any claim.
+    - Sends a single `ready` and resends the same nonce after a network blip.
+    - Shows the digits and "Joining <email>", and collects only after confirm.
+    - The token and root are stored before any other call (`me`) can fail.
+  - **Claimer:**
+    - Typed code, or scanned QR with `expectedNewPub` and `expectedId`.
+    - A single reveal (`already_revealed` counts as sent).
+    - The nonce is re-read after the reveal before the digits show.
+    - Approve resends the same sealed root.
+- **Screens** (`ui/`, Compose, functional; copy from the brief, because the canvas read was refused):
+  - Splash: SplashScreen API, sprout, held until the stored sign-in is read.
+  - Welcome: Create account · Sign in with another device · Sign in with email.
+  - Create account: optional invite code. Then 12 words, then check 3.
+  - Sign in with email, then the words.
+  - Sign in again: with "Use another account".
+  - Show code.
+  - Home: a stub.
+  - Devices: list, Scan a code (CameraX + ML Kit), Type a code. Then Check the numbers, then add.
+  - Lost secrets: "sign in again".
   
-  `CodeRotation` sets the 30 s cadence.
-- `account/SecretStore.kt`:
-  - An AES-GCM Keystore key wraps the values, which are stored in private SharedPreferences.
-  - Writes are synchronous. `putAll` saves the root and the token in one write.
-  - The key is created under a process-wide lock.
-  - `ols_secrets.xml` is excluded from backup and device transfer.
-- **Contract question for the owner:** README line 114 says the claimer "ignores any later ready", but line 116
-  says any change to the nonce aborts. The code aborts (`nonce_changed`), the stricter reading. Please confirm,
-  and tell the web side.
-
-**Not built (blocked on the sources above, or on your OK):**
-- HTTP adapter, register and token, device registration (`POST /api/devices`), re-bind call, vault-check GET/PUT:
-  wire shapes unknown, and INTERNET needs your OK (CLAUDE.md "No network ... without the owner").
-- The English word list asset and the web-generated words vector: neither is in the repo. A list typed from memory
-  could silently give a different root.
-- Screens (splash, Welcome, Create account, Sign in with email, show code / scan / type code, digits, words):
-  - Every screen past Welcome needs the adapter.
-  - Splash needs `androidx.core:core-splashscreen`.
-  - The scanner needs CameraX, ML Kit and the CAMERA permission.
-  - Showing a QR needs an encoder. The task names no encoder library.
-  
-  Each of these is a dependency or permission for you to approve.
-- The R8 keep check for `contract/` (phase 1 note) is still not due: release code does not call it yet.
+  Throughout: FLAG_SECURE on the word screens, buttons ≥ 48 dp, every screen scrolls with IME padding, errors are
+  live regions, and the theme is light or dark.
+- **Review fixes for PR #6:**
+  - **(a)** `WordsRule` (R-P3-6). Tests: devices with no check are refused; an empty account is accepted; verified
+    words never write; bad words.
+  - **(b)** A garbage `sealedRoot` gives `Aborted(root_cannot_open)` and null, never a throw. The new test was
+    **green before any change**: `openRoot` already funnels every failure to `CannotOpen`, so the test pins the
+    behaviour. The comment says so.
+  - **(c)** `NewView.nonce` is the echo of `ready`. A different echo aborts with `nonce_changed`; an echo before
+    ours was sent aborts with `nonce_before_ready`. All three new tests were red first.
+  - **(d)** `SecretStore`:
+    - KDoc: the key lives in the TEE where there is one, in software otherwise; no StrongBox.
+    - A missing alias, or any unwrap failure (`GeneralSecurityException`, `ProviderException`), is `SecretsLost`.
+      `get` never creates a key, and `putAll` creates one only while nothing is stored.
+    - `Session.start` wipes the store and shows "Sign in again" (JVM test with an in-memory `Secrets`).
+    - The instrumented `aLostKeystoreKeyIsSecretsLostNotANewKey` compiles; **it has never run**.
+  - **(e)** `assets/bip39-english.txt` is copied from `onelifestack-app/apps/web/node_modules/@scure/bip39`
+    (local checkout).
+    - `WordList.english` pins it to the canonical SHA-256 `2f5eed53…dbda`, over the parsed words, so a CRLF
+      checkout passes.
+    - JVM tests: the web's own zero-root vector from `apps/web/src/vault/crypto.test.ts` ("abandon ×11 about"), and
+      four Trezor BIP-39 vectors (7f…, 80…, ff…, 9e885d95…).
 
 **Checks:**
-- **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
-  assembleDebugAndroidTest` passes. It runs 82 JVM tests, 41 of them new: 25 pairing, 6 account check, 7 BIP-39,
-  3 rebind. The instrumented `SecretStoreTest` compiles but has never run.
+- **Passing:** `./gradlew --offline --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
+  assembleDebugAndroidTest` passes on f4bcf49. It runs 130 JVM tests, 0 failures: 29 pairing state machine,
+  7 pairing drivers on a fake server with virtual time, 16 account flows, 11 HTTP, 10 BIP-39, 4 words rule,
+  4 session start, 5 account check, 3 rebind, 40 contract, 1 template.
 - **Not run:**
   - `../pipeline/bin/loop gate android` (approval refused).
-  - `adb` and the emulator (refused), and so the instrumented `SecretStoreTest`.
-  - The device smoke pass.
-  - The emulator walkthrough.
+  - `adb` and the emulator (refused), so none of the following ran:
+    - the instrumented `SecretStoreTest` (now 5 tests);
+    - the device contract vectors;
+    - the vectors on a minified build. `contract/` now has release callers, and `assembleRelease` with R8
+      succeeds, but nothing ran on it;
+    - the device smoke pass;
+    - the plan's walkthrough (create on the phone, pair a browser from the phone, pair the phone from a browser).
+  - Nothing has talked to the homelab server.
+  - Not checked: 360 dp, large font, dark mode and TalkBack.
+  - `loop audit` and `loop lesson list`.
   - The Kan card and the developer site were not updated.
+- **Not unit-tested:** `AppModel` (an AndroidViewModel: navigation, Back while busy, error routing), the Compose
+  screens and the scanner. They only compile and pass lint.
+
+### Phase 2b review (android-reviewer on b092aba..c05539c)
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 leaving a new account before the quiz locks the person out | accepted | Root stored at once, marked `words_pending`, resumed on start; an empty account signed in by email gets fresh words; Back on the words stays. Tests |
+| M1 a failed check write is never retried | accepted | `resume` on every signed-in start. Test |
+| M2 MISMATCH ignored; first-device snapshot stale | accepted | First device writes/compares the check before keeping anything. Test |
+| M3 Back from Sign in again leaves the old account, the next one is called unlinked | accepted | `keep` wipes another account's leftovers; Back stays on Sign in again, which has "Use another account". Test |
+| M4 network drop mid-body / malformed reply / Keystore ProviderException crash | accepted | Body read inside the IOException catch; `bad_reply`; ProviderException → SecretsLost; a catch-all in the model. Tests for the first two |
+| M5 ML Kit telemetry; possible Android 14 crash without ACCESS_NETWORK_STATE | open, for the owner | See "Waiting for the owner" |
+| M6 the scanner dies after a foreign QR | accepted | `onCode` returns false to keep scanning. Not tested (device only) |
+| M7 camera bound after leaving; no back camera crashes | accepted | Disposed flag before binding, front camera fallback, bind failures fall back to typing. Not tested |
+| M8 Back during a busy step | accepted | Back waits while a step is talking to the server |
+| M9 words in screenshots, Recents, keyboard learning | accepted | FLAG_SECURE on word screens; quiz fields are password type. Not checked on a device |
+| L1 Keystore reads on the main thread | accepted | Email cached at start; token reads moved into the IO steps |
+| L2 Back swallowed on Welcome | accepted | Back leaves the app on Welcome and Home |
+| L3 keyboard covers buttons | accepted | `imePadding()` on every page. Not checked on a device |
+| L4 copy: "other devices safe"; raw reason codes; 401 in pairing; no live region | accepted | Copy fixed; `PairingFailed.plain`; 401 → Sign in again; live-region errors |
+| L5 a network drop on rotation ends pairing; polling in background | first accepted, second rejected for now | Rotation retries. Background polling stops with the process; a lifecycle-aware pause can come with phase 3's lifecycle work |
+| L6 stale STATUS; hostname in repo | STATUS accepted, hostname rejected | This file; the hostname is plan 4's named setting |
+| No AppModel test | accepted as a gap | Logic is kept in AccountFlows/drivers (tested); AppModel is glue. Listed under Not unit-tested |
+
+## Plan 4, phase 2: account, pairing and registration (feat/account-pairing, merged as PR #6)
+Pure Kotlin with tests: `AccountCheck`, `Rebind`, `Bip39`, `WordList`, `WordQuiz` (`account/Account.kt`),
+`NewDevicePairing`, `ClaimerPairing` and `CodeRotation` (`pairing/PairingFlow.kt`), and `SecretStore`. Phase 2b
+above builds on them.
 
 ### Phase 2 review (android-reviewer on 09db93e..3a5279c)
 | Finding | Label | Why / fix |
 |---|---|---|
 | M1 `apply()` and separate root/token writes can lose the one-shot token | accepted | `commit()`, `putAll` in one edit; instrumented test reads the file (never run) |
-| M2 Keystore key creation races across instances | accepted | Process-wide `@Synchronized` key(); the instrumented test deletes a throwaway alias and races two threads (never run) |
+| M2 Keystore key creation races across instances | accepted | Process-wide lock on key creation; the instrumented test deletes a throwaway alias and races two threads (never run) |
 | M3 backup rules only exclude `root` | accepted | Explicit `sharedpref` exclude for `ols_secrets.xml` in both sections; not checked on a device |
 | L1 cancel overwrites Done/Approved/Aborted | accepted | Cancel changes state only while live; test |
 | L2 approve accepts a non-16-byte root | accepted | `require(16)`; test |
@@ -126,9 +204,8 @@ network calls (INTERNET stays removed), and no permission or dependency was adde
     seen, so BouncyCastle is not relocated.
   - `openOrFail` now maps any Throwable to cannot_open, except `VirtualMachineError` (OOM and stack overflow pass
     through).
-  - R8: nothing in release references `contract/` yet, so R8 strips it and no keep/dontwarn rules are needed.
-    `assembleRelease` passes. Check again when the first caller lands, and run the device vector test on a
-    minified build then.
+  - R8: at phase 1 nothing in release referenced `contract/`. Phase 2b now calls it from release code and
+    `assembleRelease` passes, but the device vector test has not run on a minified build.
 - **LOW:**
   - `Hlc.parse` accepts only ASCII digits plus the `-` separators; a malformed `prev` counts as no prev.
   - The JSON `\u` escape accepts only four ASCII hex digits. Before, fullwidth and Arabic-Indic digits passed.
