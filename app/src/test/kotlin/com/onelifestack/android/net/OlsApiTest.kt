@@ -220,6 +220,28 @@ class OlsApiTest {
         assertEquals(ok.length - 2, (http.send("GET", "/x").body as String).length)
     }
 
+    /** Review follow-up 8 (PR #11): an oversized error body is dropped, but its status still says what failed. */
+    @Test fun anOversizedErrorBodyKeepsItsStatusAndCode() = runBlocking {
+        val big = "x".repeat((1 shl 20) + 2)
+        val w = FakeWire().answer(401, big).answer(410, big).answer(429, big, mapOf("Retry-After" to "9"))
+        val http = Http("https://ols.test", w.client, ServerClock { 0 })
+        val e401 = runCatching { http.send("GET", "/x") }.exceptionOrNull() as ApiError
+        assertEquals(401 to "unauthorized", e401.status to e401.code)
+        val e410 = runCatching { http.send("GET", "/x") }.exceptionOrNull() as ApiError
+        assertEquals(410 to "gone", e410.status to e410.code)
+        val e429 = runCatching { http.send("GET", "/x") }.exceptionOrNull() as ApiError
+        assertEquals(Triple(429, "rate_limited", 9L), Triple(e429.status, e429.code, e429.retryAfterSeconds))
+    }
+
+    /** Review follow-up 8 (PR #11): no build talks to a server in the clear. */
+    @Test fun everyBuildsServerUrlIsHttpsOrEmpty() {
+        assertTrue(com.onelifestack.android.BuildConfig.SERVER_URL.let { it.isEmpty() || it.startsWith("https://") })
+        val gradle = java.io.File("build.gradle.kts").readText()
+        val urls = Regex("""buildConfigField\("String",\s*"SERVER_URL",\s*"\\"([^"\\]*)\\""\)""").findAll(gradle).map { it.groupValues[1] }.toList()
+        assertEquals("debug and release each set one", 2, urls.size)
+        for (u in urls) assertTrue(u, u.isEmpty() || u.startsWith("https://"))
+    }
+
     /** Minor (phase 2c): cancelling a sign-up during its best-effort logout cancels it, it isn't swallowed. */
     @Test fun aCancelDuringTheRegisterLogoutIsNotSwallowed() = runBlocking {
         val started = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()

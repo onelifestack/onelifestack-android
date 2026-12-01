@@ -100,7 +100,8 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
         try {
             return client.newCall(b.build()).await().use { r ->
                 clock.seen(r.header("Date"))
-                val text = r.body?.let { readCapped(it, r.code) }.orEmpty() // a drop mid-body is an IOException too
+                // a drop mid-body is an IOException too; an oversized error body is dropped, its status still counts
+                val text = r.body?.let { readCapped(it, r.code, refuse = r.isSuccessful) }.orEmpty()
                 val parsed = if (text.isBlank()) null else parse(text)
                 if (!r.isSuccessful) throw problem(r, parsed)
                 Reply(r.code, parsed, r.headers)
@@ -132,10 +133,16 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
 
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        /** UTF-8 text of at most [MAX_BODY] bytes; more is a `bad_reply`, never silently cut short. */
-        private fun readCapped(body: okhttp3.ResponseBody, status: Int): String {
+        /**
+         * UTF-8 text of at most [MAX_BODY] bytes. More is a `bad_reply` when [refuse] (a success must never be cut
+         * short), else empty: an error's status then speaks alone (review follow-up 8, PR #11).
+         */
+        private fun readCapped(body: okhttp3.ResponseBody, status: Int, refuse: Boolean): String {
             val source = body.source()
-            if (source.request(MAX_BODY + 1)) throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
+            if (source.request(MAX_BODY + 1)) {
+                if (refuse) throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
+                return ""
+            }
             return source.buffer.readUtf8()
         }
 
