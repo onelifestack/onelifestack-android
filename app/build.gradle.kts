@@ -8,7 +8,12 @@ plugins {
 }
 
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
-val allowedPermissions = setOf("com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+// INTERNET: sync with the account's server; CAMERA: Devices → Scan a code (owner's phase 2b brief, 2026-12-01).
+val allowedPermissions = setOf(
+    "com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+    "android.permission.INTERNET",
+    "android.permission.CAMERA",
+)
 
 android {
     namespace = "com.onelifestack.android"
