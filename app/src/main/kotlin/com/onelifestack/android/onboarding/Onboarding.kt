@@ -80,7 +80,7 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
     }
 
     /** The account left this phone: the next one starts again. */
-    fun forget() = secrets.remove(STEP, PATH, DEVICE_NAME, SYNC_ON, NAME_PENDING)
+    fun forget() = secrets.remove(STEP, PATH, DEVICE_NAME, SYNC_ON, SYNC_PENDING, NAME_PENDING)
 
     /** The step after [s] for this phone. */
     fun after(s: Step): Step {
@@ -125,9 +125,11 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
         return go(Step.STARTERS)
     }
 
-    fun syncChosen(on: Boolean): Step = go(Step.SYNC, mapOf(SYNC_ON to byteArrayOf(if (on) 1 else 0)))
+    /** Kept, and marked for the server (`PATCH /api/devices/{id}` `{sync}`) until the sync runner has sent it. */
+    fun syncChosen(on: Boolean): Step =
+        go(Step.SYNC, mapOf(SYNC_ON to byteArrayOf(if (on) 1 else 0), SYNC_PENDING to byteArrayOf(1)))
 
-    /** Skipped: no choice recorded (phase 4 decides the default). */
+    /** Skipped: no choice recorded; sync stays as the server has it (on for a new device). */
     fun syncSkipped(): Step = go(Step.SYNC)
 
     fun syncOn(): Boolean? = secrets.get(SYNC_ON)?.let { it.isNotEmpty() && it[0] == 1.toByte() }
@@ -139,6 +141,11 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
         const val DEVICE_NAME = "device_name"
         const val NAME_PENDING = "device_name_pending"
         const val SYNC_ON = "sync_on"
+        const val SYNC_PENDING = "sync_choice_pending"
+
+        /** The sync choice not sent to the server yet, or null. */
+        fun pendingSyncChoice(secrets: Secrets): Boolean? =
+            if (secrets.get(SYNC_PENDING) == null) null else secrets.get(SYNC_ON)?.let { it.isNotEmpty() && it[0] == 1.toByte() }
 
     }
 }

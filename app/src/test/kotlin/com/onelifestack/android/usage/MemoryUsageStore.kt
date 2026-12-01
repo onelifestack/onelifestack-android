@@ -14,6 +14,7 @@ class MemoryLocalStore : MemorySyncDb(), LocalStore {
     override fun tracker() = tracker[1]
     override fun putTracker(s: TrackerState) { tracker[1] = s }
     override fun pickups(day: String) = pickupRows[day]
+    override fun pickupsFrom(fromDay: String) = pickupRows.filterKeys { it >= fromDay }.toSortedMap()
     override fun putPickups(day: String, count: Int) { pickupRows[day] = count }
     override fun dropSessions(before: Long) { sessions.values.removeAll { it.end < before } }
     override fun sessionsBetween(from: Long, to: Long): List<SessionRec> =

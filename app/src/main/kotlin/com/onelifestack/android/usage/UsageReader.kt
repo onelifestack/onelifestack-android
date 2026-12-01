@@ -12,15 +12,19 @@ data class AppMeta(val appId: String, val name: String, val category: String)
 
 /** One read's results, stored all together or not at all. */
 class Batch(
+    /** This phone's device id: every record of the read is its own. */
+    val deviceId: String,
     /** Each new session adds its seconds to its UTC hours ([Hours.split]); one already stored adds nothing. */
     val sessions: List<SessionRow>,
     /** Pickups to add, by local day `YYYY-MM-DD`. */
     val pickups: Map<String, Int>,
-    /** Apps seen for the first time, or a better label for one stored under its package name: stored as given. */
+    /** Apps seen for the first time (a made-up `app_meta`), or a label for one stored under its package name. */
     val apps: List<AppMeta>,
     val state: TrackerState,
     /** Sessions that ended before this are dropped (their hours stay): 30 days (spec 5.3). */
     val dropSessionsBefore: Long,
+    /** When the read ran: the wall time of the records' stamps. */
+    val now: Long,
 )
 
 /** Where screen time is kept (Room + SQLCipher on the phone, memory in the tests). */
@@ -131,7 +135,7 @@ class UsageReader(
                 tracking = Tracking.OK,
                 zones = zones.prunedBefore(keepFrom),
             )
-            val batch = Batch(sessions, pickups, newApps, next, keepFrom)
+            val batch = Batch(id, sessions, pickups, newApps, next, keepFrom, now)
             if (store.apply(stored?.version, batch)) return Outcome.Read(sessions.size)
         }
         Outcome.Busy
@@ -149,7 +153,10 @@ class UsageReader(
         val day = zones.dayOf(now)
         val (from, to) = zones.bounds(day, now)
         val running = st.readUntil?.let { st.open(it) }
-        val spans = store.sessions(from, to).map { Span(it.appId, it.start, it.end) } + listOfNotNull(running)
+        // only this phone's: other devices' sessions arrive by sync into the same table
+        val self = deviceId()
+        val spans = store.sessions(from, to).filter { it.deviceId == self }.map { Span(it.appId, it.start, it.end) } +
+            listOfNotNull(running)
         val perApp = LinkedHashMap<String, Long>()
         val inDay = mutableListOf<Pair<Long, Long>>()
         for (s in spans) {

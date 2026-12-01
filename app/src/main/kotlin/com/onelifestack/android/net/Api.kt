@@ -2,6 +2,11 @@ package com.onelifestack.android.net
 
 import com.onelifestack.android.account.ServerCheck
 import com.onelifestack.android.contract.B64
+import com.onelifestack.android.contract.Envelope
+import com.onelifestack.android.contract.Json
+import com.onelifestack.android.sync.RelayItem
+import com.onelifestack.android.sync.RelayPage
+import org.json.JSONArray
 import org.json.JSONObject
 
 /*
@@ -23,6 +28,8 @@ data class DeviceView(
     val signPub: String,
     val current: Boolean,
     val live: Boolean,
+    /** False: sync paused for this device (it keeps receiving but can't send). */
+    val sync: Boolean = true,
 )
 
 /** `rebind` of `POST /api/devices` (docs/API.md "Re-bind"). */
@@ -75,6 +82,20 @@ interface ServerApi {
 
     /** `PATCH /api/devices/{id}` `{name}`: this device's name as the person chose it in onboarding. */
     suspend fun renameDevice(token: String, id: String, name: String): DeviceView
+
+    /** `PATCH /api/devices/{id}` `{sync}`: false pauses this device's sync (its mailbox keeps filling). */
+    suspend fun setSync(token: String, id: String, sync: Boolean): DeviceView
+
+    // ---- relay (docs/API.md "Relay"): sealed envelopes only ----
+
+    /** `POST /api/relay/batches`; [to] null = every other live device. The ids that got a copy. */
+    suspend fun sendBatch(token: String, envelope: Envelope, to: List<String>?): List<String>
+
+    /** `GET /api/relay/batches?after=&limit=200`, oldest first. */
+    suspend fun fetchBatches(token: String, after: Long): RelayPage
+
+    /** `POST /api/relay/ack`: drops this device's batches up to [upTo]. */
+    suspend fun ack(token: String, upTo: Long)
 
     suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated
     suspend fun pairPoll(id: String, secret: String): PairPoll
@@ -158,6 +179,31 @@ class OlsApi(private val http: Http) : ServerApi {
     override suspend fun renameDevice(token: String, id: String, name: String): DeviceView =
         device(http.send("PATCH", "/api/devices/${seg(id)}", JSONObject().put("name", name.take(80)), bearer = token).obj())
 
+    override suspend fun setSync(token: String, id: String, sync: Boolean): DeviceView =
+        device(http.send("PATCH", "/api/devices/${seg(id)}", JSONObject().put("sync", sync), bearer = token).obj())
+
+    override suspend fun sendBatch(token: String, envelope: Envelope, to: List<String>?): List<String> {
+        val body = JSONObject().put("to", to?.let { JSONArray(it) } ?: JSONObject.NULL)
+            .put("envelope", JSONObject(Json.stringify(envelope.toJson())))
+        val a = http.send("POST", "/api/relay/batches", body, bearer = token).obj().optJSONArray("delivered") ?: throw badReply()
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    override suspend fun fetchBatches(token: String, after: Long): RelayPage {
+        val o = http.send("GET", "/api/relay/batches?after=$after&limit=200", bearer = token).obj()
+        val a = o.optJSONArray("items") ?: throw badReply()
+        val items = (0 until a.length()).map { i ->
+            val it = a.optJSONObject(i) ?: throw badReply()
+            val env = it.optJSONObject("envelope")?.let { e -> runCatching { Envelope.fromText(e.toString()) }.getOrNull() }
+            RelayItem(it.optLong("id", -1).takeIf { id -> id >= 0 } ?: throw badReply(), it.need("from"), env)
+        }
+        return RelayPage(items, o.optBoolean("more", false))
+    }
+
+    override suspend fun ack(token: String, upTo: Long) {
+        http.send("POST", "/api/relay/ack", JSONObject().put("upTo", upTo), bearer = token)
+    }
+
     override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated {
         val body = JSONObject().put("newPub", B64.encode(newPub)).put("name", name.take(80)).put("kind", KIND)
         replaces?.let { (id, secret) -> body.put("replaces", JSONObject().put("id", id).put("secret", secret)) }
@@ -219,7 +265,7 @@ class OlsApi(private val http: Http) : ServerApi {
 
         private fun device(o: JSONObject) = DeviceView(
             o.need("id"), o.str("name") ?: "", o.str("kind") ?: "", o.str("boxPub") ?: "", o.str("signPub") ?: "",
-            o.optBoolean("current", false), o.optBoolean("live", true),
+            o.optBoolean("current", false), o.optBoolean("live", true), o.optBoolean("sync", true),
         )
     }
 }

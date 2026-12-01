@@ -1,6 +1,10 @@
 package com.onelifestack.android.sync
 
 import com.onelifestack.android.contract.Change
+import com.onelifestack.android.contract.Json
+import com.onelifestack.android.contract.JsonNumber
+import com.onelifestack.android.contract.JsonObject
+import com.onelifestack.android.contract.JsonString
 import com.onelifestack.android.contract.JsonValue
 
 /*
@@ -35,6 +39,26 @@ data class EventRec(val id: String, val reminderId: String, val deviceId: String
 data class Field(val v: JsonValue, val h: String)
 
 enum class FieldTable(val t: String) { REMINDER("reminder"), SETTINGS("settings") }
+
+/** Text forms of the JSON columns (fields maps, pickups, outbox changes) for a store that keeps them as text. */
+object RowJson {
+    fun fields(f: Map<String, Field>): String =
+        Json.stringify(JsonObject(LinkedHashMap(f.mapValues { (_, x) -> JsonObject.of("v" to x.v, "h" to JsonString(x.h)) })))
+
+    fun fields(text: String): Map<String, Field> = (Json.parse(text) as JsonObject).fields.mapValues { (_, x) ->
+        val o = x as JsonObject
+        Field(o["v"]!!, (o["h"] as JsonString).value)
+    }
+
+    fun pickups(p: Map<String, Long>?): String? = p?.let { Json.stringify(JsonObject(LinkedHashMap(it.mapValues { (_, n) -> JsonNumber(n) }))) }
+
+    fun pickups(text: String?): Map<String, Long>? =
+        text?.let { (Json.parse(it) as JsonObject).fields.mapValues { (_, n) -> (n as JsonNumber).value } }
+
+    fun change(c: Change): String = Json.stringify(c.toJson())
+
+    fun change(text: String): Change = Change.fromJson(Json.parse(text))
+}
 
 /** Where the synced rows live. Every call of a sync step runs inside one [tx]. */
 interface SyncDb {

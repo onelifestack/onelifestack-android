@@ -10,6 +10,8 @@ import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Onboarding.Step
 import com.onelifestack.android.pairing.ClaimerDriver
 import com.onelifestack.android.pairing.NewDeviceDriver
+import com.onelifestack.android.sync.RoundResult
+import com.onelifestack.android.sync.SyncRunner
 import com.onelifestack.android.usage.AppToday
 import com.onelifestack.android.usage.Today
 import com.onelifestack.android.usage.Tracking
@@ -51,6 +53,54 @@ class OnboardingFlowTest {
             if (fails) throw IllegalStateException("database closed")
             return today
         }
+
+        var syncs = 0
+        var onSync: () -> SyncRunner.Outcome = { SyncRunner.Outcome.Done(RoundResult()) }
+        override suspend fun sync(): SyncRunner.Outcome {
+            syncs++
+            return onSync()
+        }
+    }
+
+    /** Plan 4 phase 4: every Home read is followed by a sync round; one that finds this phone unlinked ends on Welcome. */
+    @Test fun aSyncThatFindsThisPhoneUnlinkedWipesAndGoesBackToWelcome() = runTest {
+        st.access = true
+        var gone = 0
+        val c = controller(onAccountGone = { gone++ })
+        onHomeAfterSkipping(c)
+        assertTrue(st.syncs > 0)
+        st.onSync = {
+            secrets.clear() // the runner's wipe: Keystore entries and the database
+            SyncRunner.Outcome.Unlinked
+        }
+        c.onStart()
+        runCurrent()
+        assertEquals(Screen.Welcome("This phone was removed from your account. Sign in again to add it back."), c.screen.value)
+        assertTrue(gone > 0)
+        assertNull(secrets.get(Secrets.ROOT))
+    }
+
+    /** The 15-minute job wiped (unlinked) while Home was up: the next round finds no account and goes to Welcome. */
+    @Test fun aWipeByTheJobIsNoticedOnTheNextOpen() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        secrets.clear()
+        st.onSync = { SyncRunner.Outcome.NotReady }
+        c.onStart()
+        runCurrent()
+        assertTrue(c.screen.value is Screen.Welcome)
+    }
+
+    @Test fun aSyncSignedOutAsksForThePasswordAndKeepsTheRoot() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.onSync = { SyncRunner.Outcome.SignedOut }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        assertNotNull(secrets.get(Secrets.ROOT))
     }
 
     /** Review follow-up 5 (PR #13): an older read that answers last never replaces a newer one on Home. */
@@ -135,7 +185,7 @@ class OnboardingFlowTest {
 
     private val st = FakeScreenTime()
 
-    private fun TestScope.controller(sdk: Int = 34, scope: CoroutineScope = backgroundScope) = AppController(
+    private fun TestScope.controller(sdk: Int = 34, scope: CoroutineScope = backgroundScope, onAccountGone: () -> Unit = {}) = AppController(
         api = server,
         secrets = secrets,
         name = "Pixel 8",
@@ -146,6 +196,7 @@ class OnboardingFlowTest {
         flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
         onboarding = Onboarding(secrets, sdk, reminders),
         screenTime = st,
+        onAccountGone = onAccountGone,
     ).also { it.retryStart(); runCurrent() }
 
     private fun TestScope.createdAccount(c: AppController) {

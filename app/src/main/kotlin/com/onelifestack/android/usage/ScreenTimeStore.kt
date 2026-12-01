@@ -1,36 +1,33 @@
 package com.onelifestack.android.usage
 
-import com.onelifestack.android.sync.AppRec
+import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SessionRec
-import com.onelifestack.android.sync.UsageHourRec
+import com.onelifestack.android.sync.SyncDb
 
 /**
  * The rows screen time keeps, as a dumb store: Room + SQLCipher on the phone, maps in the tests. Every rule about
- * what a read writes lives in [ScreenTimeStore], so both run the same code.
+ * what a read writes lives in [ScreenTimeStore] and [Own], so both run the same code.
  */
-interface LocalStore {
-    fun <T> tx(block: () -> T): T
-
+interface LocalStore : SyncDb {
     fun tracker(): TrackerState?
     fun putTracker(s: TrackerState)
-    fun session(id: String): SessionRec?
-    fun putSession(r: SessionRec)
-    fun hour(deviceId: String, appId: String, hourStart: Long): UsageHourRec?
-    fun putHour(r: UsageHourRec)
-    fun app(appId: String): AppRec?
-    fun putApp(r: AppRec)
     fun pickups(day: String): Int?
     fun putPickups(day: String, count: Int)
+
+    /** This device's pickups by day, from [fromDay] (`YYYY-MM-DD`) on. */
+    fun pickupsFrom(fromDay: String): Map<String, Int>
 
     /** Sessions (every device's) that ended before [before]. */
     fun dropSessions(before: Long)
 
     /** Sessions (every device's) overlapping [from]..[to], by start. */
     fun sessionsBetween(from: Long, to: Long): List<SessionRec>
-    fun allApps(): List<AppRec>
 }
 
-/** [UsageStore] over a [LocalStore]: one read's results in one transaction, applied only over the version it read. */
+/**
+ * [UsageStore] over a [LocalStore]: one read's results in one transaction, applied only over the version it read.
+ * Every row a read writes is this phone's own record, stamped and queued for sync ([Own]) in that transaction.
+ */
 class ScreenTimeStore(private val db: LocalStore) : UsageStore {
     override fun state(): TrackerState? = db.tracker()
 
@@ -39,20 +36,15 @@ class ScreenTimeStore(private val db: LocalStore) : UsageStore {
         for (s in batch.sessions) {
             // a session already stored (a read that ran again over the same events) adds nothing, its hours included
             if (db.session(s.id) != null) continue
-            db.putSession(SessionRec(s.id, s.deviceId, s.appId, s.start, s.end, null))
+            Own.session(db, SessionRec(s.id, s.deviceId, s.appId, s.start, s.end, null), batch.now)
             for ((h, sec) in Hours.split(s.start, s.end)) {
-                val cur = db.hour(s.deviceId, s.appId, h)
-                db.putHour(UsageHourRec(s.deviceId, s.appId, h, minOf(3600, (cur?.seconds ?: 0) + sec), cur?.hlc))
+                val cur = db.hour(s.deviceId, s.appId, h)?.seconds ?: 0
+                Own.hour(db, s.deviceId, s.appId, h, minOf(3600, cur + sec), batch.now)
             }
         }
         for ((day, n) in batch.pickups) db.putPickups(day, (db.pickups(day) ?: 0) + n)
         for (a in batch.apps) {
-            val cur = db.app(a.appId)
-            when {
-                cur == null -> db.putApp(AppRec(a.appId, a.name, a.category, null))
-                // stored under its package name for lack of a label: the label now, nothing else changes
-                cur.name == a.appId && a.name != a.appId -> db.putApp(cur.copy(name = a.name))
-            }
+            if (db.app(a.appId) == null) Own.madeUpApp(db, batch.deviceId, a.appId, a.name) else Own.appLabel(db, batch.deviceId, a.appId, a.name)
         }
         db.dropSessions(batch.dropSessionsBefore)
         db.putTracker(batch.state)

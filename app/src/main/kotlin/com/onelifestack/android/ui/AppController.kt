@@ -19,6 +19,7 @@ import com.onelifestack.android.pairing.ClaimerDriver
 import com.onelifestack.android.pairing.NewDeviceDriver
 import com.onelifestack.android.pairing.PairQr
 import com.onelifestack.android.pairing.PairingFailed
+import com.onelifestack.android.sync.SyncRunner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,9 @@ class AppController(
 
         /** Reads what's new (app open) and returns today; null if it couldn't be read. */
         suspend fun refresh(): Today?
+
+        /** One sync round (no FCM: on app open, on the 15-minute job, after local changes). */
+        suspend fun sync(): SyncRunner.Outcome = SyncRunner.Outcome.NotReady
     }
 
     private val words by lazy(wordList)
@@ -170,6 +174,31 @@ class AppController(
                 }
             }
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+            syncNow() // after the read: this phone's new records go out, others' come in
+        }
+    }
+
+    /**
+     * One sync round. Unlinked (this phone no longer in the account's list): the runner wiped the local data and the
+     * Keystore entries; back to Welcome. A 401 asks for the password (the root stays). The job may have wiped
+     * meanwhile: no root any more → Welcome too.
+     */
+    private fun syncNow() {
+        val st = screenTime ?: return
+        io({ log("sync: $it", null) }) {
+            when (st.sync()) {
+                SyncRunner.Outcome.Unlinked -> {
+                    accountGone()
+                    _screen.value = Screen.Welcome(UNLINKED)
+                }
+                SyncRunner.Outcome.SignedOut -> if (hasToken()) signedOut()
+                SyncRunner.Outcome.NotReady ->
+                    if (_screen.value is Screen.Home && !runCatching { flows.hasStoredRoot() }.getOrDefault(true)) {
+                        accountGone()
+                        _screen.value = Screen.Welcome(UNLINKED)
+                    }
+                else -> Unit
+            }
         }
     }
 
@@ -589,6 +618,7 @@ class AppController(
         const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
             "what it saves. Remove this phone from your account, then add it again with \"Sign in with another device\"."
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for OneLifeStack, or skip this for now."
+        const val UNLINKED = "This phone was removed from your account. Sign in again to add it back."
     }
 
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)

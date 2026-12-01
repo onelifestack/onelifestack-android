@@ -81,7 +81,7 @@ class FakeServerApi : ServerApi {
 
     override suspend fun listDevices(token: String): List<DeviceView> {
         val a = user(token)
-        return devices.filter { it.userId == a.user.id }.map { DeviceView(it.id, "d", "android", it.boxPub, it.signPub, it.session == token, true) }
+        return devices.filter { it.userId == a.user.id }.map { DeviceView(it.id, "d", "android", it.boxPub, it.signPub, it.session == token, true, it.id !in paused) }
     }
 
     override suspend fun registerDevice(token: String, name: String, boxPub: ByteArray, signPub: ByteArray, rebind: RebindBody?): DeviceView {
@@ -99,6 +99,24 @@ class FakeServerApi : ServerApi {
         devices += d
         return DeviceView(d.id, name, "android", d.boxPub, d.signPub, true, true)
     }
+
+    /** Devices whose sync is paused (`PATCH /api/devices/{id}` `{sync: false}`). */
+    val paused = LinkedHashSet<String>()
+
+    override suspend fun setSync(token: String, id: String, sync: Boolean): DeviceView {
+        calls += "setSync:$sync"
+        val a = user(token)
+        val d = devices.find { it.id == id && it.userId == a.user.id } ?: throw ApiError(404, "not_found", "gone")
+        if (sync) paused.remove(id) else paused.add(id)
+        return DeviceView(d.id, "d", "android", d.boxPub, d.signPub, d.session == token, true, sync)
+    }
+
+    // the relay lives in sync/FakeRelay (the engine's tests); the account flows never call it
+    override suspend fun sendBatch(token: String, envelope: com.onelifestack.android.contract.Envelope, to: List<String>?): List<String> =
+        throw UnsupportedOperationException("FakeRelay")
+    override suspend fun fetchBatches(token: String, after: Long): com.onelifestack.android.sync.RelayPage =
+        throw UnsupportedOperationException("FakeRelay")
+    override suspend fun ack(token: String, upTo: Long) = throw UnsupportedOperationException("FakeRelay")
 
     val names = LinkedHashMap<String, String>()
 

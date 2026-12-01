@@ -6,46 +6,34 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.onelifestack.android.BuildConfig
 import com.onelifestack.android.account.SecretStore
+import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.WordList
 import com.onelifestack.android.data.LocalDb
-import com.onelifestack.android.data.RoomReminderStore
+import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.onboarding.Onboarding
-import com.onelifestack.android.onboarding.Reminder
-import com.onelifestack.android.onboarding.ReminderStore
+import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.ScreenTimeService
-import com.onelifestack.android.net.Http
-import com.onelifestack.android.net.OlsApi
-import com.onelifestack.android.net.ServerClock
 import kotlinx.coroutines.Dispatchers
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 /** Builds [AppController] with the Android pieces and keeps it across rotation. All behaviour lives there. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val secrets = SecretStore(app)
 
-    /**
-     * The local reminders, in the encrypted database, opened only when onboarding stores the starters. Looked up on
-     * every call, never kept: after an account leaves, the database is a new one.
-     */
-    private val reminders = object : ReminderStore {
-        private fun store() = RoomReminderStore(LocalDb.get(app, secrets))
-        override fun put(reminders: List<Reminder>) = store().put(reminders)
-        override fun all() = store().all()
-    }
-
     val screenTime = ScreenTimeService.get(app)
 
+    /**
+     * The reminders, in the encrypted database (stamped and queued for sync). The database is looked up on every
+     * call, never kept: after an account leaves, it is a new one.
+     */
+    private val reminders = SyncedReminders(
+        db = { RoomLocalStore(LocalDb.get(app, secrets)) },
+        self = { secrets.getString(Secrets.DEVICE_ID) },
+        now = System::currentTimeMillis,
+    )
+
     val controller = AppController(
-        api = OlsApi(
-            Http(
-                BuildConfig.SERVER_URL,
-                OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build(),
-                ServerClock(SystemClock::elapsedRealtime),
-            ),
-        ),
+        api = screenTime.api,
         secrets = secrets,
         name = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
         wordList = { WordList.english(app.assets.open(WordList.ASSET).bufferedReader().use { it.readText() }) },

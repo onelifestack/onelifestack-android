@@ -10,11 +10,15 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.PrimaryKey
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.onboarding.Reminder
-import com.onelifestack.android.onboarding.ReminderJson
-import com.onelifestack.android.onboarding.ReminderStore
+import com.onelifestack.android.contract.Change
 import com.onelifestack.android.sync.AppRec
+import com.onelifestack.android.sync.DeviceRec
+import com.onelifestack.android.sync.EventRec
+import com.onelifestack.android.sync.Field
+import com.onelifestack.android.sync.FieldTable
+import com.onelifestack.android.sync.RowJson
 import com.onelifestack.android.sync.SessionRec
 import com.onelifestack.android.sync.UsageHourRec
 import com.onelifestack.android.usage.LocalStore
@@ -84,9 +88,31 @@ data class TrackerEntity(
     @ColumnInfo(name = "resumed_at") val resumedAt: Long?,
 )
 
-/** A reminder's body as the web's field names (JSON); synced from phase 4. */
+/** A reminder as the web keeps it: `{field: {v, h}}` (RECORDS.md field merge), `deleted` included. */
 @Entity(tableName = "st_reminder", primaryKeys = ["id"])
-data class ReminderEntity(val id: String, val body: String)
+data class ReminderEntity(val id: String, val fields: String)
+
+/** The one `settings` record, as a field map like [ReminderEntity]. */
+@Entity(tableName = "st_settings", primaryKeys = ["id"])
+data class SettingsEntity(val id: String, val fields: String)
+
+@Entity(tableName = "st_reminder_event", primaryKeys = ["id"])
+data class EventEntity(
+    val id: String,
+    @ColumnInfo(name = "reminder_id") val reminderId: String,
+    @ColumnInfo(name = "device_id") val deviceId: String,
+    val slot: String,
+    val action: String,
+    val at: Long,
+)
+
+/** Small values of the sync engine: `st.hlc`, `st.cursor`, `st.seq`, `st.peers`. */
+@Entity(tableName = "st_kv", primaryKeys = ["key"])
+data class KvEntity(val key: String, val value: String)
+
+/** Own changes waiting to be sent, in order. */
+@Entity(tableName = "st_outbox")
+data class OutboxEntity(@PrimaryKey(autoGenerate = true) val seq: Long = 0, val change: String)
 
 @Dao
 interface UsageDao {
@@ -99,18 +125,37 @@ interface UsageDao {
     @Query("select * from st_usage_hour where device_id = :d and app_id = :a and hour_start = :h") fun hour(d: String, a: String, h: Long): UsageHourEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putHour(h: UsageHourEntity)
     @Query("select count from st_pickups where day = :day") fun pickups(day: String): Int?
+    @Query("select * from st_pickups where day >= :from order by day") fun pickupsFrom(from: String): List<PickupEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putPickups(p: PickupEntity)
     @Query("select * from st_app where app_id = :id") fun app(id: String): AppEntity?
     @Query("select * from st_app order by app_id") fun apps(): List<AppEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putApp(a: AppEntity)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putReminders(r: List<ReminderEntity>)
+    @Query("select * from st_device where device_id = :id") fun device(id: String): DeviceEntity?
+    @Query("select * from st_device order by device_id") fun devices(): List<DeviceEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putDevice(d: DeviceEntity)
+    @Query("select count(*) from st_reminder_event where id = :id") fun eventCount(id: String): Int
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun addEvent(e: EventEntity)
+    @Query("select * from st_reminder_event order by at, id") fun events(): List<EventEntity>
+    @Query("select * from st_reminder where id = :id") fun reminder(id: String): ReminderEntity?
     @Query("select * from st_reminder order by id") fun reminders(): List<ReminderEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putReminder(r: ReminderEntity)
+    @Query("select * from st_settings where id = :id") fun settings(id: String): SettingsEntity?
+    @Query("select * from st_settings order by id") fun allSettings(): List<SettingsEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSettings(s: SettingsEntity)
+    @Query("select value from st_kv where `key` = :key") fun kv(key: String): String?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putKv(kv: KvEntity)
+    @Insert fun queue(o: OutboxEntity)
+    @Query("select * from st_outbox order by seq limit :limit") fun outbox(limit: Int): List<OutboxEntity>
+    @Query("delete from st_outbox where seq <= :upTo") fun dropOutbox(upTo: Long)
+    @Query("select * from st_usage_hour order by hour_start, device_id, app_id") fun allHours(): List<UsageHourEntity>
+    @Query("select * from st_session order by start, id") fun allSessions(): List<SessionEntity>
 }
 
 @Database(
     entities = [
         SessionEntity::class, UsageHourEntity::class, AppEntity::class, DeviceEntity::class, PickupEntity::class,
-        TrackerEntity::class, ReminderEntity::class,
+        TrackerEntity::class, ReminderEntity::class, SettingsEntity::class, EventEntity::class, KvEntity::class,
+        OutboxEntity::class,
     ],
     version = 1,
     exportSchema = false,
@@ -165,13 +210,42 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
     override fun app(appId: String) = dao.app(appId)?.toRec()
     override fun putApp(r: AppRec) = dao.putApp(AppEntity(r.appId, r.name, r.category, r.hlc))
     override fun pickups(day: String) = dao.pickups(day)
+    override fun pickupsFrom(fromDay: String) = dao.pickupsFrom(fromDay).associate { it.day to it.count }
     override fun putPickups(day: String, count: Int) = dao.putPickups(PickupEntity(day, count))
     override fun dropSessions(before: Long) = dao.dropSessions(before)
-    override fun sessionsBetween(from: Long, to: Long) =
-        dao.sessions(from, to).map { SessionRec(it.id, it.deviceId, it.appId, it.start, it.end, it.hlc) }
+    override fun sessionsBetween(from: Long, to: Long) = dao.sessions(from, to).map { it.toRec() }
     override fun allApps() = dao.apps().map { it.toRec() }
 
+    override fun device(deviceId: String) = dao.device(deviceId)?.toRec()
+    override fun putDevice(r: DeviceRec) =
+        dao.putDevice(DeviceEntity(r.deviceId, r.name, r.kind, r.usageUntil, r.tracking, RowJson.pickups(r.pickups), r.hlc))
+    override fun hasEvent(id: String) = dao.eventCount(id) > 0
+    override fun addEvent(r: EventRec) = dao.addEvent(EventEntity(r.id, r.reminderId, r.deviceId, r.slot, r.action, r.at))
+    override fun fields(table: FieldTable, id: String): Map<String, Field>? = when (table) {
+        FieldTable.REMINDER -> dao.reminder(id)?.fields
+        FieldTable.SETTINGS -> dao.settings(id)?.fields
+    }?.let(RowJson::fields)
+    override fun putFields(table: FieldTable, id: String, fields: Map<String, Field>) = when (table) {
+        FieldTable.REMINDER -> dao.putReminder(ReminderEntity(id, RowJson.fields(fields)))
+        FieldTable.SETTINGS -> dao.putSettings(SettingsEntity(id, RowJson.fields(fields)))
+    }
+    override fun kv(key: String) = dao.kv(key)
+    override fun setKv(key: String, value: String) = dao.putKv(KvEntity(key, value))
+    override fun queue(c: Change) = dao.queue(OutboxEntity(change = RowJson.change(c)))
+    override fun outbox(limit: Int) = dao.outbox(limit).map { it.seq to RowJson.change(it.change) }
+    override fun dropOutbox(upToSeq: Long) = dao.dropOutbox(upToSeq)
+    override fun allDevices() = dao.devices().map { it.toRec() }
+    override fun allFields(table: FieldTable) = when (table) {
+        FieldTable.REMINDER -> dao.reminders().map { it.id to RowJson.fields(it.fields) }
+        FieldTable.SETTINGS -> dao.allSettings().map { it.id to RowJson.fields(it.fields) }
+    }
+    override fun allEvents() = dao.events().map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
+    override fun allHours() = dao.allHours().map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun allSessions() = dao.allSessions().map { it.toRec() }
+
     private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
+    private fun SessionEntity.toRec() = SessionRec(id, deviceId, appId, start, end, hlc)
+    private fun DeviceEntity.toRec() = DeviceRec(deviceId, name, kind, usageUntil, tracking, RowJson.pickups(pickups), hlc)
 
     private fun TrackerEntity.toState() = TrackerState(
         version, eventsFrom, readUntil, front, openStart, pausedAt, screenOn,
@@ -186,10 +260,4 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
         zones = zones.entries.joinToString(";") { "${it.first}|${it.second}" },
         frontClass = frontClass, resumedAt = resumedAt,
     )
-}
-
-class RoomReminderStore(db: LocalDb) : ReminderStore {
-    private val dao = db.usage()
-    override fun put(reminders: List<Reminder>) = dao.putReminders(reminders.map { ReminderEntity(it.id, ReminderJson.write(it)) })
-    override fun all() = dao.reminders().map { ReminderJson.read(it.body) }
 }

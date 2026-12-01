@@ -67,7 +67,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         Onboarding.Step.USAGE -> {
             Title("See your screen time")
             Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day.")
-            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone. Sync comes in a later update.")
+            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone. With sync on, it goes to your other devices end-to-end encrypted: the server passes it on but can't read it.")
             Body("On the next screen, find OneLifeStack and turn on usage access. Then come back here.")
             s.note?.let { Error(it) }
             Primary("Open settings") { openUsageAccess(context) }
@@ -111,9 +111,8 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         }
         Onboarding.Step.SYNC -> {
             Title("Sync your devices")
-            Body("Sync starts in an update coming soon; your choice is kept for it.")
-            Body("With sync on, this phone will share its screen time and reminders with your other devices, end-to-end encrypted.")
-            Body("With sync off, everything will stay on this phone, and each device will remind you on its own.")
+            Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted. It syncs when you open the app and about every 15 minutes.")
+            Body("With sync off, everything stays on this phone, and each device will remind you on its own.")
             Primary("Turn sync on") { model.syncChosen(true) }
             Secondary("Keep sync off", onClick = { model.syncChosen(false) })
             Secondary("Turn sync on and add your other devices", onClick = { model.syncChosen(on = true, addDevices = true) })
