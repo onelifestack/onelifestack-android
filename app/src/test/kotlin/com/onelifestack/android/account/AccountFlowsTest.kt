@@ -303,6 +303,18 @@ class AccountFlowsTest {
     }
 
     /** The first device of an empty account, the only way under ruling 2: fresh words, checked, then finish. */
+    /** Second review (side note to M1): a join cut off before `me` has no user id yet; the email still guards. */
+    @Test fun signingInAgainBeforeTheUserIdIsKnownStillRefusesAnotherAccount() = runTest {
+        server.addAccount("a@b.c")
+        server.addAccount("b@b.c")
+        secrets.putAll(mapOf(Secrets.ROOT to root, Secrets.EMAIL to "a@b.c".encodeToByteArray()))
+        val e = runCatching { flows().signInAgain("b@b.c", "pw") }.exceptionOrNull()
+        assertEquals("other_account", (e as FlowError).code)
+        assertNull(secrets.getString(Secrets.TOKEN))
+        flows().signInAgain(" a@b.c ", "pw") // the same account is fine
+        assertEquals("u1", secrets.getString(Secrets.USER_ID))
+    }
+
     private suspend fun AccountFlows.finishFirst() {
         finish(freshForEmptyAccount(signIn("a@b.c", "pw"))!!)
     }

@@ -51,6 +51,11 @@ class AppController(
     /** Read once off the main thread, so Back never touches the Keystore on the main thread. */
     @Volatile private var email = ""
 
+    /** What Home must say for this account (a key mismatch), kept so it survives leaving Home and coming back. */
+    @Volatile private var homeNote: String? = null
+
+    private fun home() = Screen.Home(email, homeNote)
+
     private var job: Job? = null
     @Volatile private var newDevice: NewDeviceDriver? = null
     private var claimer: ClaimerDriver? = null
@@ -72,7 +77,7 @@ class AppController(
                 Screen.ShowWords(pending, words.toWords(pending.root))
             } else {
                 resumeInBackground(s.account)
-                Screen.Home(email)
+                home()
             }
         }
     }
@@ -84,11 +89,15 @@ class AppController(
     private fun resumeInBackground(a: StoredAccount) {
         val token = a.token ?: return
         io({ log("resume: $it", null) }) {
-            if (flows.resume(token, a.userId) == CheckResult.MISMATCH) {
-                log("resume: the account check doesn't open under this phone's key", null)
-                (_screen.value as? Screen.Home)?.let { _screen.value = it.copy(note = KEY_MISMATCH) }
-            }
+            if (flows.resume(token, a.userId) == CheckResult.MISMATCH) keyMismatch()
         }
+    }
+
+    /** The account check doesn't open under this phone's root: Home says so from now on (see [homeNote]). */
+    private fun keyMismatch() {
+        log("the account check doesn't open under this phone's key", null)
+        homeNote = KEY_MISMATCH
+        (_screen.value as? Screen.Home)?.let { _screen.value = it.copy(note = KEY_MISMATCH) }
     }
 
     // ---- navigation ----
@@ -97,7 +106,7 @@ class AppController(
         val b = Nav.back(_screen.value, email) as? Nav.Back.To ?: return
         cancelJobs()
         b.abandon?.let { s -> io { flows.abandon(s) } }
-        _screen.value = b.screen
+        _screen.value = (b.screen as? Screen.Home)?.copy(note = homeNote) ?: b.screen
     }
 
     /** An empty account whose person has no words: make fresh ones instead. */
@@ -122,6 +131,7 @@ class AppController(
         io({ _screen.value = Screen.Welcome(it) }) {
             secrets.clear()
             email = ""
+            homeNote = null
             _screen.value = Screen.Welcome()
         }
     }
@@ -153,7 +163,8 @@ class AppController(
         _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, busy = true)
         io({ _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, error = it) }) {
             flows.finish(s.acc)
-            _screen.value = Screen.Home(email)
+            homeNote = null // a new account: its check was just written by this root
+            _screen.value = home()
         }
     }
 
@@ -166,7 +177,7 @@ class AppController(
                 flows.signInAgain(email, password)
                 // a new account's words still unchecked: back to them, never Home (the quiz claims the account)
                 val pending = flows.pendingAccount()
-                _screen.value = if (pending != null) Screen.ShowWords(pending, words.toWords(pending.root)) else Screen.Home(this.email)
+                _screen.value = if (pending != null) Screen.ShowWords(pending, words.toWords(pending.root)) else home()
                 return@io
             }
             val s = flows.signIn(email, password)
@@ -179,7 +190,8 @@ class AppController(
         _screen.value = Screen.EnterWords(s.signIn, s.empty, busy = true)
         io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
             flows.acceptWords(s.signIn, typed, words)
-            _screen.value = Screen.Home(email)
+            homeNote = null // the words opened the check
+            _screen.value = home()
         }
     }
 
@@ -204,17 +216,29 @@ class AppController(
             val joined = d.run() ?: return@io // expired: the screen says so
             newDevice = null
             email = joined.accountEmail
+            homeNote = null
             _screen.value = Screen.Finishing
-            withContext(NonCancellable) {
+            val failed: Exception? = withContext(NonCancellable) {
                 try {
-                    flows.joinedByPairing(joined.root, joined.token, joined.accountEmail)
-                } catch (e: ApiError) {
-                    // the root and token are already stored (the token is minted once): finish on the next start
-                    if (e.status != 0 && e.status < 500) throw e
-                    log("join finishes later: ${e.code}", null)
+                    if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail) == CheckResult.MISMATCH) keyMismatch()
+                    null
+                } catch (e: Exception) {
+                    e
                 }
             }
-            _screen.value = Screen.Home(email)
+            when {
+                failed == null -> _screen.value = home()
+                // wiped (unlinked, set up elsewhere) or the store broke: the usual handling
+                failed is SecretsLost || failed is FlowError && (failed.code == "unlinked" || failed.code == ACCOUNT_CHANGED) -> throw failed
+                // the root and token are kept (the token is minted once): never a cancellable error over them. Resume,
+                // as the next start would: Home, finishing registration and the check in the background (a 401
+                // there asks for the password).
+                runCatching { flows.hasStoredRoot() }.getOrDefault(false) -> {
+                    log("join finishes later", failed)
+                    _screen.value = start()
+                }
+                else -> throw failed // nothing was kept: show the error with "Start again"
+            }
         }
     }
 
@@ -300,7 +324,9 @@ class AppController(
         if (!showing) return
         cancelJobs()
         pairingStopped = true
-        _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting) // no stale code in Recents
+        // the dead code is not shown on return (Recents may still hold a thumbnail taken before onStop; harmless,
+        // since nothing answers for it any more)
+        _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting)
     }
 
     fun onStart() {
@@ -329,7 +355,12 @@ class AppController(
             runCatching { secrets.clear() }
             _screen.value = Screen.Lost
         } catch (e: FlowError) {
-            if (e.code == "unlinked" || e.code == ACCOUNT_CHANGED) _screen.value = Screen.Welcome(e.message) else onError(e.message ?: e.code)
+            if (e.code == "unlinked" || e.code == ACCOUNT_CHANGED) {
+                homeNote = null // the account left this phone
+                _screen.value = Screen.Welcome(e.message)
+            } else {
+                onError(e.message ?: e.code)
+            }
         } catch (e: ApiError) {
             val s = _screen.value
             if (e.status == 401 && hasToken()) signedOut() else onError(Nav.message(e, s is Screen.TypeCode || s is Screen.Scan))
@@ -342,9 +373,9 @@ class AppController(
     }
 
     private companion object {
+        // This app has no "remove device" yet, so the copy names no screen for it.
         const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
-            "what it saves. On another device, remove this phone in Devices, then add it again with " +
-            "\"Sign in with another device\"."
+            "what it saves. Remove this phone from your account, then add it again with \"Sign in with another device\"."
     }
 
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)

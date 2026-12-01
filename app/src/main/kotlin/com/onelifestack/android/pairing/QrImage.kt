@@ -36,17 +36,20 @@ object QrImage {
 
     /**
      * The text of a QR in a camera frame's luminance (Y) plane, or null. [y] is the plane with [rowStride] bytes a
-     * row (pixel stride 1, as in YUV_420_888); its last row may stop at [width] without the padding.
+     * row (pixel stride 1, as in YUV_420_888); its last row may stop at [width] without the padding. Never throws:
+     * it runs on the camera's analyzer thread, where an uncaught exception would end the app.
      */
     fun decode(y: ByteArray, rowStride: Int, width: Int, height: Int): String? {
-        require(rowStride >= width && width > 0 && height > 0) { "bad frame" }
-        val full = rowStride * height
-        val data = if (y.size >= full) y else y.copyOf(full)
-        val source = PlanarYUVLuminanceSource(data, rowStride, height, 0, 0, width, height, false)
+        if (width <= 0 || height <= 0 || rowStride < width) return null
         val reader = MultiFormatReader().apply { setHints(HINTS) }
         return try {
+            val full = rowStride * height
+            val data = if (y.size >= full) y else y.copyOf(full)
+            val source = PlanarYUVLuminanceSource(data, rowStride, height, 0, 0, width, height, false)
             reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
         } catch (e: ReaderException) { // not found, checksum, format
+            null
+        } catch (e: RuntimeException) { // an odd frame ZXing doesn't expect: skip it, the next one comes
             null
         } finally {
             reader.reset()

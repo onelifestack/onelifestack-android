@@ -85,7 +85,16 @@ fun AppScreens(model: AppController, screen: Screen) {
         }
         is Screen.Quiz -> QuizForm(model, screen)
         is Screen.SignIn -> SignInForm(model, screen)
-        is Screen.EnterWords -> if (screen.takesTypedWords) WordsForm(model, screen) else NewWordsOnly(model, screen)
+        is Screen.EnterWords -> when {
+            screen.takesTypedWords -> WordsForm(model, screen)
+            screen.empty -> NewWordsOnly(model, screen)
+            else -> Page { // devices but no check: typed words can't be checked (ruling 2)
+                Title("Your recovery words")
+                Body("Your words can't be checked yet, because this account has no recovery check. Add this phone from one of your other devices instead.")
+                Primary("Use another device instead") { model.back(); model.showCode() }
+                TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
+            }
+        }
         is Screen.ShowCode -> ShowCode(model, screen)
         Screen.Finishing -> Page {
             // no Cancel: the account is being stored on this phone

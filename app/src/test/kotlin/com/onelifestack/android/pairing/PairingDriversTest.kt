@@ -171,6 +171,26 @@ class PairingDriversTest {
         assertNull(joined.await())
     }
 
+    /** Review 1: after "They match" the cap starts again, so a join that never arrives stops polling too. */
+    @Test fun aJoinThatNeverArrivesStopsPollingTenMinutesAfterConfirm() = runTest {
+        val token = claimerToken()
+        val nd = newDevice()
+        val joined = async { nd.run() }
+        runCurrent()
+        val claimer = async { ClaimerDriver(server, token).start(lastCode().bare) }
+        advanceTimeBy(10_000)
+        claimer.await()
+        nd.confirm() // the claimer never approves
+        advanceTimeBy(5 * 60_000L)
+        assertTrue("still collecting within the cap", states.last() is NewDeviceDriver.State.Collecting)
+        advanceTimeBy(6 * 60_000L)
+        val polls = server.polls
+        advanceTimeBy(60 * 60_000L)
+        assertEquals(polls, server.polls)
+        assertNull(joined.await())
+        assertEquals(NewDeviceDriver.State.Expired, states.last())
+    }
+
     /** Minor (phase 2c): once claimed, the screen stops saying the code changes every 30 seconds. */
     @Test fun theShownCodeSaysWhenItWasClaimed() = runTest {
         val token = claimerToken()

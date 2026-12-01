@@ -63,7 +63,13 @@ class NavTest {
     @Test fun anEmptyAccountTakesNoTypedWords() {
         val empty = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 0, ServerCheck.None)
         assertTrue(!Screen.EnterWords(empty, empty = true).takesTypedWords)
-        assertTrue(Screen.EnterWords(signIn, empty = false).takesTypedWords)
+    }
+
+    /** Second review L4: with no check there is nothing for typed words to open, so no field; with one, there is. */
+    @Test fun onlyAnAccountWithACheckTakesTypedWords() {
+        assertTrue(!Screen.EnterWords(signIn, empty = false).takesTypedWords) // devices, no check
+        val withCheck = AccountFlows.PasswordSignIn(TokenReply("t", User("u", "a@b.c")), 1, ServerCheck.Blob("QUJD"))
+        assertTrue(Screen.EnterWords(withCheck, empty = false).takesTypedWords)
     }
 
     @Test fun messagesArePlainWords() {

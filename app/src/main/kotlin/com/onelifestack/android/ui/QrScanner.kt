@@ -81,6 +81,9 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
                             val y = ByteArray(buf.remaining()).also { buf.get(it) }
                             QrImage.decode(y, plane.rowStride, proxy.width, proxy.height)
                         }
+                    } catch (e: RuntimeException) { // never let one frame end the app (analyzer thread)
+                        Log.w("OneLifeStack", "frame skipped", e)
+                        null
                     } finally {
                         proxy.close()
                     }

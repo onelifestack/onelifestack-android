@@ -158,6 +158,117 @@ class AppControllerTest {
         assertEquals(1, server.devices.size)
     }
 
+    /** Review 2: the join is under NonCancellable, so even the model being cleared mid-step doesn't cut it off. */
+    @Test fun clearingTheModelMidFinishStillStoresTheJoin() = runTest {
+        val owner = server.addAccount("owner@x.y")
+        server.sessions["claimer"] = owner.user.id
+        val gate = CompletableDeferred<Unit>()
+        val slowMe = object : ServerApi by server {
+            override suspend fun me(token: String): User {
+                gate.await()
+                return server.me(token)
+            }
+        }
+        val c = started(slowMe)
+        c.showCode()
+        runCurrent()
+        val claimer = ClaimerDriver(server, "claimer")
+        val compare = async { claimer.start(c.shownCode().code.replace("-", "")) }
+        advanceTimeBy(10_000)
+        compare.await()
+        c.confirmJoin()
+        claimer.approve(root)
+        advanceTimeBy(5_000)
+        assertEquals(Screen.Finishing, c.screen.value)
+        c.clear() // cancels the step's job
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, server.devices.size)
+        assertEquals(owner.user.id, secrets.getString(Secrets.USER_ID))
+        assertEquals(Screen.Home("owner@x.y"), c.screen.value)
+    }
+
+    /** Brings the controller (this phone) to the moment the root and token arrived; [api] serves this phone. */
+    private suspend fun TestScope.pairedUpToFinishing(c: AppController) {
+        server.addAccount("owner@x.y")
+        pairedUpToFinishingExisting(c)
+    }
+
+    /** Second review M1: a finishing step that fails after storing the root lands on Home (resumed), never Welcome. */
+    @Test fun aFailedFinishingStepNeverLeavesTheAccountBehindWelcome() = runTest {
+        val limited = object : ServerApi by server {
+            override suspend fun me(token: String): User = throw com.onelifestack.android.net.ApiError(429, "rate_limited", "slow down")
+        }
+        val c = started(limited)
+        pairedUpToFinishing(c)
+        advanceTimeBy(5_000)
+        assertArrayEquals(root, secrets.get(Secrets.ROOT))
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Home)
+        c.back()
+        assertTrue(c.screen.value !is Screen.Welcome)
+    }
+
+    /** Second review M2: a key mismatch found on resume is still shown after a trip to Devices and back. */
+    @Test fun theKeyMismatchNoteSurvivesLeavingHome() = runTest {
+        signedInFirstDevice()
+        server.accounts["a@b.c"]!!.check = AccountCheck.seal(ByteArray(16) { 9 })
+        val gate = CompletableDeferred<Unit>()
+        val slowCheck = object : ServerApi by server {
+            override suspend fun getCheck(token: String): com.onelifestack.android.account.ServerCheck {
+                gate.await()
+                return server.getCheck(token)
+            }
+        }
+        val c = started(slowCheck)
+        c.goDevices() // before the resume's answer
+        gate.complete(Unit)
+        runCurrent()
+        c.back()
+        assertNotNull((c.screen.value as Screen.Home).note)
+    }
+
+    /** Second review M2: a pairing whose root doesn't open the account's check says so on Home. */
+    @Test fun aJoinWhoseRootDoesNotOpenTheCheckSaysSo() = runTest {
+        val c = started()
+        server.addAccount("owner@x.y").check = AccountCheck.seal(ByteArray(16) { 9 }) // another root's check
+        pairedUpToFinishingExisting(c)
+        advanceTimeBy(5_000)
+        assertNotNull((c.screen.value as Screen.Home).note)
+    }
+
+    private suspend fun TestScope.pairedUpToFinishingExisting(c: AppController) {
+        val owner = server.accounts["owner@x.y"]!!
+        server.sessions["claimer"] = owner.user.id
+        c.showCode()
+        runCurrent()
+        val claimer = ClaimerDriver(server, "claimer")
+        val compare = async { claimer.start(c.shownCode().code.replace("-", "")) }
+        advanceTimeBy(10_000)
+        compare.await()
+        c.confirmJoin()
+        claimer.approve(root)
+    }
+
+    /** Review 3: words that became pending while "Check the numbers" was up are not sent. */
+    @Test fun approveIsRefusedWhileTheWordsArePending() = runTest {
+        signedInFirstDevice()
+        val newPhone = NewDeviceDriver(server, "New phone", { testScheduler.currentTime }) {}
+        val joining = async { runCatching { newPhone.run() } }
+        runCurrent()
+        val p = server.pairs.values.single()
+        val c = started()
+        c.goScan() // the fake's codes aren't Crockford, so scan rather than type
+        c.scanned(com.onelifestack.android.pairing.PairQr.build(p.id, p.code, com.onelifestack.android.contract.B64.decode(p.newPub)))
+        advanceTimeBy(10_000)
+        val approve = c.screen.value as Screen.Approve
+        secrets.putAll(mapOf(Secrets.WORDS_PENDING to byteArrayOf(1)))
+        c.approve(approve)
+        runCurrent()
+        assertNotNull((c.screen.value as Screen.Approve).error)
+        assertEquals(null, server.pairs.values.single().sealed)
+        joining.cancel()
+    }
+
     @Test fun showCodeWithAnAccountStoredResumesInsteadOfPairing() = runTest {
         signedInFirstDevice()
         val c = started()

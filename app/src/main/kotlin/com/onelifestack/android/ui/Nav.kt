@@ -1,6 +1,7 @@
 package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.AccountFlows
+import com.onelifestack.android.account.ServerCheck
 import com.onelifestack.android.account.WordQuiz
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.DeviceView
@@ -21,8 +22,8 @@ sealed interface Screen {
 
     /** [empty]: the account has no devices and no check, so only "make new words" is offered (ruling 2). */
     class EnterWords(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
-        /** Typed words need an account check to open; an empty account has none. */
-        val takesTypedWords: Boolean get() = !empty
+        /** Typed words need an account check to open (ruling 2): without one, the field could only ever fail. */
+        val takesTypedWords: Boolean get() = signIn.check is ServerCheck.Blob
     }
     data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
 

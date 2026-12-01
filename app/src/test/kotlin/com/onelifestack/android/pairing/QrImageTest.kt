@@ -37,6 +37,19 @@ class QrImageTest {
         assertNull(QrImage.decode(ByteArray(640 * 480) { 0x80.toByte() }, 640, 640, 480))
     }
 
+    /** Second review L1: a camera frame must never throw on the analyzer thread (that kills the app). */
+    @Test fun oddOrRandomFramesNeverThrow() {
+        val r = java.util.Random(7)
+        repeat(200) {
+            val w = 1 + r.nextInt(64)
+            val h = 1 + r.nextInt(64)
+            val stride = w + r.nextInt(8)
+            assertNull(QrImage.decode(ByteArray(r.nextInt(stride * h + 1)).also { r.nextBytes(it) }, stride, w, h))
+        }
+        assertNull(QrImage.decode(ByteArray(10), rowStride = 2, width = 5, height = 2)) // stride below width
+        assertNull(QrImage.decode(ByteArray(0), 0, 0, 0))
+    }
+
     @Test fun theRenderIsBlackOnWhiteWithAQuietZone() {
         val q = QrImage.render(payload)
         assertEquals(q.size * q.size, q.argb.size)

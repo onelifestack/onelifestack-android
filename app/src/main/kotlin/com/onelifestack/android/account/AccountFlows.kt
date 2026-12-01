@@ -186,7 +186,13 @@ class AccountFlows(
     suspend fun signInAgain(email: String, password: String) {
         val stored = StoredAccount.load(secrets) ?: throw FlowError("no_account", "Nothing to sign back in to.")
         val t = api.token(email.trim(), password, deviceName)
-        if (stored.userId != null && stored.userId != t.user.id) {
+        // a pairing join cut off before `me` has no user id yet: the email it was told then still guards
+        val other = if (stored.userId != null) {
+            stored.userId != t.user.id
+        } else {
+            stored.email != null && !stored.email.trim().equals(t.user.email.trim(), ignoreCase = true)
+        }
+        if (other) {
             quietlyEnd(t.token)
             throw FlowError("other_account", "That's a different account from the one on this phone.")
         }
