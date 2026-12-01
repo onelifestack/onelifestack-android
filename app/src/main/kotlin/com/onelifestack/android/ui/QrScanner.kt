@@ -67,6 +67,7 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
         val disposed = AtomicBoolean(false)
         val accepted = AtomicBoolean(false)
         val checking = AtomicBoolean(false) // one payload at a time on the main thread
+        var analysisRef: ImageAnalysis? = null // set and read on the main thread
         future.addListener({
             if (disposed.get()) return@addListener // left the screen before the camera was ready: never bind
             try {
@@ -83,6 +84,7 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
                     .setResolutionSelector(resolution)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
+                analysisRef = analysis
                 analysis.setAnalyzer(executor) { proxy ->
                     val text = try {
                         if (accepted.get() || disposed.get()) {
@@ -125,6 +127,9 @@ fun QrScanner(onCode: (String) -> Boolean, onUnavailable: () -> Unit) {
         }, main)
         onDispose {
             disposed.set(true)
+            // no frame may be handed to the executor once it is shut down (RejectedExecutionException on a camera
+            // thread): detach the analyzer first
+            analysisRef?.clearAnalyzer()
             if (future.isDone) runCatching { future.get().unbindAll() }
             executor.shutdown()
         }
