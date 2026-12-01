@@ -24,7 +24,9 @@ import com.onelifestack.android.usage.ZoneLog
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.security.SecureRandom
 
-// Tables and columns follow the web's store (st_*) and RECORDS.md field names; usage is integer seconds.
+// Tables and columns follow the web's store (st_*) and RECORDS.md field names; usage is integer seconds. `hlc` is the
+// stamp of the change that wrote the row (sync/Records.kt); null only for a row no change wrote yet. Schema 1 is not
+// released yet, so these columns need no migration.
 
 @Entity(tableName = "st_session", primaryKeys = ["id"])
 data class SessionEntity(
@@ -33,6 +35,7 @@ data class SessionEntity(
     @ColumnInfo(name = "app_id") val appId: String,
     val start: Long,
     val end: Long,
+    val hlc: String? = null,
 )
 
 @Entity(tableName = "st_usage_hour", primaryKeys = ["device_id", "app_id", "hour_start"])
@@ -41,10 +44,23 @@ data class UsageHourEntity(
     @ColumnInfo(name = "app_id") val appId: String,
     @ColumnInfo(name = "hour_start") val hourStart: Long,
     val seconds: Int,
+    val hlc: String? = null,
 )
 
 @Entity(tableName = "st_app", primaryKeys = ["app_id"])
-data class AppEntity(@ColumnInfo(name = "app_id") val appId: String, val name: String, val category: String)
+data class AppEntity(@ColumnInfo(name = "app_id") val appId: String, val name: String, val category: String, val hlc: String? = null)
+
+/** `device_meta` of every device of the account, this one included; `pickups` is its JSON object or null. */
+@Entity(tableName = "st_device", primaryKeys = ["device_id"])
+data class DeviceEntity(
+    @ColumnInfo(name = "device_id") val deviceId: String,
+    val name: String,
+    val kind: String,
+    @ColumnInfo(name = "usage_until") val usageUntil: Long?,
+    val tracking: String,
+    val pickups: String?,
+    val hlc: String,
+)
 
 /** This phone's pickups by local day (`device_meta.pickups`). */
 @Entity(tableName = "st_pickups", primaryKeys = ["day"])
@@ -90,7 +106,10 @@ interface UsageDao {
 }
 
 @Database(
-    entities = [SessionEntity::class, UsageHourEntity::class, AppEntity::class, PickupEntity::class, TrackerEntity::class, ReminderEntity::class],
+    entities = [
+        SessionEntity::class, UsageHourEntity::class, AppEntity::class, DeviceEntity::class, PickupEntity::class,
+        TrackerEntity::class, ReminderEntity::class,
+    ],
     version = 1,
     exportSchema = false,
 )
