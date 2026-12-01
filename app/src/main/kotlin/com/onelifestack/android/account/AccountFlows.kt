@@ -222,11 +222,12 @@ class AccountFlows(
      * The root and token the claimer sent: trusted (it came from a device of the account), so it may write the check.
      * Refused ([FlowError] `account_on_phone`) while another root is stored: that one is resumed instead.
      */
-    suspend fun joinedByPairing(root: ByteArray, token: String, email: String): CheckResult {
+    suspend fun joinedByPairing(root: ByteArray, token: String, email: String, extra: Map<String, ByteArray> = emptyMap()): CheckResult {
         if (hasStoredRoot()) throw FlowError(ACCOUNT_ON_PHONE, "This phone already has an account.")
-        // The token is minted once: keep it with the root before any other call can fail.
+        // The token is minted once: keep it with the root before any other call can fail. [extra] (how this phone
+        // joined, for onboarding) is kept in the same write, so a cut-off join still knows it came by QR.
         secrets.clear() // leftovers without a root (an old device id or keys)
-        secrets.putAll(mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
+        secrets.putAll(extra + mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
         val user = api.me(token)
         keep(root, token, user.copy(email = user.email.ifEmpty { email }))
         ensureRegistered(token, user.id)

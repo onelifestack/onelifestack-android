@@ -397,7 +397,8 @@ class AppController(
         homeNote = null
         _screen.value = Screen.Finishing
         val failed: Exception? = try {
-            if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail) == CheckResult.MISMATCH) keyMismatch()
+            val record = onboarding?.record(Onboarding.Path.PAIRED).orEmpty()
+            if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail, record) == CheckResult.MISMATCH) keyMismatch()
             null
         } catch (e: Exception) {
             e

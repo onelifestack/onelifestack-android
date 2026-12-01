@@ -217,6 +217,49 @@ class OnboardingFlowTest {
         assertTrue(c.screen.value is Screen.Home) // no notifications below 13; no starters or sync after a QR join
     }
 
+    /** Review L7: a QR join cut off after the root was stored still onboards as a QR device (no starters, no sync). */
+    @Test fun aQrJoinCutOffMidFinishStillOnboardsAsAQrDevice() = runTest {
+        val owner = server.addAccount("owner@x.y")
+        server.sessions["claimer"] = owner.user.id
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slowMe = object : com.onelifestack.android.net.ServerApi by server {
+            override suspend fun me(token: String): com.onelifestack.android.net.User {
+                gate.await() // the process dies here
+                return server.me(token)
+            }
+        }
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val c = AppController(
+            slowMe, secrets, "Pixel 8", { english }, { testScheduler.currentTime }, process1,
+            StandardTestDispatcher(testScheduler), flows = AccountFlows(slowMe, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
+            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
+        )
+        c.retryStart()
+        runCurrent()
+        c.showCode()
+        runCurrent()
+        val code = ((c.screen.value as Screen.ShowCode).state as NewDeviceDriver.State.ShowCode).code
+        val claimer = ClaimerDriver(server, "claimer")
+        val compare = async { claimer.start(code.replace("-", "")) }
+        advanceTimeBy(10_000)
+        compare.await()
+        c.confirmJoin()
+        claimer.approve(root)
+        advanceTimeBy(5_000)
+        assertEquals(Screen.Finishing, c.screen.value)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+
+        val c2 = controller()
+        assertEquals(Step.NAME, c2.onboard.step)
+        c2.onboardName("Tablet")
+        runCurrent()
+        c2.skipStep() // Usage Access
+        runCurrent()
+        c2.skipStep() // notifications
+        runCurrent()
+        assertTrue("was ${c2.screen.value}", c2.screen.value is Screen.Home) // not the starters
+    }
+
     @Test fun backFromDevicesDuringOnboardingReturnsToTheStep() = runTest {
         val c = controller()
         createdAccount(c)

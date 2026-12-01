@@ -68,6 +68,10 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
 
     private fun path(): Path = if (secrets.getString(PATH) == Path.PAIRED.name) Path.PAIRED else Path.ACCOUNT
 
+    /** The record [begin] would write, for a caller that stores it together with the account itself. */
+    fun record(path: Path): Map<String, ByteArray> =
+        mapOf(STEP to Step.NAME.name.encodeToByteArray(), PATH to path.name.encodeToByteArray())
+
     /** An account arrived on this phone: start onboarding unless it already ran here. */
     fun begin(path: Path): Step {
         step()?.let { return it }
