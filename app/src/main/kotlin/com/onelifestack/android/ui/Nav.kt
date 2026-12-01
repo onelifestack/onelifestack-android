@@ -42,6 +42,8 @@ sealed interface Screen {
         val usageOff: Boolean = false,
         /** The last read of screen time failed: say so rather than wait forever. */
         val readFailed: Boolean = false,
+        /** Usage Access is on but nothing has been read yet (e.g. the phone isn't registered yet). */
+        val notCountedYet: Boolean = false,
     ) : Screen
 
     /** One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet". */

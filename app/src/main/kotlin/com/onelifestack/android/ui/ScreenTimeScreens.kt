@@ -167,9 +167,12 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
         Primary("Turn on Usage Access") { openUsageAccess(context) }
     }
     val t = s.today
+    // nothing is lost: the next read (opening the app, or the 15-minute job) catches up from where the last stopped
+    if (s.readFailed) Error("Screen time couldn't be read just now. It tries again when you next open the app.")
     when {
         t == null -> when {
-            s.readFailed -> Error("Screen time couldn't be read just now. It catches up on its own.")
+            s.readFailed -> Unit
+            s.notCountedYet -> Body("Counting starts once this phone has finished joining your account.")
             !s.usageOff -> Busy()
             else -> Unit // nothing counted: missing, so no number at all
         }

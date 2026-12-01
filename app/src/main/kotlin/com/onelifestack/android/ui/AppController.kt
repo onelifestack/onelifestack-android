@@ -80,10 +80,11 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return Screen.Onboard(s, name = suggestedName)
-        return Screen.Home(email, homeNote, today, usageOff, readFailed)
+        return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet)
     }
 
     @Volatile private var readFailed = false
+    @Volatile private var notCountedYet = false
 
     @Volatile private var suggestedName = name
 
@@ -103,6 +104,7 @@ class AppController(
         today = null
         usageOff = false
         readFailed = false
+        notCountedYet = false
         homeNote = null
         runCatching(onAccountGone).onFailure { log("local data not deleted", it) }
     }
@@ -148,8 +150,16 @@ class AppController(
             val access = st.hasAccess()
             usageOff = !access
             readFailed = false
-            // with access off, nothing counted is "missing", not 0 min, and pickups since are unknown
-            if (t != null) today = if (access) t else t.takeIf { it.totalSeconds > 0 }?.copy(pickups = null)
+            // with access off, nothing counted is "missing", not 0 min, and pickups since are unknown; with access on
+            // but no read yet (not registered yet), it is "not counted yet", not 0 either
+            notCountedYet = access && t != null && t.usageUntil == null
+            if (t != null) {
+                today = when {
+                    notCountedYet -> null
+                    access -> t
+                    else -> t.takeIf { it.totalSeconds > 0 }?.copy(pickups = null)
+                }
+            }
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }
     }

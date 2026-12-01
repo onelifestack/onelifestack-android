@@ -72,6 +72,32 @@ class OnboardingFlowTest {
         assertNull(later.pickups)
     }
 
+    /** Re-review 1: access on, but nothing read yet (no device id): "not counted yet", never "0 min · 0 pickups". */
+    @Test fun beforeTheFirstReadHomeShowsNoZeroTotal() = runTest {
+        st.access = true
+        st.today = Today(LocalDate.parse("2026-12-01"), emptyList(), 0, 0, 0, Tracking.OK, usageUntil = null)
+        val c = controller()
+        onHomeAfterSkipping(c)
+        val home = c.screen.value as Screen.Home
+        assertNull(home.today)
+        assertTrue(home.notCountedYet)
+    }
+
+    /** Re-review 3: a read that fails after an earlier good one still says so (the old numbers stay, flagged). */
+    @Test fun aFailedReadAfterAGoodOneIsShownToo() = runTest {
+        st.access = true
+        st.today = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "A", "Other", 600)), 600, 1, 0, Tracking.OK, 1)
+        val c = controller()
+        onHomeAfterSkipping(c)
+        assertTrue(!(c.screen.value as Screen.Home).readFailed)
+        st.fails = true
+        c.onStart()
+        runCurrent()
+        val home = c.screen.value as Screen.Home
+        assertTrue(home.readFailed)
+        assertEquals(600L, home.today!!.totalSeconds)
+    }
+
     /** Review L12: a failed read says so instead of a spinner that never stops. */
     @Test fun aFailedReadSaysSo() = runTest {
         st.access = true
