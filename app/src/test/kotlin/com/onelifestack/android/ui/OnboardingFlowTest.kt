@@ -62,6 +62,33 @@ class OnboardingFlowTest {
         }
     }
 
+    /**
+     * Phase 4 review (high 2): signing in with the recovery words joins an account that already exists, so it is
+     * onboarded like a QR join: no starters (they would overwrite the account's own reminders by sync), no sync step.
+     */
+    @Test fun aWordsSignInSkipsTheStartersAndTheSyncStep() = runTest {
+        val acc = server.addAccount("a@b.c")
+        acc.check = com.onelifestack.android.account.AccountCheck.seal(root)
+        server.devices += FakeServerApi.Device("web-1", acc.user.id, "", "", "web-session") // the account's browser
+        val c = controller()
+        c.signIn(false, "a@b.c", "pw")
+        runCurrent()
+        c.enterWords(c.screen.value as Screen.EnterWords, english.toWords(root).joinToString(" "))
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        c.onboardName("Phone")
+        runCurrent()
+        val seen = mutableListOf<Step>()
+        while (c.screen.value is Screen.Onboard) {
+            seen += c.onboard.step
+            c.skipStep()
+            runCurrent()
+        }
+        assertEquals(listOf(Step.USAGE, Step.NOTIFICATIONS), seen)
+        assertTrue(c.screen.value is Screen.Home)
+        assertTrue(reminders.all().isEmpty())
+    }
+
     /** Plan 4 phase 4: every Home read is followed by a sync round; one that finds this phone unlinked ends on Welcome. */
     @Test fun aSyncThatFindsThisPhoneUnlinkedWipesAndGoesBackToWelcome() = runTest {
         st.access = true

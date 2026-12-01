@@ -412,7 +412,9 @@ class AppController(
         io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
             flows.acceptWords(s.signIn, typed, words)
             homeNote = null // the words opened the check
-            beginOnboarding(Onboarding.Path.ACCOUNT)
+            // joined an account that already exists (as the web: no starters, no sync step), so the account's own
+            // reminders, which arrive by sync, are never overwritten by fresh starter defaults
+            beginOnboarding(Onboarding.Path.PAIRED)
             _screen.value = home()
             refreshHome()
         }
