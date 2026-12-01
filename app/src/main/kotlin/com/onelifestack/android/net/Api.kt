@@ -189,8 +189,24 @@ class OlsApi(private val http: Http) : ServerApi {
         return (0 until a.length()).map { a.getString(it) }
     }
 
+    /** Batches per page; halved for the rest of this process whenever a page is over the 1 MiB answer cap. */
+    @Volatile private var pageLimit = 200
+
     override suspend fun fetchBatches(token: String, after: Long): RelayPage {
-        val o = http.send("GET", "/api/relay/batches?after=$after&limit=200", bearer = token).obj()
+        while (true) {
+            val limit = pageLimit
+            try {
+                return fetchPage(token, after, limit)
+            } catch (e: ApiError) {
+                // one sealed batch is at most 900 KiB (SyncEngine.MAX_BYTES), so a page of one always fits
+                if (e.code != Http.TOO_LARGE || limit <= 1) throw e
+                pageLimit = maxOf(1, limit / 2)
+            }
+        }
+    }
+
+    private suspend fun fetchPage(token: String, after: Long, limit: Int): RelayPage {
+        val o = http.send("GET", "/api/relay/batches?after=$after&limit=$limit", bearer = token, tooLarge = Http.TOO_LARGE).obj()
         val a = o.optJSONArray("items") ?: throw badReply()
         val items = (0 until a.length()).map { i ->
             val it = a.optJSONObject(i) ?: throw badReply()

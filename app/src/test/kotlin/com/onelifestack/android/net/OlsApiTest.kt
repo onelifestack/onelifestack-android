@@ -220,6 +220,22 @@ class OlsApiTest {
         assertEquals(ok.length - 2, (http.send("GET", "/x").body as String).length)
     }
 
+    /**
+     * Phase 4 review (high 1): a relay page over the 1 MiB answer cap (two sealed batches of 600 KB) is asked for
+     * again in smaller pages, never refused for good (the cursor would never move).
+     */
+    @Test fun aRelayPageOverTheCapIsFetchedInSmallerPages() = runBlocking {
+        fun env(n: Int) = """{"v":1,"from":"dev-b","seq":$n,"sealed":"${"A".repeat(600_000)}","sig":"c2ln"}"""
+        val w = FakeWire()
+            .answer(200, """{"items":[{"id":1,"from":"dev-b","envelope":${env(1)}},{"id":2,"from":"dev-b","envelope":${env(2)}}],"more":false}""")
+            .answer(200, """{"items":[{"id":1,"from":"dev-b","envelope":${env(1)}}],"more":true}""")
+        val page = w.api().fetchBatches("T", 0)
+        assertEquals(listOf(1L), page.items.map { it.id })
+        assertEquals(1L, page.items.single().envelope!!.seq)
+        assertTrue(page.more)
+        assertEquals(listOf("limit=200", "limit=100"), w.seen.map { it.request.url.query!!.substringAfter("&") })
+    }
+
     /** Review follow-up 8 (PR #11): an oversized error body is dropped, but its status still says what failed. */
     @Test fun anOversizedErrorBodyKeepsItsStatusAndCode() = runBlocking {
         val big = "x".repeat((1 shl 20) + 2)
