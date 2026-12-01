@@ -112,10 +112,18 @@ class ReminderRunner(
         return db.tx {
             Snapshot(
                 reminders(db),
-                db.allEvents().filter { it.at >= t - EVENTS_MS },
+                db.eventsFrom(t - EVENTS_MS),
                 AccountSettings.read(db),
             )
         }
+    }
+
+    /** When each reminder is next due (the list's "Next at"), from this phone's view now; no peers. */
+    fun upcoming(): Map<String, Long> {
+        val me = self() ?: return emptyMap()
+        val t = now()
+        val input = input(me, t, syncOn(), emptyList())
+        return input.reminders.mapNotNull { r -> Engine.nextAt(input, r)?.let { r.id to it } }.toMap()
     }
 
     data class Snapshot(val reminders: List<Reminder>, val events: List<com.onelifestack.android.sync.EventRec>, val settings: AccountSettings)
@@ -150,7 +158,7 @@ class ReminderRunner(
                 peers = peers,
                 sessions = sessions.filter { it.deviceId != me },
                 reminders = reminders(db),
-                events = db.allEvents().filter { it.at >= t - EVENTS_MS },
+                events = db.eventsFrom(t - EVENTS_MS),
                 quietHours = settings.quietHours,
                 selfSpans = own + listOfNotNull(open),
             )

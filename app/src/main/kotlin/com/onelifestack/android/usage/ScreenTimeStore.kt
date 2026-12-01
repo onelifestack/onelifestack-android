@@ -22,6 +22,13 @@ interface LocalStore : SyncDb {
 
     /** Sessions (every device's) overlapping [from]..[to], by start. */
     fun sessionsBetween(from: Long, to: Long): List<SessionRec>
+
+    /** Usage hours (every device's) starting in [from]..[to) (the screens read weeks, not everything). */
+    fun hoursBetween(from: Long, to: Long): List<com.onelifestack.android.sync.UsageHourRec> =
+        allHours().filter { it.hourStart in from until to }
+
+    /** Reminder events at or after [from] (the reminder checks read two days, not every event ever). */
+    fun eventsFrom(from: Long): List<com.onelifestack.android.sync.EventRec> = allEvents().filter { it.at >= from }
 }
 
 /**

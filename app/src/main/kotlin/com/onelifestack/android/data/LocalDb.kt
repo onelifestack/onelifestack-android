@@ -148,6 +148,9 @@ interface UsageDao {
     @Query("select * from st_outbox order by seq limit :limit") fun outbox(limit: Int): List<OutboxEntity>
     @Query("delete from st_outbox where seq <= :upTo") fun dropOutbox(upTo: Long)
     @Query("select * from st_usage_hour order by hour_start, device_id, app_id") fun allHours(): List<UsageHourEntity>
+    @Query("select * from st_usage_hour where hour_start >= :from and hour_start < :to order by hour_start, device_id, app_id")
+    fun hoursBetween(from: Long, to: Long): List<UsageHourEntity>
+    @Query("select * from st_reminder_event where at >= :from order by at, id") fun eventsFrom(from: Long): List<EventEntity>
     @Query("select * from st_session order by start, id") fun allSessions(): List<SessionEntity>
 }
 
@@ -248,6 +251,9 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
     }
     override fun allEvents() = dao.events().map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
     override fun allHours() = dao.allHours().map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun hoursBetween(from: Long, to: Long) =
+        dao.hoursBetween(from, to).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun eventsFrom(from: Long) = dao.eventsFrom(from).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
     override fun allSessions() = dao.allSessions().map { it.toRec() }
 
     private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
