@@ -46,7 +46,17 @@ class ScreenTimeService private constructor(context: Context, private val secret
     private fun reader(): UsageReader = current ?: synchronized(this) {
         current ?: UsageReader(
             source = source,
-            store = ScreenTimeStore(store()),
+            // the database looked up on every call (as the runner does): one closed under the reader by a cleared key
+            // (KeyedOpener) is never used again
+            store = object : UsageStore {
+                private fun s() = ScreenTimeStore(store())
+                override fun state() = s().state()
+                override fun apply(expectedVersion: Long?, batch: Batch) = s().apply(expectedVersion, batch)
+                override fun setTracking(t: Tracking, initial: TrackerState) = s().setTracking(t, initial)
+                override fun sessions(from: Long, to: Long) = s().sessions(from, to)
+                override fun pickups(day: String) = s().pickups(day)
+                override fun apps() = s().apps()
+            },
             deviceId = { secrets.getString(Secrets.DEVICE_ID) },
             nowMs = System::currentTimeMillis,
             bootMs = { System.currentTimeMillis() - SystemClock.elapsedRealtime() },
