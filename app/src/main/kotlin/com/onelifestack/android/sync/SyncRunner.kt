@@ -23,7 +23,7 @@ class ApiTransport(private val api: ServerApi, private val token: String) : Tran
 /**
  * One sync round for this phone, as the app and the 15-minute job run it (no FCM in the MVP: on app open, on the
  * job, and after local changes). Pure over its pieces, so the tests drive it with the fake relay:
- * - nothing without an account, a device id, keys and a token ([Outcome.NotReady]);
+ * - nothing without an account, a device id, keys and a token, or while onboarding runs ([Outcome.NotReady]);
  * - first this device's own `device_meta` (kind android, tracking, `usageUntil` = the last fully processed read,
  *   pickups of the last 30 days) and any reminder fields kept before it had a device id;
  * - the person's sync choice from onboarding, once, as `PATCH /api/devices/{id}` `{sync}`;
@@ -38,6 +38,8 @@ class SyncRunner(
     private val zone: () -> String,
     /** The name this phone goes by (onboarding's, or the default). */
     private val deviceName: () -> String,
+    /** False while onboarding runs: nothing is sent or pulled before the person has answered the sync step. */
+    private val onboarded: () -> Boolean = { true },
     /** Onboarding's sync choice not yet sent: true/false, or null when none waits. */
     private val pendingChoice: () -> Boolean? = { null },
     private val choiceSent: () -> Unit = {},
@@ -64,6 +66,7 @@ class SyncRunner(
         val token = acc.token ?: return Outcome.SignedOut
         val self = acc.deviceId ?: return Outcome.NotReady
         val keys = acc.keys ?: return Outcome.NotReady
+        if (!onboarded()) return Outcome.NotReady
         val db = store()
         val t = now()
         db.tx {

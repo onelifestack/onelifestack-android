@@ -61,6 +61,7 @@ interface ReminderStore {
 class Onboarding(private val secrets: Secrets, private val sdk: Int, private val reminders: ReminderStore) {
     enum class Step { NAME, USAGE, NOTIFICATIONS, STARTERS, SYNC, DONE }
 
+    /** ACCOUNT: a new account made here. PAIRED: joined an existing account (by QR, or by its recovery words). */
     enum class Path { ACCOUNT, PAIRED }
 
     /** The step to show; null when this phone never started onboarding (no account arrived through this app). */
@@ -142,6 +143,12 @@ class Onboarding(private val secrets: Secrets, private val sdk: Int, private val
         const val NAME_PENDING = "device_name_pending"
         const val SYNC_ON = "sync_on"
         const val SYNC_PENDING = "sync_choice_pending"
+
+        /**
+         * Onboarding is over (or never ran: an install from before it). Sync waits until then, so nothing leaves
+         * this phone before the person has answered "Sync your devices".
+         */
+        fun finished(secrets: Secrets): Boolean = secrets.getString(STEP).let { it == null || it == Step.DONE.name }
 
         /** The sync choice not sent to the server yet, or null. */
         fun pendingSyncChoice(secrets: Secrets): Boolean? =

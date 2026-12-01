@@ -63,6 +63,7 @@ class ScreenTimeService private constructor(context: Context, private val secret
         now = System::currentTimeMillis,
         zone = { ZoneId.systemDefault().id },
         deviceName = { secrets.getString(Onboarding.DEVICE_NAME) ?: "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80) },
+        onboarded = { Onboarding.finished(secrets) },
         pendingChoice = { Onboarding.pendingSyncChoice(secrets) },
         choiceSent = { secrets.remove(Onboarding.SYNC_PENDING) },
         wipe = {

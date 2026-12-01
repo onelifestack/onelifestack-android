@@ -11,7 +11,15 @@ import com.onelifestack.android.net.DeviceView
  * POST /api/relay/ack, GET /api/devices). It only ever holds envelopes (as JSON text, like the server), never
  * plaintext; [plaintextSeen] checks that.
  */
-class FakeRelay(private val pageSize: Int = 200) {
+class FakeRelay(
+    private val pageSize: Int = 200,
+    /**
+     * True: devices sign in with a bearer token, as the phone does, and an unlinked device's token is 401 everywhere,
+     * the device list included (docs/API.md). False: the web's fake (a browser session still lists the account's
+     * devices after its own was unlinked).
+     */
+    private val bearer: Boolean = false,
+) {
     class Row(val id: Long, val to: String, val from: String, val envelope: String)
     class Send(val from: String, val to: List<String>?, val envelope: Envelope)
 
@@ -46,7 +54,10 @@ class FakeRelay(private val pageSize: Int = 200) {
     fun transportFor(self: String) = object : Transport {
         private fun auth() { if (self !in devices) throw ApiError(401, "unauthorized", "Please sign in") }
 
-        override suspend fun listDevices() = devices.values.map { it.copy(current = it.id == self) }
+        override suspend fun listDevices(): List<DeviceView> {
+            if (bearer) auth()
+            return devices.values.map { it.copy(current = it.id == self) }
+        }
 
         override suspend fun sendBatch(env: Envelope, to: List<String>?): List<String> {
             auth()

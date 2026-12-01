@@ -30,7 +30,7 @@ import java.time.Instant
 class SyncRunnerTest {
     private fun t(iso: String) = Instant.parse(iso).toEpochMilli()
 
-    private val relay = FakeRelay(5)
+    private val relay = FakeRelay(5, bearer = true)
     private val server = FakeServerApi()
     private val root = ByteArray(16) { 3 }
     private var now = t("2026-12-01T08:00:00Z")
@@ -52,6 +52,8 @@ class SyncRunnerTest {
         var wiped = 0
         val keys: DeviceKeys
         var choice: Boolean? = null
+        var onboarded = { true }
+        var transport: Transport = relay.transportFor(id)
 
         init {
             val box = Rand.bytes(32)
@@ -81,6 +83,7 @@ class SyncRunnerTest {
             now = { now },
             zone = { "UTC" },
             deviceName = { "Phone $id" },
+            onboarded = { onboarded() },
             pendingChoice = { choice },
             choiceSent = { choice = null },
             wipe = {
@@ -88,7 +91,7 @@ class SyncRunnerTest {
                 db = MemoryLocalStore()
                 wiped++
             },
-            transport = { relay.transportFor(id) },
+            transport = { transport },
         )
 
         fun ev(iso: String, type: UsageEvent.Type, pkg: String = "") { source.history += UsageEvent(t(iso), type, pkg) }
@@ -142,18 +145,63 @@ class SyncRunnerTest {
         assertEquals(t("2026-12-01T09:00:00Z"), meta.usageUntil)
     }
 
-    @Test fun anUnlinkedPhoneWipesItsDataAndKeystoreEntries() {
+    /**
+     * Unlinked from another device, as the server really answers (phase 4 review, medium 3): the phone's token is now
+     * 401 everywhere, the device list included, which looks exactly like an expired sign-in. So the round asks for
+     * the password and wipes nothing; signing in again then finds the device gone and wipes there
+     * (`AccountFlows.ensureRegistered`, tested in AccountFlowsTest).
+     */
+    @Test fun anUnlinkedPhonesTokenIsSignedOutNotWiped() {
+        val phone = Phone(a)
+        Phone(b)
+        phone.readAndSync("2026-12-01T10:00:00Z")
+        relay.remove(a)
+        assertEquals(SyncRunner.Outcome.SignedOut, phone.readAndSync("2026-12-01T10:15:00Z"))
+        assertEquals(0, phone.wiped)
+        assertTrue(phone.secrets.get(Secrets.ROOT) != null)
+    }
+
+    /** A device list that answers without this phone (the engine's "unlinked"): wiped at once. */
+    @Test fun aListWithoutThisPhoneWipesItsDataAndKeystoreEntries() {
         val phone = Phone(a)
         Phone(b)
         phone.ev("2026-12-01T09:00:01Z", UsageEvent.Type.RESUMED, "com.a")
         phone.ev("2026-12-01T09:20:01Z", UsageEvent.Type.PAUSED, "com.a")
         phone.readAndSync("2026-12-01T10:00:00Z")
-        relay.remove(a) // unlinked from another device
+        val t = relay.transportFor(a)
+        phone.transport = object : Transport by t {
+            override suspend fun listDevices() = relay.devices.values.filter { it.id != a }
+        }
         assertEquals(SyncRunner.Outcome.Unlinked, phone.readAndSync("2026-12-01T10:15:00Z"))
         assertEquals(1, phone.wiped)
         assertTrue(phone.secrets.values.isEmpty())
         assertTrue(phone.db.hours.isEmpty())
         assertEquals(SyncRunner.Outcome.NotReady, runBlocking { phone.runner.round() }) // nothing left to sync
+    }
+
+    /** Phase 4 review (medium 4): nothing leaves the phone before the person answers "Sync your devices". */
+    @Test fun nothingIsSentBeforeOnboardingIsOverAndKeepSyncOffSendsNothingEver() {
+        val phone = Phone(a)
+        val other = Phone(b)
+        val onboarding = Onboarding(phone.secrets, 34, MemoryReminders())
+        onboarding.begin(Onboarding.Path.ACCOUNT)
+        phone.onboarded = { Onboarding.finished(phone.secrets) }
+        phone.ev("2026-12-01T09:00:01Z", UsageEvent.Type.RESUMED, "com.a")
+        phone.ev("2026-12-01T09:20:01Z", UsageEvent.Type.PAUSED, "com.a")
+        assertEquals(SyncRunner.Outcome.NotReady, phone.readAndSync("2026-12-01T10:00:00Z")) // on the name step
+        assertTrue(relay.sends.none { it.from == a })
+        onboarding.named("Phone")
+        onboarding.usageDone()
+        onboarding.notificationsDone()
+        onboarding.startersChosen(null)
+        assertEquals(SyncRunner.Outcome.NotReady, phone.readAndSync("2026-12-01T10:05:00Z")) // on the sync step
+        onboarding.syncChosen(false)
+        phone.choice = Onboarding.pendingSyncChoice(phone.secrets)
+        assertEquals(SyncRunner.Outcome.Paused, phone.readAndSync("2026-12-01T10:10:00Z"))
+        other.readAndSync("2026-12-01T10:11:00Z")
+        assertTrue(relay.sends.none { it.from == a })
+        assertNull(other.db.hour(a, "com.a", t("2026-12-01T09:00:00Z")))
+        assertNull(other.db.device(a))
     }
 
     @Test fun aSignedOutPhoneKeepsEverything() {
