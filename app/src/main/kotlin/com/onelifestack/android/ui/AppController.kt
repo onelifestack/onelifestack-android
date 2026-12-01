@@ -214,31 +214,34 @@ class AppController(
             val d = NewDeviceDriver(api, name, elapsedMs) { st -> _screen.value = Screen.ShowCode(st) }
             newDevice = d
             val joined = d.run() ?: return@io // expired: the screen says so
-            newDevice = null
-            email = joined.accountEmail
-            homeNote = null
-            _screen.value = Screen.Finishing
-            val failed: Exception? = withContext(NonCancellable) {
-                try {
-                    if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail) == CheckResult.MISMATCH) keyMismatch()
-                    null
-                } catch (e: Exception) {
-                    e
-                }
+            // from here to the screen after it, nothing may cancel: the root and the once-only token are in hand
+            withContext(NonCancellable) { finishJoin(joined) }
+        }
+    }
+
+    private suspend fun finishJoin(joined: NewDeviceDriver.Joined) {
+        newDevice = null
+        email = joined.accountEmail
+        homeNote = null
+        _screen.value = Screen.Finishing
+        val failed: Exception? = try {
+            if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail) == CheckResult.MISMATCH) keyMismatch()
+            null
+        } catch (e: Exception) {
+            e
+        }
+        when {
+            failed == null -> _screen.value = home()
+            // wiped (unlinked, set up elsewhere) or the store broke: the usual handling
+            failed is SecretsLost || failed is FlowError && (failed.code == "unlinked" || failed.code == ACCOUNT_CHANGED) -> throw failed
+            // the root and token are kept (the token is minted once): never a cancellable error over them. Resume,
+            // as the next start would: Home, finishing registration and the check in the background (a 401
+            // there asks for the password).
+            runCatching { flows.hasStoredRoot() }.getOrDefault(false) -> {
+                log("join finishes later", failed)
+                _screen.value = start()
             }
-            when {
-                failed == null -> _screen.value = home()
-                // wiped (unlinked, set up elsewhere) or the store broke: the usual handling
-                failed is SecretsLost || failed is FlowError && (failed.code == "unlinked" || failed.code == ACCOUNT_CHANGED) -> throw failed
-                // the root and token are kept (the token is minted once): never a cancellable error over them. Resume,
-                // as the next start would: Home, finishing registration and the check in the background (a 401
-                // there asks for the password).
-                runCatching { flows.hasStoredRoot() }.getOrDefault(false) -> {
-                    log("join finishes later", failed)
-                    _screen.value = start()
-                }
-                else -> throw failed // nothing was kept: show the error with "Start again"
-            }
+            else -> throw failed // nothing was kept: show the error with "Start again"
         }
     }
 

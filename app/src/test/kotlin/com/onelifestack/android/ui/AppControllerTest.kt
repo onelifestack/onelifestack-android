@@ -188,6 +188,53 @@ class AppControllerTest {
         assertEquals(Screen.Home("owner@x.y"), c.screen.value)
     }
 
+    /**
+     * Review follow-up 5 (PR #11): Back, or "use words instead", in the moment between the root arriving and the
+     * Finishing step starting must not cut that step off: the join is stored and the phone lands on Home.
+     */
+    @Test fun backTheMomentTheRootArrivesStillFinishesTheJoin() {
+        for (leave in listOf<(AppController) -> Unit>({ it.back() }, { it.useWordsInstead() })) {
+            val server = FakeServerApi()
+            val secrets = MemorySecrets()
+            runTest {
+                val owner = server.addAccount("owner@x.y")
+                server.sessions["claimer"] = owner.user.id
+                var onDone: () -> Unit = {}
+                val pressing = object : ServerApi by server {
+                    override suspend fun pairPoll(id: String, secret: String) =
+                        server.pairPoll(id, secret).also { if (it.status == "done") onDone() }
+
+                    // a real call suspends (the fake's don't): that is where a cancelled step notices
+                    override suspend fun me(token: String): User {
+                        kotlinx.coroutines.delay(100)
+                        return server.me(token)
+                    }
+                }
+                val c = AppController(
+                    pressing, secrets, "Test phone", { english }, { testScheduler.currentTime }, backgroundScope,
+                    StandardTestDispatcher(testScheduler), flows = AccountFlows(pressing, secrets, "Test phone", { 0 }, { root.copyOf() }),
+                )
+                c.retryStart()
+                runCurrent()
+                onDone = { leave(c) } // the person presses it as the answer comes in
+                c.showCode()
+                runCurrent()
+                val code = ((c.screen.value as Screen.ShowCode).state as NewDeviceDriver.State.ShowCode).code
+                val claimer = ClaimerDriver(server, "claimer")
+                val compare = async { claimer.start(code.replace("-", "")) }
+                advanceTimeBy(10_000)
+                compare.await()
+                c.confirmJoin()
+                claimer.approve(root)
+                advanceTimeBy(10_000)
+                assertArrayEquals(root, secrets.get(Secrets.ROOT))
+                assertNotNull(secrets.getString(Secrets.TOKEN))
+                assertEquals(1, server.devices.size)
+                assertEquals(Screen.Home("owner@x.y"), c.screen.value)
+            }
+        }
+    }
+
     /** Brings the controller (this phone) to the moment the root and token arrived; [api] serves this phone. */
     private suspend fun TestScope.pairedUpToFinishing(c: AppController) {
         server.addAccount("owner@x.y")
