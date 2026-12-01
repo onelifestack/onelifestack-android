@@ -15,6 +15,7 @@ import com.onelifestack.android.usage.ScreenTimeStore
 import com.onelifestack.android.usage.UsageEvent
 import com.onelifestack.android.usage.UsageReader
 import com.onelifestack.android.usage.UsageSource
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,6 +203,39 @@ class SyncRunnerTest {
         assertTrue(relay.sends.none { it.from == a })
         assertNull(other.db.hour(a, "com.a", t("2026-12-01T09:00:00Z")))
         assertNull(other.db.device(a))
+    }
+
+    /**
+     * One round at a time (the app and the job share the runner). Unlike the web, where a second call gets the round
+     * in flight, a second call here waits and then runs its own, so it also sends what changed meanwhile.
+     */
+    @Test fun twoCallsAtOnceRunOneRoundAtATime() = runBlocking {
+        val phone = Phone(a)
+        Phone(b)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var inside = 0
+        var most = 0
+        var lists = 0
+        val t = relay.transportFor(a)
+        phone.transport = object : Transport by t {
+            override suspend fun listDevices(): List<DeviceView> {
+                inside++
+                most = maxOf(most, inside)
+                lists++
+                if (lists == 1) gate.await()
+                return t.listDevices().also { inside-- }
+            }
+        }
+        runBlocking { phone.reader.read() }
+        val first = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.Default) { phone.runner.round() }
+        val second = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.Default) { phone.runner.round() }
+        kotlinx.coroutines.delay(200)
+        assertEquals("the second waits while the first is out", 1, lists)
+        gate.complete(Unit)
+        first.await()
+        second.await()
+        assertEquals(2, lists)
+        assertEquals(1, most)
     }
 
     @Test fun aSignedOutPhoneKeepsEverything() {

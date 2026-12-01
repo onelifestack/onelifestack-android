@@ -119,6 +119,31 @@ class OnboardingFlowTest {
         assertTrue(c.screen.value is Screen.Welcome)
     }
 
+    /**
+     * Unlinked from another device, as the server really does it (API.md: DELETE /api/devices/{id} ends its session,
+     * the token gets 401): the next sync is signed out, signing in again finds the device gone, and everything on the
+     * phone is wiped, back to Welcome.
+     */
+    @Test fun anUnlinkedPhoneIsWipedWhenThePersonSignsInAgain() = runTest {
+        st.access = true
+        var gone = 0
+        val c = controller(onAccountGone = { gone++ })
+        onHomeAfterSkipping(c)
+        val id = secrets.getString(Secrets.DEVICE_ID)!!
+        server.devices.removeAll { it.id == id } // unlinked from the browser
+        server.sessions.remove(secrets.getString(Secrets.TOKEN))
+        st.onSync = { SyncRunner.Outcome.SignedOut }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        assertNotNull(secrets.get(Secrets.ROOT)) // a 401 alone wipes nothing
+        c.signIn(true, "a@b.c", "password")
+        runCurrent()
+        assertEquals(Screen.Welcome("This phone was removed from your account. Sign in again to add it back."), c.screen.value)
+        assertTrue(gone > 0)
+        assertTrue(secrets.values.isEmpty())
+    }
+
     @Test fun aSyncSignedOutAsksForThePasswordAndKeepsTheRoot() = runTest {
         st.access = true
         val c = controller()
