@@ -141,6 +141,10 @@ class NewDeviceDriver(
                 checkDeadline()
                 if (expired || CodeRotation.due(createdAt, elapsedMs(), claimed)) {
                     expired = false
+                    // a server answering 410 at once must not drive a tight create loop
+                    val wait = createdAt + MIN_CREATE_GAP_MS - elapsedMs()
+                    if (wait > 0) delay(wait)
+                    checkDeadline()
                     val next = NewDevicePairing()
                     val c = create(next.pub, created.id to created.secret)
                     machine.cancel()
@@ -228,6 +232,9 @@ class NewDeviceDriver(
     companion object {
         /** A session's cap: a code nobody claims, or a join that never arrives, stops talking to the server. */
         const val SESSION_MS = 10 * 60_000L
+
+        /** New pairings are at least this far apart, whatever the server answers. */
+        const val MIN_CREATE_GAP_MS = 2_000L
     }
 
     /** True once the server has it (an `already_ready` answer means an earlier try arrived). */

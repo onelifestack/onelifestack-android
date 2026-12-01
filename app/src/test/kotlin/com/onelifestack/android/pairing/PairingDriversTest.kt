@@ -204,6 +204,28 @@ class PairingDriversTest {
         joined.cancel()
     }
 
+    /**
+     * Review follow-up 3 (PR #11): a server answering 410 to every poll must not drive a tight create loop; new
+     * pairings are at least 2 s apart. (Without the gap the loop never yields to virtual time; the fake gives up after
+     * 500 creates so the test fails instead of hanging.)
+     */
+    @Test fun aServerThatAlwaysAnswers410GetsAtMostOneNewCodeEveryTwoSeconds() = runTest {
+        var creates = 0
+        val gone = object : com.onelifestack.android.net.ServerApi by server {
+            override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: kotlin.Pair<String, String>?): com.onelifestack.android.net.PairCreated {
+                check(++creates <= 500) { "tight create loop" }
+                return server.pairCreate(newPub, name, replaces)
+            }
+            override suspend fun pairPoll(id: String, secret: String): com.onelifestack.android.net.PairPoll =
+                throw com.onelifestack.android.net.ApiError(410, "expired", "gone")
+        }
+        val nd = NewDeviceDriver(gone, "New phone", { testScheduler.currentTime }) { states += it }
+        val joined = async { runCatching { nd.run() } }
+        advanceTimeBy(60_000)
+        assertTrue("$creates creates in a minute", creates <= 30)
+        joined.cancel()
+    }
+
     @Test fun qrPayloadsRoundTripAndBadOnesAreRefused() {
         val pub = ByteArray(32) { (it * 11).toByte() }
         val qr = PairQr.build("id-1", "ABCD2345", pub)
