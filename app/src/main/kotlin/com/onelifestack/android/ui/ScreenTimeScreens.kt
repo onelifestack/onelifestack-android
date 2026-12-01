@@ -67,7 +67,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         Onboarding.Step.USAGE -> {
             Title("See your screen time")
             Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day and get reminders to take a break.")
-            Body("Android calls this Usage Access. What it counts stays on your devices, encrypted. Nobody else can read it.")
+            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone and isn't sent to anyone. With sync on, only your own devices can read it.")
             Body("On the next screen, find OneLifeStack and turn on usage access. Then come back here.")
             s.note?.let { Error(it) }
             Primary("Open settings") { openUsageAccess(context) }
@@ -79,6 +79,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Title("Reminders")
             Body("OneLifeStack can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
             Body("A reminder uses your own words. It never shows your screen time.")
+            Body("Reminders start in an update coming soon. Allowing notifications now means they can show then.")
             Primary("Allow notifications") {
                 // the step exists from Android 13 only (Onboarding.after); below, nothing to ask
                 if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else model.notificationsAnswered()
@@ -88,7 +89,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         Onboarding.Step.STARTERS -> {
             var picked by rememberSaveable { mutableStateOf(Starters.ALL.filter { it.on }.map { it.id }.toSet().toList()) }
             Title("Pick some reminders")
-            Body("You can change or switch them off later.")
+            Body("They start working in an update coming soon. You can change or switch them off later.")
             Starters.ALL.forEach { r ->
                 val on = r.id in picked
                 Row(
@@ -112,6 +113,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Title("Sync your devices")
             Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted.")
             Body("With sync off, everything stays on this phone, and each device reminds you on its own.")
+            Body("Sync starts in an update coming soon; your choice is kept for it.")
             Primary("Turn sync on") { model.syncChosen(true) }
             Secondary("Keep sync off", onClick = { model.syncChosen(false) })
             Secondary("Turn sync on and add your other devices", onClick = { model.syncChosen(on = true, addDevices = true) })
