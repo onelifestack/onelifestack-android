@@ -46,28 +46,10 @@ class AndroidUsageSource(private val context: Context) : UsageSource {
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            val type = map(e.eventType) ?: continue
+            val type = UsageEventCodes.of(e.eventType) ?: continue
             out += UsageEvent(e.timeStamp, type, e.packageName.orEmpty(), e.className.orEmpty())
         }
         return out
-    }
-
-    private fun map(t: Int): UsageEvent.Type? = when (t) {
-        UsageEvents.Event.ACTIVITY_RESUMED -> UsageEvent.Type.RESUMED // = MOVE_TO_FOREGROUND (1)
-        UsageEvents.Event.ACTIVITY_PAUSED -> UsageEvent.Type.PAUSED // = MOVE_TO_BACKGROUND (2)
-        ACTIVITY_STOPPED -> UsageEvent.Type.PAUSED
-        SCREEN_INTERACTIVE -> UsageEvent.Type.SCREEN_ON
-        SCREEN_NON_INTERACTIVE -> UsageEvent.Type.SCREEN_OFF
-        DEVICE_SHUTDOWN -> UsageEvent.Type.SHUTDOWN
-        else -> null
-    }
-
-    private companion object {
-        // the constants' values, so they read on every API level (added in 28 and 29)
-        const val SCREEN_INTERACTIVE = 15
-        const val SCREEN_NON_INTERACTIVE = 16
-        const val ACTIVITY_STOPPED = 23
-        const val DEVICE_SHUTDOWN = 26
     }
 }
 

@@ -289,6 +289,31 @@ class UsageReaderTest {
         assertEquals(listOf(Triple("com.a", t("2026-12-01T10:00:00Z"), t("2026-12-01T10:10:00Z"))), spans())
     }
 
+    /**
+     * Advisor, after review H1: two screens of the same class (a detail page opening another) report X PAUSED,
+     * X RESUMED, X STOPPED. The class can't tell them apart, so STOPPED is not read at all: an activity leaving the
+     * front always reports PAUSED first.
+     */
+    @Test fun stoppedEventsAreNotReadSoAScreenOfTheSameClassKeepsTheSession() {
+        assertNull(UsageEventCodes.of(23)) // ACTIVITY_STOPPED
+        assertEquals(UsageEvent.Type.RESUMED, UsageEventCodes.of(1))
+        assertEquals(UsageEvent.Type.PAUSED, UsageEventCodes.of(2))
+        assertEquals(UsageEvent.Type.SCREEN_ON, UsageEventCodes.of(15))
+        assertEquals(UsageEvent.Type.SCREEN_OFF, UsageEventCodes.of(16))
+        assertEquals(UsageEvent.Type.SHUTDOWN, UsageEventCodes.of(26))
+        boot = t("2026-12-01T00:00:00Z")
+        val raw = listOf(
+            Triple("2026-12-01T10:00:00Z", 1, "a.Detail"),
+            Triple("2026-12-01T10:00:10Z", 2, "a.Detail"),
+            Triple("2026-12-01T10:00:10.050Z", 1, "a.Detail"), // the next detail page, same class
+            Triple("2026-12-01T10:00:10.400Z", 23, "a.Detail"), // the first one's STOPPED
+            Triple("2026-12-01T10:10:00Z", 2, "a.Detail"),
+        )
+        for ((iso, code, cls) in raw) UsageEventCodes.of(code)?.let { ev(iso, it, "com.a", cls) }
+        readAt("2026-12-01T10:15:00Z")
+        assertEquals(listOf(Triple("com.a", t("2026-12-01T10:00:00Z"), t("2026-12-01T10:10:00Z"))), spans())
+    }
+
     /** Review L6: an app resumed a moment before the screen reports on (no lock screen) still opens a session. */
     @Test fun anAppResumedJustBeforeTheScreenTurnsOnCounts() {
         boot = t("2026-12-01T00:00:00Z")

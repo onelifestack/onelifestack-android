@@ -23,6 +23,20 @@ data class UsageEvent(val time: Long, val type: Type, val pkg: String = "", val 
     }
 }
 
+/** UsageEvents.Event type codes → [UsageEvent.Type] (the values, so they read on every API level). */
+object UsageEventCodes {
+    fun of(code: Int): UsageEvent.Type? = when (code) {
+        1 -> UsageEvent.Type.RESUMED // ACTIVITY_RESUMED = MOVE_TO_FOREGROUND
+        2 -> UsageEvent.Type.PAUSED // ACTIVITY_PAUSED = MOVE_TO_BACKGROUND
+        // ACTIVITY_STOPPED (23) is not read: it comes after the PAUSED of the same screen, often after the next
+        // screen of the same app (even of the same class) resumed, where it would end a session still going
+        15 -> UsageEvent.Type.SCREEN_ON // SCREEN_INTERACTIVE (28+)
+        16 -> UsageEvent.Type.SCREEN_OFF // SCREEN_NON_INTERACTIVE (28+)
+        26 -> UsageEvent.Type.SHUTDOWN // DEVICE_SHUTDOWN (29+)
+        else -> null
+    }
+}
+
 /** Where the events come from: UsageStatsManager on the phone, recorded sequences in the tests. */
 interface UsageSource {
     /** Usage Access is on now. Off, the system may answer reads with nothing at all, which is not "no use". */
