@@ -15,6 +15,8 @@ val allowedPermissions = setOf(
     "android.permission.CAMERA",
     // WAKE_LOCK: WorkManager (phase 3, the 15-minute usage read) holds a wake lock while a job runs.
     "android.permission.WAKE_LOCK",
+    // RECEIVE_BOOT_COMPLETED: WorkManager keeps the periodic usage read scheduled after a restart.
+    "android.permission.RECEIVE_BOOT_COMPLETED",
 )
 
 android {
