@@ -21,6 +21,9 @@ Gradle commands listed below have run.
       wake lock while a job runs; the periodic job survives a restart).
   - **Removed from the merged manifest:** WorkManager's FOREGROUND_SERVICE and its SystemForegroundService
     (`tools:node="remove"`). No foreground service in the MVP; nothing calls `setForeground`.
+  - **Still removed: ACCESS_NETWORK_STATE.** WorkManager declares it, and phase 2's `tools:node="remove"` strips it.
+    The usage job has no network constraint, so it shouldn't need it, but that is unverified on a device. Phase 4's
+    sync jobs, if they use a network constraint, will need it back (your yes).
   - **`<queries>`** for launcher and home-screen apps (not a permission, not QUERY_ALL_PACKAGES), so Home can
     show app names and icons on Android 11+.
 - **Data at rest: SQLCipher (my call, as the plan allows).** The whole Room database is encrypted, with a random
@@ -164,7 +167,7 @@ Each accepted fix that could be tested on the JVM has a regression test seen red
 
 | Finding | Label | Why / fix |
 |---|---|---|
-| H1 a late ACTIVITY_STOPPED of an app's previous screen ended its session (Android 10+): ~10 s counted for 10 min | accepted (456d1ef) | The state keeps the front activity's class; only its own pause counts. Test red first |
+| H1 a late ACTIVITY_STOPPED of an app's previous screen ended its session (Android 10+): ~10 s counted for 10 min | accepted (456d1ef, 2fee2ef) | The state keeps the front activity's class, so only its own pause counts. That still failed for two screens of the **same** class (the advisor found it), so STOPPED is no longer read at all: an activity leaving the front reports PAUSED first. The mapping is pure (`UsageEventCodes`) and pinned. Both tests red first |
 | M2 a grant made while the process was dead went unnoticed (onStart came while Loading) | accepted (a3f95ab) | `start()` checks access when it restores the USAGE step. Test red first |
 | M3 Home showed "0 min" and "0 pickups" under "missing, not zero" | accepted (cf9e59f) | With access off: no total when nothing was counted, earlier time labelled, pickups dropped. Test red first |
 | M4 reminders couldn't be saved for a second account in the same process (closed database kept) | accepted (e9978c2) | The store is looked up on each call. `No-test:` Room on a device |
@@ -178,17 +181,18 @@ Each accepted fix that could be tested on the JVM has a regression test seen red
 | L12 a failed read left Home spinning | accepted (cf9e59f) | Home says the read failed. Test red first |
 | L13 the worker logged its own cancellation as a failure | accepted (e9978c2) | CancellationException is rethrown. `No-test:` WorkManager |
 | (mine, 984786f) Sign in again during onboarding skipped to Home | accepted | The step resumes. Test red first |
+| Advisor (not fixed): with access on but nothing read yet (no device id yet, so `usageUntil` is null), Home shows "0 min", which means "not counted yet", not zero | open, low | Follow-up: show "Counting starts once this phone is set up" while `usageUntil` is null |
 
 The reviewer could not run `loop audit` or `loop lesson list` (refused). It did not read the workspace lessons.
 
-### Checks (this session, after the last code commit 3afadc7)
-- **Passing:** `./gradlew --offline --max-workers=2 --continue testDebugUnitTest lint assembleDebug
+### Checks (this session, after the last code commit 2fee2ef)
+- **Passing:** `./gradlew --offline --max-workers=2 --continue testDebugUnitTest lint lintRelease assembleDebug
   assembleRelease check assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
-  `BUILD SUCCESSFUL in 3m 53s` and no `FAILED` or `What went wrong` line in the log.
-  - **JVM tests:** 226, 0 failures. New suites: UsageReaderTest (25), OnboardingTest (7), OnboardingFlowTest (14).
+  `BUILD SUCCESSFUL in 3m 49s` and no `FAILED` or `What went wrong` line in the log.
+  - **JVM tests:** 227, 0 failures. New suites: UsageReaderTest (26), OnboardingTest (7), OnboardingFlowTest (14).
     Changed: QrImageTest (6), PairingDriversTest (13), AppControllerTest (16), OlsApiTest (17).
-  - **Lint** (`lint`, so debug and release; the report is `lint-results-debug.txt`): 0 errors, 5 warnings, all
-    from before this phase (OldTargetApi, DataExtractionRules, 3× UseKtx in SecretStore). Two new warnings were
+  - **Lint:** `lint-results-debug.txt` and `lint-results-release.txt` each report 0 errors and 5 warnings, all from
+    before this phase (OldTargetApi, DataExtractionRules, 3× UseKtx in SecretStore). Two new warnings were
     answered in 984786f:
     - InlinedApi: the notification request is guarded to Android 13+.
     - StaticFieldLeak: suppressed with the reason, since it holds only the application context.
