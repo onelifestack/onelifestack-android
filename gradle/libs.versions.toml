@@ -20,6 +20,8 @@ orgJson = "20240303"
 [libraries]
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+kotlin-stdlib-jdk8 = { module = "org.jetbrains.kotlin:kotlin-stdlib-jdk8", version = "2.2.10" }
+exifinterface = { module = "androidx.exifinterface:exifinterface", version = "1.4.1" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }

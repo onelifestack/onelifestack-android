@@ -27,7 +27,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        // The server is a build setting (plan 4): the homelab snapshot for debug; release has none until the owner
+        // names the production server.
+        debug { buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"") }
         release {
+            buildConfigField("String", "SERVER_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -37,7 +41,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // The contract vector test runs on the JVM and on devices, so each device's own JCA (AES-GCM, HMAC) and the
     // bundled BouncyCastle are checked against the shared vectors.
     sourceSets {
@@ -76,8 +83,8 @@ dependencies {
     // current versions (the Kotlin 2.x jdk8 artifact is an empty shim).
     constraints {
         implementation(libs.okio)
-        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.2.10")
-        implementation("androidx.exifinterface:exifinterface:1.4.1")
+        implementation(libs.kotlin.stdlib.jdk8)
+        implementation(libs.exifinterface)
     }
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

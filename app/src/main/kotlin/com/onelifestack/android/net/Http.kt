@@ -83,6 +83,7 @@ class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerC
         bearer: String? = null,
         headers: Map<String, String> = emptyMap(),
     ): Reply {
+        if (base.isEmpty()) throw ApiError(0, "no_server", "This build has no server set.")
         val b = Request.Builder().url(base + path).header("Accept", "application/json")
         bearer?.let { b.header("Authorization", "Bearer $it") }
         headers.forEach { (k, v) -> b.header(k, v) }
