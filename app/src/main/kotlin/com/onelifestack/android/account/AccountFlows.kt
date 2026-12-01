@@ -1,0 +1,208 @@
+package com.onelifestack.android.account
+
+import com.onelifestack.android.contract.B64
+import com.onelifestack.android.contract.DeviceKeys
+import com.onelifestack.android.net.ApiError
+import com.onelifestack.android.net.RebindBody
+import com.onelifestack.android.net.ServerApi
+import com.onelifestack.android.net.TokenReply
+import com.onelifestack.android.net.User
+import java.security.SecureRandom
+
+/** A step the person can act on (refused words, another account's sign-in, a device that was unlinked). */
+class FlowError(val code: String, message: String) : Exception(message) {
+    override fun toString() = "FlowError($code)"
+}
+
+/** What the account check write did (web `writeAccountCheck`). */
+enum class CheckResult { WRITTEN, PRESENT, MISMATCH }
+
+/**
+ * Sign-up, sign-in and device registration over [ServerApi] and [Secrets]. Pure Kotlin so the JVM tests drive it
+ * with fakes. Everything this phone must keep is written before the server is told about it (keys before
+ * `POST /api/devices`, the root and token before anything else is called with them).
+ */
+class AccountFlows(
+    private val api: ServerApi,
+    private val secrets: Secrets,
+    private val deviceName: String,
+    private val localNowMs: () -> Long = System::currentTimeMillis,
+    private val newRoot: () -> ByteArray = { ByteArray(16).also { SecureRandom().nextBytes(it) } },
+    private val newKeys: () -> DeviceKeys = DeviceKeys::generate,
+) {
+    /** A new account before its words were checked; nothing is stored yet. */
+    class NewAccount(val token: String, val user: User, val root: ByteArray) {
+        override fun toString() = "NewAccount(${user.id})"
+    }
+
+    /** Signed in with the password; the words still decide whether this phone may keep a root. */
+    class PasswordSignIn(val reply: TokenReply, val otherDevices: Int, val check: ServerCheck) {
+        override fun toString() = "PasswordSignIn(${reply.user.id})"
+    }
+
+    // ---- Create account ------------------------------------------------------------------------------------------
+
+    /** `POST /register`, then `/token`. The root is made here and shown as words; nothing is stored until [finish]. */
+    suspend fun createAccount(email: String, password: String, displayName: String, invite: String?): NewAccount {
+        api.register(email.trim(), password, displayName.trim(), invite)
+        val t = api.token(email.trim(), password, deviceName)
+        return NewAccount(t.token, t.user, newRoot())
+    }
+
+    /** After the three words were checked: keep the root, register the device, write the account check. */
+    suspend fun finish(acc: NewAccount): CheckResult {
+        keep(acc.root, acc.token, acc.user)
+        ensureRegistered(acc.token, acc.user.id)
+        return writeCheck(acc.token, acc.root)
+    }
+
+    // ---- Sign in with email and words -----------------------------------------------------------------------------
+
+    /** Reads the devices and the check before this phone registers, so it never counts itself. */
+    suspend fun signIn(email: String, password: String): PasswordSignIn {
+        val t = api.token(email.trim(), password, deviceName)
+        return try {
+            PasswordSignIn(t, api.listDevices(t.token).size, api.getCheck(t.token))
+        } catch (e: Exception) {
+            quietlyEnd(t.token)
+            throw e
+        }
+    }
+
+    /**
+     * Typed words, under the owner's rule R-P3-6 ([WordsRule]). Refused words throw [FlowError] (`bad_words` or
+     * `no_account_check`) and store nothing; the sign-in stays open for another try ([abandon] ends it).
+     */
+    suspend fun acceptWords(s: PasswordSignIn, words: String, list: WordList): CheckResult? {
+        val root = try {
+            list.toRoot(words)
+        } catch (e: BadWords) {
+            throw FlowError(WordsRule.BAD_WORDS, "Those words aren't right. Check each word and try again.")
+        }
+        return when (val d = WordsRule.decide(root, s.otherDevices, s.check)) {
+            is WordsRule.Decision.Refused -> throw FlowError(
+                d.code,
+                if (d.code == WordsRule.NO_ACCOUNT_CHECK) {
+                    "Your words can't be checked yet. Use another device instead."
+                } else {
+                    "These words belong to another account, or a word is wrong."
+                },
+            )
+            WordsRule.Decision.FirstDevice -> {
+                keep(root, s.reply.token, s.reply.user)
+                ensureRegistered(s.reply.token, s.reply.user.id)
+                writeCheck(s.reply.token, root)
+            }
+            WordsRule.Decision.Verified -> {
+                keep(root, s.reply.token, s.reply.user)
+                ensureRegistered(s.reply.token, s.reply.user.id)
+                null
+            }
+        }
+    }
+
+    /** The person left the words step: end the sign-in the password opened. */
+    suspend fun abandon(s: PasswordSignIn) = quietlyEnd(s.reply.token)
+
+    /** The sign-in ended (401) but the root and device are kept: sign in with the password and re-bind. */
+    suspend fun signInAgain(email: String, password: String) {
+        val stored = StoredAccount.load(secrets) ?: throw FlowError("no_account", "Nothing to sign back in to.")
+        val t = api.token(email.trim(), password, deviceName)
+        if (stored.userId != null && stored.userId != t.user.id) {
+            quietlyEnd(t.token)
+            throw FlowError("other_account", "That's a different account from the one on this phone.")
+        }
+        secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
+        ensureRegistered(t.token, t.user.id)
+    }
+
+    // ---- Joined by pairing ------------------------------------------------------------------------------------------
+
+    /** The root and token the claimer sent: trusted (it came from a device of the account), so it may write the check. */
+    suspend fun joinedByPairing(root: ByteArray, token: String, email: String): CheckResult {
+        val user = api.me(token)
+        keep(root, token, user.copy(email = user.email.ifEmpty { email }))
+        ensureRegistered(token, user.id)
+        return writeCheck(token, root)
+    }
+
+    // ---- Device registration ----------------------------------------------------------------------------------------
+
+    /**
+     * Registers this phone for the sign-in, or moves its existing device to it (re-bind). A device the account no
+     * longer lists was unlinked: everything is wiped ([FlowError] `unlinked`) and the app goes back to Welcome.
+     */
+    suspend fun ensureRegistered(token: String, userId: String): String {
+        val deviceId = secrets.getString(Secrets.DEVICE_ID)
+        val box = secrets.get(Secrets.BOX_SEED)
+        val sign = secrets.get(Secrets.SIGN_SEED)
+        val keys = if (box != null && sign != null) DeviceKeys.fromSeeds(box, sign) else null
+        if (deviceId != null && keys != null) {
+            val mine = api.listDevices(token).find { it.id == deviceId } ?: unlinked()
+            if (!mine.current) rebind(token, userId, deviceId, keys)
+            return deviceId
+        }
+        val k = keys ?: newKeys().also {
+            secrets.putAll(mapOf(Secrets.BOX_SEED to it.boxPriv, Secrets.SIGN_SEED to it.signPriv))
+        }
+        val view = try {
+            api.registerDevice(token, deviceName, k.boxPub, k.signPub, null)
+        } catch (e: ApiError) {
+            if (e.status != 409 || e.code != "already_registered") throw e
+            // a run cut off after the server registered our keys: adopt that device, but only if the keys are ours
+            api.listDevices(token).find { it.current && it.boxPub == B64.encode(k.boxPub) }
+                ?: throw FlowError("device_mismatch", "This sign-in already belongs to another device.")
+        }
+        secrets.putAll(mapOf(Secrets.DEVICE_ID to view.id.encodeToByteArray()))
+        return view.id
+    }
+
+    private suspend fun rebind(token: String, userId: String, deviceId: String, keys: DeviceKeys) {
+        val last = secrets.getString(Secrets.LAST_REBIND_AT)?.toLongOrNull() ?: 0
+        val at = maxOf(api.serverNowMs() ?: localNowMs(), last + 1)
+        secrets.putAll(mapOf(Secrets.LAST_REBIND_AT to at.toString().encodeToByteArray()))
+        try {
+            api.registerDevice(token, deviceName, keys.boxPub, keys.signPub, RebindBody(deviceId, at, Rebind.proof(keys.signPriv, userId, deviceId, at)))
+        } catch (e: ApiError) {
+            if (e.status == 404) unlinked()
+            throw e
+        }
+    }
+
+    private fun unlinked(): Nothing {
+        secrets.clear()
+        throw FlowError("unlinked", "This phone was removed from your account. Sign in again to add it back.")
+    }
+
+    // ---- Account check ------------------------------------------------------------------------------------------------
+
+    /** Only for a trusted root (first device, pairing, a new account). Words that were merely verified never write. */
+    suspend fun writeCheck(token: String, root: ByteArray): CheckResult {
+        var existing = api.getCheck(token)
+        if (existing == ServerCheck.None) {
+            if (api.putCheck(token, AccountCheck.seal(root))) return CheckResult.WRITTEN
+            existing = api.getCheck(token) // another device wrote it first
+            if (existing == ServerCheck.None) return CheckResult.PRESENT
+        }
+        return if (AccountCheck.opens(root, existing as ServerCheck.Blob)) CheckResult.PRESENT else CheckResult.MISMATCH
+    }
+
+    private fun keep(root: ByteArray, token: String, user: User) {
+        secrets.putAll(
+            mapOf(
+                Secrets.ROOT to root,
+                Secrets.TOKEN to token.encodeToByteArray(),
+                Secrets.USER_ID to user.id.encodeToByteArray(),
+                Secrets.EMAIL to user.email.encodeToByteArray(),
+            ),
+        )
+    }
+
+    private suspend fun quietlyEnd(token: String) {
+        try {
+            api.endSession(token)
+        } catch (e: ApiError) {
+            // best effort: the token is dropped either way
+        }
+    }
+}
