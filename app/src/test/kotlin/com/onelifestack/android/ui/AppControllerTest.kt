@@ -235,6 +235,60 @@ class AppControllerTest {
         }
     }
 
+    /**
+     * Review follow-up 2 (PR #13): while the join is being stored (a call inside it suspends), Back and every other
+     * way off the screen leave Finishing alone, nothing cancels the step, and the root is stored exactly once. Red
+     * with `withContext(NonCancellable)` removed from [AppController.showCode] (the cancelled step never ends).
+     */
+    @Test fun nothingLeavesFinishingEarlyAndTheRootIsStoredOnce() = runTest {
+        val owner = server.addAccount("owner@x.y")
+        server.sessions["claimer"] = owner.user.id
+        val gate = CompletableDeferred<Unit>()
+        var joins = 0
+        val suspending = object : ServerApi by server {
+            override suspend fun me(token: String): User { // inside joinedByPairing, after the root is kept
+                joins++
+                gate.await()
+                return server.me(token)
+            }
+        }
+        var rootWrites = 0 // one join writes it twice: kept with the token first, then with the user
+        val counting = object : Secrets by secrets {
+            override fun putAll(values: Map<String, ByteArray>) {
+                if (Secrets.ROOT in values) rootWrites++
+                secrets.putAll(values)
+            }
+        }
+        val c = AppController(
+            suspending, counting, "Test phone", { english }, { testScheduler.currentTime }, backgroundScope,
+            StandardTestDispatcher(testScheduler), flows = AccountFlows(suspending, counting, "Test phone", { 0 }, { root.copyOf() }),
+        )
+        c.retryStart()
+        runCurrent()
+        c.showCode()
+        runCurrent()
+        val claimer = ClaimerDriver(server, "claimer")
+        val compare = async { claimer.start(c.shownCode().code.replace("-", "")) }
+        advanceTimeBy(10_000)
+        compare.await()
+        c.confirmJoin()
+        claimer.approve(root)
+        advanceTimeBy(5_000)
+        assertEquals(Screen.Finishing, c.screen.value)
+        for (leave in listOf<(AppController) -> Unit>({ it.back() }, { it.useWordsInstead() }, { it.goTypeCode() }, { it.goSignIn() }, { it.showCode() }, { it.clear() })) {
+            leave(c)
+            runCurrent()
+            assertEquals(Screen.Finishing, c.screen.value)
+        }
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(Screen.Home("owner@x.y"), c.screen.value)
+        assertEquals("one join", 1, joins)
+        assertEquals(2, rootWrites)
+        assertEquals(1, server.devices.size)
+        assertArrayEquals(root, secrets.get(Secrets.ROOT))
+    }
+
     /** Brings the controller (this phone) to the moment the root and token arrived; [api] serves this phone. */
     private suspend fun TestScope.pairedUpToFinishing(c: AppController) {
         server.addAccount("owner@x.y")

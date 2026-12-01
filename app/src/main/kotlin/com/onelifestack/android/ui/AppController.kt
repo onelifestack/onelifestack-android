@@ -296,11 +296,14 @@ class AppController(
         }
     }
 
-    fun goCreate() { _screen.value = Screen.Create() }
-    fun goSignIn() { _screen.value = Screen.SignIn(again = false) }
-    fun goDevices() { _screen.value = Screen.Devices(); loadDevices() }
-    fun goTypeCode() { cancelJobs(); _screen.value = Screen.TypeCode() }
-    fun goScan() { _screen.value = Screen.Scan() }
+    /** A join is being stored: nothing may leave its screen or cancel it (a stale tap from the screen before). */
+    private fun finishing() = _screen.value == Screen.Finishing
+
+    fun goCreate() { if (!finishing()) _screen.value = Screen.Create() }
+    fun goSignIn() { if (!finishing()) _screen.value = Screen.SignIn(again = false) }
+    fun goDevices() { if (finishing()) return; _screen.value = Screen.Devices(); loadDevices() }
+    fun goTypeCode() { if (finishing()) return; cancelJobs(); _screen.value = Screen.TypeCode() }
+    fun goScan() { if (!finishing()) _screen.value = Screen.Scan() }
 
     /** From "Sign in again": drop this phone's copy of the old account (its data stays on the account's other devices). */
     fun forgetAccount() {
@@ -435,6 +438,7 @@ class AppController(
     }
 
     fun useWordsInstead() {
+        if (finishing()) return
         cancelJobs()
         _screen.value = Screen.SignIn(again = false)
     }
