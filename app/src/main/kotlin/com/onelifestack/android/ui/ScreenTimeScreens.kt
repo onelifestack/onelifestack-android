@@ -34,7 +34,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import com.onelifestack.android.usage.ScreenTimeService
@@ -186,8 +188,11 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         val px = with(LocalDensity.current) { 32.dp.roundToPx() }
-                        val icon = remember(a.appId) { ScreenTimeService.get(context).appInfo.icon(a.appId, px)?.asImageBitmap() }
-                        if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+                        // PackageManager and drawing the icon are slow: off the main thread
+                        val icon by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.appId) {
+                            value = withContext(Dispatchers.IO) { ScreenTimeService.get(context).appInfo.icon(a.appId, px)?.asImageBitmap() }
+                        }
+                        icon?.let { Image(it, contentDescription = null, modifier = Modifier.size(32.dp)) }
                         Column(Modifier.weight(1f)) {
                             Text(a.name, style = MaterialTheme.typography.titleMedium)
                             Text(a.category, style = MaterialTheme.typography.bodySmall)

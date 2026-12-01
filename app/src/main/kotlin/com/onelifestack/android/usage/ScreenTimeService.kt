@@ -88,6 +88,8 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result = try {
         ScreenTimeService.get(applicationContext).read()
         Result.success()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e // WorkManager stopped the job: not a failure (the transaction rolls back)
     } catch (e: Exception) { // the next period tries again; never retry-storm
         Log.w("OneLifeStack", "usage read failed", e)
         Result.success()

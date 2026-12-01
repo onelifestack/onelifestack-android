@@ -26,11 +26,14 @@ import java.util.concurrent.TimeUnit
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val secrets = SecretStore(app)
 
-    /** The local reminders, in the encrypted database, opened only when onboarding stores the starters. */
+    /**
+     * The local reminders, in the encrypted database, opened only when onboarding stores the starters. Looked up on
+     * every call, never kept: after an account leaves, the database is a new one.
+     */
     private val reminders = object : ReminderStore {
-        private val store by lazy { RoomReminderStore(LocalDb.get(app, secrets)) }
-        override fun put(reminders: List<Reminder>) = store.put(reminders)
-        override fun all() = store.all()
+        private fun store() = RoomReminderStore(LocalDb.get(app, secrets))
+        override fun put(reminders: List<Reminder>) = store().put(reminders)
+        override fun all() = store().all()
     }
 
     val screenTime = ScreenTimeService.get(app)
