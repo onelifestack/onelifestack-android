@@ -6,6 +6,9 @@
     <!-- Devices → Scan a code, asked for at that moment only. Phones without a camera can type the code. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Screen time (plan 4 phase 3): Usage Access, turned on by the person in system settings after a reason
+         screen. A special access, not a runtime grant, hence ProtectedPermissions. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- No foreground service in the MVP (plan 4): WorkManager's foreground service and its permission are removed;
          nothing calls setForeground. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />

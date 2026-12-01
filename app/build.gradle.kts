@@ -18,6 +18,8 @@ val allowedPermissions = setOf(
     "android.permission.WAKE_LOCK",
     // RECEIVE_BOOT_COMPLETED: WorkManager keeps the periodic usage read scheduled after a restart.
     "android.permission.RECEIVE_BOOT_COMPLETED",
+    // PACKAGE_USAGE_STATS: Usage Access, granted by the person in system settings after a plain reason screen.
+    "android.permission.PACKAGE_USAGE_STATS",
 )
 
 android {
