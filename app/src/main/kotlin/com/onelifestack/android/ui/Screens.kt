@@ -51,7 +51,7 @@ import com.onelifestack.android.pairing.QrImage
 
 /** Functional first (plan 4: polish later). Buttons are at least 48 dp tall; every screen scrolls for large fonts. */
 @Composable
-fun AppScreens(model: AppModel, screen: Screen) {
+fun AppScreens(model: AppController, screen: Screen) {
     // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
     BackHandler(enabled = Nav.back(screen, "") != Nav.Back.Exit) { model.back() }
     SecureWhile(screen.secret)
@@ -136,7 +136,7 @@ fun AppScreens(model: AppModel, screen: Screen) {
 }
 
 @Composable
-private fun CreateForm(model: AppModel, s: Screen.Create) = Page {
+private fun CreateForm(model: AppController, s: Screen.Create) = Page {
     var email by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -156,7 +156,7 @@ private fun CreateForm(model: AppModel, s: Screen.Create) = Page {
 }
 
 @Composable
-private fun QuizForm(model: AppModel, s: Screen.Quiz) = Page {
+private fun QuizForm(model: AppController, s: Screen.Quiz) = Page {
     val answers = remember(s.quiz) { s.quiz.positions.map { mutableStateOf("") } }
     Title("Check three words")
     Body("Type these words from your list, to be sure they were written down right.")
@@ -172,7 +172,7 @@ private fun QuizForm(model: AppModel, s: Screen.Quiz) = Page {
 }
 
 @Composable
-private fun SignInForm(model: AppModel, s: Screen.SignIn) = Page {
+private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
     var email by rememberSaveable(s.email) { mutableStateOf(s.email) }
     var password by remember { mutableStateOf("") }
     Title(if (s.again) "Sign in again" else "Sign in with email")
@@ -201,7 +201,7 @@ private fun SignInForm(model: AppModel, s: Screen.SignIn) = Page {
 }
 
 @Composable
-private fun WordsForm(model: AppModel, s: Screen.EnterWords) = Page {
+private fun WordsForm(model: AppController, s: Screen.EnterWords) = Page {
     var typed by remember { mutableStateOf("") }
     Title("Your recovery words")
     Body("Type your 12 words, in order, with spaces between them.")
@@ -223,7 +223,7 @@ private fun WordsForm(model: AppModel, s: Screen.EnterWords) = Page {
 }
 
 @Composable
-private fun ShowCode(model: AppModel, s: Screen.ShowCode) = Page {
+private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
     when (val st = s.state) {
         NewDeviceDriver.State.Starting -> {
             Title("Sign in with another device")
@@ -259,7 +259,7 @@ private fun ShowCode(model: AppModel, s: Screen.ShowCode) = Page {
 }
 
 @Composable
-private fun TypeCodeForm(model: AppModel, s: Screen.TypeCode) = Page {
+private fun TypeCodeForm(model: AppController, s: Screen.TypeCode) = Page {
     var code by rememberSaveable { mutableStateOf("") }
     Title("Type a code")
     Body("Type the code shown on the new device.")

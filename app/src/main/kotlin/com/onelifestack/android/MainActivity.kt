@@ -20,7 +20,8 @@ import com.onelifestack.android.ui.AppScreens
 import com.onelifestack.android.ui.Screen
 
 class MainActivity : ComponentActivity() {
-    private val model: AppModel by viewModels()
+    private val vm: AppModel by viewModels()
+    private val model get() = vm.controller
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The sprout stays up until the stored sign-in has been read (Keystore, off the main thread).
