@@ -67,7 +67,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
         Onboarding.Step.USAGE -> {
             Title("See your screen time")
             Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day.")
-            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone. If you turn sync on, it goes to your other devices end-to-end encrypted: the server passes it on but can't read it.")
+            Body("Android calls this Usage Access. What it counts is kept encrypted on this phone. Sync comes in a later update.")
             Body("On the next screen, find OneLifeStack and turn on usage access. Then come back here.")
             s.note?.let { Error(it) }
             Primary("Open settings") { openUsageAccess(context) }
@@ -209,6 +209,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             }
         }
     }
+    Body("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; nothing is lost, it catches up.")
     Body("Signed in as ${s.email}.")
     Primary("Devices", onClick = model::goDevices)
 }
