@@ -88,6 +88,13 @@ object RecoveryFile {
     const val MAX_BYTES = 16 * 1024
     const val MIME = "text/plain"
 
+    /**
+     * What the "Open recovery file" picker offers: a file kept in a cloud folder may come back as
+     * `application/octet-stream` or with no type at all, so any file may be picked; [codeFrom] refuses what isn't one
+     * (over 16 KB, not text, no code). A new array each time (arrays are mutable).
+     */
+    val PICK_TYPES: Array<String> get() = arrayOf(MIME, "application/octet-stream", "*/*")
+
     /** Letters and digits between separators; up to this many other characters may sit between a code's groups. */
     private const val MAX_GAP = 3
     private val PIECE = Regex("[0-9A-Za-z]+")

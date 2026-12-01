@@ -235,7 +235,7 @@ private fun ConfirmRecoveryForm(model: AppController, s: Screen.ConfirmRecovery)
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
         Primary("Check", enabled = typed.isNotBlank()) { model.confirmTyped(s, typed) }
-        Secondary("Open recovery file") { open.launch(arrayOf(RecoveryFile.MIME)) }
+        Secondary("Open recovery file") { open.launch(RecoveryFile.PICK_TYPES) }
         BackButton(model)
     }
 }
@@ -288,7 +288,7 @@ private fun EnterRecoveryForm(model: AppController, s: Screen.EnterRecovery) = P
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
         Primary("Continue", enabled = typed.isNotBlank()) { model.enterCode(s, typed) }
-        Secondary("Open recovery file") { open.launch(arrayOf(RecoveryFile.MIME)) }
+        Secondary("Open recovery file") { open.launch(RecoveryFile.PICK_TYPES) }
         Secondary("Use another device instead") { model.back(); model.showCode() }
         BackButton(model)
     }
