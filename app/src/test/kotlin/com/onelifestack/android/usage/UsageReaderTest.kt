@@ -368,6 +368,24 @@ class UsageReaderTest {
         assertEquals(600, store.secondsOf("com.a"))
     }
 
+    /** Review L11: an app stored under its package name gets its label once the phone can show it. */
+    @Test fun aPackageNameStoredForLackOfALabelIsReplacedLater() {
+        boot = t("2026-12-01T00:00:00Z")
+        var label: String? = null
+        val r2 = UsageReader(source, store, { device }, { now }, { boot }, { zone }, { label }, { setOf(launcher) })
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.b")
+        ev("2026-12-01T10:10:00Z", PAUSED, "com.b")
+        now = t("2026-12-01T10:15:00Z")
+        runBlocking { r2.read() }
+        assertEquals("com.b", store.appRows["com.b"]!!.name)
+        label = "Bee"
+        ev("2026-12-01T11:00:00Z", RESUMED, "com.b")
+        ev("2026-12-01T11:10:00Z", PAUSED, "com.b")
+        now = t("2026-12-01T11:15:00Z")
+        runBlocking { r2.read() }
+        assertEquals(AppMeta("com.b", "Bee", "Other"), store.appRows["com.b"])
+    }
+
     // ---- the pure pieces ----
 
     @Test fun hourPiecesAddUpExactlyAndAnHourNeverPasses3600() {

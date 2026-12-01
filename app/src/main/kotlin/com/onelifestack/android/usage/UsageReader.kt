@@ -17,7 +17,7 @@ class Batch(
     val hours: Map<Triple<String, String, Long>, Int>,
     /** Pickups to add, by local day `YYYY-MM-DD`. */
     val pickups: Map<String, Int>,
-    /** Apps seen for the first time. */
+    /** Apps seen for the first time, or a better label for one stored under its package name: stored as given. */
     val apps: List<AppMeta>,
     val state: TrackerState,
     /** Sessions that ended before this are dropped (their hours stay): 30 days (spec 5.3). */
@@ -123,9 +123,16 @@ class UsageReader(
                 SessionRow("$id|${s.appId}|${s.start}", id, s.appId, s.start, s.end)
             }
             val pickups = if (source.screenEvents) out.screenOns.groupingBy { zones.dayOf(it).toString() }.eachCount() else emptyMap()
+            // new apps, and apps stored under their package name for lack of a label that the phone now shows
             val newApps = (out.closed.map { it.appId } + listOfNotNull(out.state.front)).distinct()
-                .filter { it !in known }
-                .map { AppMeta(it, appName(it) ?: it, Categories.of(it)) }
+                .mapNotNull { id ->
+                    val k = known[id]
+                    when {
+                        k == null -> AppMeta(id, appName(id) ?: id, Categories.of(id))
+                        k.name == id -> appName(id)?.let { k.copy(name = it) }
+                        else -> null
+                    }
+                }
             val keepFrom = now - KEEP_SESSIONS_MS
             val next = out.state.copy(
                 version = (stored?.version ?: 0) + 1,

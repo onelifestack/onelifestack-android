@@ -22,7 +22,7 @@ class MemoryUsageStore : UsageStore {
         for (s in batch.sessions) sessionRows.putIfAbsent(s.id, s)
         for ((k, v) in batch.hours) hours[k] = minOf(3600, (hours[k] ?: 0) + v)
         for ((d, n) in batch.pickups) pickupRows[d] = (pickupRows[d] ?: 0) + n
-        for (a in batch.apps) appRows.putIfAbsent(a.appId, a)
+        for (a in batch.apps) appRows[a.appId] = a
         sessionRows.values.removeAll { it.end < batch.dropSessionsBefore }
         st = batch.state
         return true

@@ -84,7 +84,7 @@ interface UsageDao {
     @Query("select count from st_pickups where day = :day") fun pickups(day: String): Int?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putPickups(p: PickupEntity)
     @Query("select * from st_app") fun apps(): List<AppEntity>
-    @Insert(onConflict = OnConflictStrategy.IGNORE) fun addApps(a: List<AppEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putApps(a: List<AppEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putReminders(r: List<ReminderEntity>)
     @Query("select * from st_reminder order by id") fun reminders(): List<ReminderEntity>
 }
@@ -147,7 +147,7 @@ class RoomUsageStore(private val db: LocalDb) : UsageStore {
             dao.putHour(UsageHourEntity(d, a, h, minOf(3600, (dao.hour(d, a, h) ?: 0) + s)))
         }
         for ((day, n) in batch.pickups) dao.putPickups(PickupEntity(day, (dao.pickups(day) ?: 0) + n))
-        dao.addApps(batch.apps.map { AppEntity(it.appId, it.name, it.category) })
+        dao.putApps(batch.apps.map { AppEntity(it.appId, it.name, it.category) })
         dao.dropSessions(batch.dropSessionsBefore)
         dao.putTracker(batch.state.toEntity())
         true
