@@ -196,10 +196,7 @@ private fun ShowRecoveryCode(model: AppController, s: Screen.ShowRecovery) = Pag
     Title("Your recovery code")
     Body("This code is the only way back into your data if you lose all your devices. Save it as a file or write it down, and keep it somewhere safe. We can't recover it for you.")
     CodeGroups(s.code)
-    Secondary("Copy") {
-        copySensitive(context, "Recovery code", s.code)
-        note = "Copied. Paste it somewhere safe, then clear your clipboard."
-    }
+    Secondary("Copy") { note = copyCode(context, s.code) }
     Secondary("Save recovery file") { save.launch(RecoveryFile.name(s.code)) }
     note?.let { Body(it) }
     Primary(if (s.confirmed) "Continue" else "I've saved my code") { model.recoveryKept(s) }
@@ -318,6 +315,37 @@ internal fun copySensitive(context: Context, label: String, text: String) {
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
     }
     cm.setPrimaryClip(clip)
+}
+
+/** Copies the recovery code (marked sensitive) and clears it from the clipboard 60 s later; returns the note. */
+internal fun copyCode(context: Context, code: String): String {
+    copySensitive(context, "Recovery code", code)
+    CodeClipboard.guard(context).copied(code)
+    return ClipboardGuard.note(Build.VERSION.SDK_INT)
+}
+
+/** One guard per process: the 60 seconds run on when the screen is left. */
+private object CodeClipboard {
+    @Volatile private var guard: ClipboardGuard? = null
+
+    fun guard(context: Context): ClipboardGuard = guard ?: synchronized(this) {
+        guard ?: ClipboardGuard(
+            AndroidClip(context.applicationContext),
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main),
+        ).also { guard = it }
+    }
+}
+
+private class AndroidClip(private val app: Context) : ClipboardGuard.Clip {
+    private val cm get() = app.getSystemService(ClipboardManager::class.java)
+
+    // null when the app is in the background (Android 10+ hides the clipboard then): nothing is cleared
+    override fun text(): String? = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+
+    override fun clear() {
+        val c = cm ?: return
+        if (Build.VERSION.SDK_INT >= 28) c.clearPrimaryClip() else c.setPrimaryClip(ClipData.newPlainText("", ""))
+    }
 }
 
 @Composable
