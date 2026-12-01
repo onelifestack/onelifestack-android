@@ -1,48 +1,36 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+**Supersedes #9.** Branch feat/issue-10 holds PR #9 (feat/account-screens, merged in unchanged at 38a3b9d) plus
+the phase 2c fixes below. #9 can be closed once this one merges.
+
 **Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session, as in the
-three before), and there has been no device smoke pass and no emulator run. Only the Gradle commands listed below
+four before), and there has been no device smoke pass and no emulator run. Only the Gradle commands listed below
 have run.
 
 ## Waiting for the owner
-- **Plan 4 phase 2b (branch feat/account-screens, 2026-12-01) needs your yes on these:**
+- **Plan 4 phase 2b/2c needs your yes on these:**
   - **Permissions, in their own commit (368c756):** INTERNET (the app now syncs with the account's server; the
     owner's brief asked for it) and CAMERA (Devices → Scan a code, asked for only on that screen;
     `uses-feature camera.any required=false`, so phones without a camera type the code). You can drop the commit.
-  - **New dependencies (e013736):** OkHttp 4.12.0, kotlinx-coroutines 1.10.2, core-splashscreen 1.0.1, CameraX
-    1.5.1, ML Kit barcode-scanning 17.3.0 (bundled model), lifecycle-viewmodel/runtime-compose 2.9.4, and **ZXing
-    core 3.5.3, which the brief did not name**: it draws the QR. Test-only: coroutines-test, org.json 20240303.
-    The versions are the ones already in the local Gradle cache. This session's Gradle cannot reach Maven (TLS
-    handshake refused, PKIX), so `--offline` is used. CameraX 1.5.1 asks for exifinterface 1.3.2, which isn't
-    cached, so it is lifted to 1.4.1. okio is lifted to 3.16.0 and kotlin-stdlib-jdk8 to 2.2.10: OkHttp 4.12 asks
-    for Kotlin 1.8/1.9 artifacts that aren't cached. All of this is in `constraints {}`.
-  - **ML Kit telemetry: please decide.** The merged manifest now has Google's `datatransport` (the CCT/Firelog
-    backend, `JobInfoSchedulerService`, `AlarmManagerSchedulerBroadcastReceiver`), which ML Kit uses to send usage
-    logs to Google. CLAUDE.md says no analytics without you.
-    - **Also unverified:** `ACCESS_NETWORK_STATE` stays removed. On Android 14+ a JobScheduler job with a network
-      constraint may then throw on the first scan (a reviewer concern, not seen on a device).
-    - **Options:**
-      - decode with ZXing instead of ML Kit (no Play code, no telemetry; ZXing is already here for drawing);
-      - keep ML Kit and allow `ACCESS_NETWORK_STATE`;
-      - keep ML Kit and strip the datatransport components with `tools:node="remove"`. That needs a device test.
-    
-    I left ML Kit as briefed and changed neither.
+  - **Dependencies (e013736, changed in a541be5):** OkHttp 4.12.0, kotlinx-coroutines 1.10.2, core-splashscreen
+    1.0.1, CameraX 1.5.1, lifecycle-viewmodel/runtime-compose 2.9.4, ZXing core 3.5.3 (draws **and now reads**
+    the QR). **ML Kit is gone** (ruling 1, phase 2c). Test-only: coroutines-test, org.json 20240303.
+    - **Offline build:** the versions are the ones already in the local Gradle cache. This session's Gradle cannot
+      reach Maven (TLS handshake refused, PKIX), so `--offline` is used.
+    - **Lifted versions, all in `constraints {}`:**
+      - CameraX asks for exifinterface 1.3.2, which isn't cached: lifted to 1.4.1.
+      - OkHttp 4.12 asks for Kotlin 1.8/1.9 artifacts that aren't cached: okio lifted to 3.16.0 and
+        kotlin-stdlib-jdk8 to 2.2.10.
+      - **New in 2c:** with ML Kit gone, CameraX's camera-view asks for appcompat 1.1.0 and fragment 1.1.0, which
+        aren't cached. They are lifted to appcompat 1.6.1 and fragment 1.3.6, the versions ML Kit used to pull in,
+        so the runtime classpath is unchanged for them. No new library.
   - **Debug server URL:** `https://homelab.tail38d2ad.ts.net:8445` is a `buildConfigField` for debug, as plan 4
     says. Release has `""` and every call answers "This build has no server set". A reviewer flagged that a
     personal hostname is now in the repo. Kept, because the plan names it.
-- **Typed words on an empty account: please confirm.** Your brief lists the first device (no devices, no check) as
-  a trusted root that writes the check, and the code does that. But the vendored `web-vault/accountCheck.ts`
-  (lines 77, 91–94) says a typed-words root "may only ever match a check, never write the first one". The
-  `rootTrust.ts` it imports isn't vendored, and the local web checkout doesn't have it.
-  - **What the app does:** on an empty account, Enter words offers both typing words and "I don't have words yet:
-    make new ones".
-  - **Safeguard:** either way, the check and the device list are re-read just before the check is written.
-  - **If the web's stricter reading is right,** drop the typed path for empty accounts (`WordsRule.FirstDevice`).
-- **The vendored README is out of date on typed words.** The code follows your ruling R-P3-6 (`WordsRule`):
-  - an account with devices but no check refuses the words ("Your words can't be checked yet. Use another device
-    instead.");
-  - the old test "accepted when no check" was replaced by the R-P3-6 tests.
+- **The vendored README is out of date on typed words.** The code follows ruling R-P3-6 as tightened in phase 2c
+  (`WordsRule`): typed words are kept only when they open the account check. With no check they are refused
+  ("Your words can't be checked yet. Use another device instead."), empty account or not.
   
   `AccountCheck.acceptsRoot` is now `AccountCheck.opens` and takes only a blob, so "no check" can't be mistaken
   for "accepted".
@@ -52,6 +40,170 @@ have run.
   - BouncyCastle 1.81 needs your OK.
   - Commit c055818 (allowlist rename) needs your yes.
   - docs/PLAN.md is still the empty template.
+
+## Plan 4, phase 2c: PR #9 review fixes, ZXing decode, words rule (feat/issue-10, 2026-12-01)
+Commits on top of PR #9 (38a3b9d):
+- a541be5: ML Kit dropped; ZXing decode.
+- e95de55: AppModel's logic moved into `ui/AppController.kt`, with no behaviour change. It is pure Kotlin over
+  `ServerApi` and `Secrets`, so the screen glue is now JVM-tested. AppModel only builds it with Keystore, OkHttp and
+  the clock.
+- 9fee7a9: the fixes below.
+
+Nothing talked to the homelab server; everything is proven with unit tests and fakes.
+
+**Rulings (from the homelab session, on the owner's behalf):**
+1. **ZXing instead of ML Kit.**
+   - **Decode:** `pairing/QrImage.decode` feeds the CameraX Y plane (pixel stride 1, its row stride, a short last
+     row padded) to `MultiFormatReader` with `POSSIBLE_FORMATS = QR_CODE`. CameraX stays.
+   - **Draw:** `QrImage.render` now draws the screen's QR too. It uses ZXing `MARGIN 0` plus our own 4-module quiet
+     zone. Before, ZXing added its own border on top of ours.
+   - **Tests:** `QrImageTest` decodes the app's own rendered QR from a tight Y plane, from padded rows, and from a
+     plane whose last row is short. A blank frame gives null.
+   - **Merged manifest grep:** debug and release, both merge outputs, after `processDebugManifest
+     processReleaseManifest`:
+     ```
+     $ grep -c -E "datatransport|JobInfoSchedulerService|AlarmManagerSchedulerBroadcastReceiver|mlkit|gms" <4 files>
+     app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml:0
+     ```
+     The release manifest's only components are `androidx.camera.core.impl.MetadataHolderService`,
+     `androidx.startup.InitializationProvider` and `androidx.profileinstaller.ProfileInstallReceiver`. Its
+     permissions are INTERNET, CAMERA and the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
+     `:app:dependencies --configuration releaseRuntimeClasspath` has 0 lines matching
+     `mlkit|play-services|datatransport|firebase`.
+   - The phase 2b worry about `ACCESS_NETWORK_STATE` and an Android 14 JobScheduler crash went away with ML Kit.
+2. **Typed words are refused on any account with no check, empty accounts included** (web `rootTrust.ts`).
+   - **Rule:** `WordsRule.FirstDevice` and its typed path are deleted. `WordsRule.decide(root, check)` no longer
+     takes a device count. `acceptWords` keeps only words that open the check and never writes one.
+   - **Screen:** on an empty account, Enter words shows only "I don't have words yet: make new ones" (and Back).
+     `Screen.EnterWords.takesTypedWords` decides this, and `NavTest` tests it.
+   - **Tests changed because the brief ordered it:**
+     - `WordsRuleTest.anEmptyAccountTakesTheWordsAndWritesTheCheck` became `typedWordsAreRefusedOnAnEmptyAccountToo`.
+     - `AccountFlowsTest.anEmptyAccountTakesTypedWordsToo` became `anEmptyAccountRefusesTypedWordsAndStoresNothing`.
+     - `theFirstDeviceOfAnEmptyAccountKeepsTheWordsAndWritesTheCheck` was deleted.
+     - `firstDeviceWordsAreRefusedWhenAnotherRootWroteTheCheckMeanwhile` became
+       `wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile`, now expecting `no_account_check`.
+     - The device-count variants of the `WordsRule` unit tests were merged, because the count is no longer an input.
+     - The `finishFirst()` helper, used by four unrelated tests, now goes fresh words → finish instead of typing
+       words.
+
+**Review findings (PR #9 independent review):**
+1. **Pairing ran forever in the background.**
+   - **Leaving the foreground:** `MainActivity.onStop` calls `AppController.onStop(isChangingConfigurations)`. A
+     showing code (claimed or not) is cancelled and the screen goes back to Starting, so no stale code is left in
+     Recents. `onStart` then shows a fresh code. A rotation keeps the pairing.
+   - **Not stopped on ON_STOP:**
+     - comparing the digits (no calls are made then);
+     - collecting the root (seconds long, and the one-time token must not be lost mid-answer);
+     - Finishing.
+   - **Cap:** `NewDeviceDriver` caps a session at 10 minutes. The clock runs from the start until the digits show,
+     then again from "They match" until the root arrives. The cap is checked inside the network-retry loops too.
+     Past it the driver shows `State.Expired` ("Code expired" / "Show a new code") and `run()` returns null.
+   - **Tests:**
+     - On virtual time, 1 hour with no claim: `pairCreate` stops growing after the cap, and the state is `Expired`.
+     - The same with the server unreachable.
+     - Controller: ON_STOP, then an hour passes with 0 creates and 0 polls, and ON_START gives a new code.
+     - Controller: rotation keeps the code.
+     - Controller: 11 minutes leads to `ShowCode(Expired)`.
+2. **Cancel during the finishing step left an account behind Welcome.**
+   - **Finishing screen:** once the driver returns, the screen is `Screen.Finishing`, with no Cancel and Back as
+     Stay. The join runs under `NonCancellable`.
+   - **No wipe:** `showCode()` resumes instead of pairing when a root is stored (it routes through `start()`).
+     `joinedByPairing` refuses to `secrets.clear()` a stored root (`account_on_phone`).
+   - **Tests:**
+     - A pairing is held mid-`joinedByPairing` (`me` gated). Back and ON_STOP keep Finishing. Then the "process" is
+       cancelled. A new controller starts on Home and resumes, so the device is registered. Its `showCode()` wipes
+       nothing and creates no code.
+     - `showCode` with a stored account goes to Home with 0 creates.
+     - Flows: the join refuses to wipe a stored account.
+3. **Unconfirmed words survived a sign-in again.**
+   - **Back to the words:** after `signInAgain`, a pending account goes back to ShowWords. `signInAgain` registers
+     no device while words are pending; the quiz's `finish` does that.
+   - **Sharing blocked:** `AccountFlows.rootToShare()` refuses `words_pending`, and approve uses it. A claim is
+     refused before it starts, so the other device isn't left waiting.
+   - **Tests:**
+     - Create, then a 401 during the quiz, then Sign in again: the screen is ShowWords with the same words, and there
+       are 0 devices.
+     - A claim while pending makes 0 `pairClaim` calls.
+     - Flows: `rootToShare` is refused while pending and works after `finish`. Sign in again registers nothing.
+4. **Minors:**
+   - **`Api.register`:** the logout catches `ApiError` only. Test: a cancel during the logout is no longer swallowed.
+   - **`signedOut()`:** `secrets.remove` is wrapped in `runCatching`. Test: a failing remove still gives
+     Sign in again, with no crash.
+   - **`resume()` MISMATCH:** Home shows a plain note ("This phone's key doesn't match your account … remove this
+     phone in Devices, then add it again"). Test.
+   - **`Http`:** `followRedirects(false)` and `followSslRedirects(false)` are set on the client it actually uses
+     (`client.newBuilder()`). Reply bodies over 1 MB are `bad_reply`, read without buffering past the cap.
+     - Test: the redirect flags. FakeWire is an application interceptor, so a real 302 can't be shown.
+     - Test: a reply of 1 MB + 2 bytes is refused, and one of exactly 1 MB is read.
+   - **QR caption:** once claimed it says "Another device is using this code. Wait for the numbers." The state has
+     a `claimed` flag, set when the claim is seen. Driver test.
+   - **Progress indicators:** all of them are `Busy()`, with the content description "Working, please wait". Not
+     unit-tested (Compose).
+
+**Test order (red first):**
+- After the tests were written, and with only compile stubs in main (names, no behaviour),
+  `./gradlew --offline --max-workers=2 testDebugUnitTest` gave `166 tests completed, 22 failed`. The 22:
+  - **AccountFlowsTest:**
+    - `wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile` (was `bad_words`);
+    - `anEmptyAccountRefusesTypedWordsAndStoresNothing`;
+    - `aPairingJoinRefusesToWipeAStoredAccount`;
+    - `noRootIsSharedWhileTheWordsArePending`;
+    - `signingInAgainWithPendingWordsRegistersNoDevice`.
+  - **WordsRuleTest:** `typedWordsAreRefusedOnAnEmptyAccountToo` (was `FirstDevice`).
+  - **OlsApiTest:**
+    - `redirectsAreNeverFollowed`;
+    - `aCancelDuringTheRegisterLogoutIsNotSwallowed`;
+    - `aReplyOverOneMegabyteIsRefused`.
+  - **PairingDriversTest:**
+    - `theShownCodeSaysWhenItWasClaimed`;
+    - `anUnreachableServerStillStopsAfterTenMinutes` (329 calls, then 2129);
+    - `aCodeNobodyClaimsExpiresAfterTenMinutesAndStopsCallingTheServer` (22 creates, then 142).
+  - **AppControllerTest:**
+    - `theFinishingStepCannotBeCancelledAndACutOffJoinResumesWithoutAWipe` (was `ShowCode(Collecting)`);
+    - `showCodeWithAnAccountStoredResumesInsteadOfPairing`;
+    - `noClaimOrApproveWhileTheWordsArePending`;
+    - `leavingTheForegroundStopsTheCodeAndComingBackShowsAFreshOne` (1 create, then 120);
+    - `pendingWordsSurviveASignInAgain` (went to Home);
+    - `aResumeThatFindsAnotherRootsCheckSaysSo`;
+    - `aFailedTokenRemovalOnSignOutDoesNotCrash`;
+    - `tenMinutesWithoutAClaimSaysTheCodeExpired`.
+  - **NavTest:**
+    - `anEmptyAccountTakesNoTypedWords`;
+    - `backStaysWhileAJoinIsFinishing`.
+- **Seen green before any fix:**
+  - `rotatingTheScreenKeepsThePairing` (a guard for the new ON_STOP code);
+  - `QrImageTest`'s three decode tests. The first run failed at compile, because `QrImage` didn't exist. Once it
+    existed they passed at once; the render test was red until the double quiet zone was fixed.
+- **One test of mine was wrong:** after the fixes, the Finishing test asserted `secrets.cleared == 0`. The join's
+  own first clear, of an empty store, counts too. It now asserts that `showCode()` adds no clear.
+
+**Checks (this session, `--offline --max-workers=2`):**
+- **Passing:** `./gradlew testDebugUnitTest` runs 165 JVM tests with 0 failures. New suites: AppControllerTest
+  (10), QrImageTest (4). Changed suites: AccountFlowsTest (23), PairingDriversTest (10), OlsApiTest (15),
+  NavTest (8), WordsRuleTest (3).
+- **Passing:** `./gradlew --continue lintDebug assembleDebug check assembleRelease assembleDebugAndroidTest`
+  reported BUILD SUCCESSFUL.
+  - The first run of that command printed "What went wrong" and the output was cut before the cause; the rerun
+    passed.
+  - `lintDebug --rerun` passed too: `lint-results-debug.txt` has 0 errors and 5 warnings (OldTargetApi,
+    DataExtractionRules, 3× UseKtx in SecretStore), none in files this phase changed.
+- **Not run:**
+  - `../pipeline/bin/loop gate android` (refused by this session's permissions).
+  - The emulator, `adb` and the device smoke pass. Not expected in this run.
+  - The ZXing scanner has never read a real camera frame; only synthetic Y planes on the JVM.
+  - ON_STOP/ON_START has not been seen on a device.
+  - The plan's three walkthroughs.
+  - `loop audit`, `loop lesson list`, the Kan card and the developer site.
+- **Not unit-tested:**
+  - The Compose screens: the Finishing page, the Expired copy, the claimed caption, `Busy()` semantics and the
+    empty-account words page.
+  - `MainActivity`'s onStart/onStop wiring.
+  - The scanner's frame plumbing in `QrScanner.kt`.
+- **Housekeeping:** a stray `../mlkit-removal.patch` (a temporary diff, used while checking which appcompat ML Kit
+  pulled in) is in the parent folder of this worktree. Deleting it there was refused.
 
 ## Plan 4, phase 2b: HTTP layer, screens and review fixes (feat/account-screens, 2026-12-01)
 **What is built (unit-tested on the JVM; no screen has been seen on a device):**
@@ -71,13 +223,13 @@ have run.
     - **Claiming:** the check and devices are re-read; the check is written, or compared if present.
     - **If another device set the account up meanwhile,** the phone's copy is wiped and the person is sent to
       Welcome (`account_changed`).
-  - **Sign in with email + words** (R-P3-6). An empty account can type words (first device) or get fresh ones. For
-    a first device, the check and the device list are re-read and the check written before anything is kept.
+  - **Sign in with email + words** (R-P3-6). As built in 2b, an empty account could type words (first device) or
+    get fresh ones. **Since 2c, ruling 2:** it gets fresh words only.
   - **Sign in again:** after a 401 the root and device are kept, and the device is re-bound. `at` comes from server
     time, strictly above the last one sent, and is stored before the call.
   - **Unlinked device:** everything is wiped and the app returns to Welcome.
   - **`409 already_registered`:** adopted only when the current device's `boxPub` is ours.
-  - **Account check:** written only for trusted roots: first device, pairing, or a new account.
+  - **Account check:** written only for trusted roots: pairing or a new account (2c dropped the typed first device).
   - **Resume:** every signed-in start finishes registration and the check.
 - `pairing/PairingDrivers.kt`:
   - **New device:**
@@ -99,7 +251,7 @@ have run.
   - Sign in again: with "Use another account".
   - Show code.
   - Home: a stub.
-  - Devices: list, Scan a code (CameraX + ML Kit), Type a code. Then Check the numbers, then add.
+  - Devices: list, Scan a code (CameraX + ML Kit; ZXing since 2c), Type a code. Then Check the numbers, then add.
   - Lost secrets: "sign in again".
   
   Throughout: FLAG_SECURE on the word screens, buttons ≥ 48 dp, every screen scrolls with IME padding, errors are
@@ -168,8 +320,8 @@ have run.
   - The Back rules and error copy were moved into `ui/Nav.kt` and are tested.
   - Untested: the double-tap guard on "make new ones" (second review H2) and the scanner's stop after a failed
     claim (M4).
-- **First device check to run:** a QR scan on an API 34+ emulator, watching logcat for a datatransport
-  `SecurityException` (ML Kit, see "Waiting for the owner").
+- ~~First device check to run: a QR scan watching logcat for a datatransport `SecurityException`.~~ Moot since
+  2c (no ML Kit). The first device check is now a real ZXing scan of a phone showing a code.
 
 ### Second review (android-reviewer on c05539c..98bb809)
 | Finding | Label | Why / fix |
@@ -191,7 +343,7 @@ have run.
 | M2 MISMATCH ignored; first-device snapshot stale | accepted | First device writes/compares the check before keeping anything. Test |
 | M3 Back from Sign in again leaves the old account, the next one is called unlinked | accepted | `keep` wipes another account's leftovers; Back stays on Sign in again, which has "Use another account". Test |
 | M4 network drop mid-body / malformed reply / Keystore ProviderException crash | accepted | Body read inside the IOException catch; `bad_reply`; ProviderException → SecretsLost; a catch-all in the model. Tests for the first two |
-| M5 ML Kit telemetry; possible Android 14 crash without ACCESS_NETWORK_STATE | open, for the owner | See "Waiting for the owner" |
+| M5 ML Kit telemetry; possible Android 14 crash without ACCESS_NETWORK_STATE | closed by ruling 1 (2c) | ML Kit removed; ZXing decodes |
 | M6 the scanner dies after a foreign QR | accepted | `onCode` returns false to keep scanning. Not tested (device only) |
 | M7 camera bound after leaving; no back camera crashes | accepted | Disposed flag before binding, front camera fallback, bind failures fall back to typing. Not tested |
 | M8 Back during a busy step | accepted | Back waits while a step is talking to the server |
@@ -200,7 +352,7 @@ have run.
 | L2 Back swallowed on Welcome | accepted | Back leaves the app on Welcome and Home |
 | L3 keyboard covers buttons | accepted | `imePadding()` on every page. Not checked on a device |
 | L4 copy: "other devices safe"; raw reason codes; 401 in pairing; no live region | accepted | Copy fixed; `PairingFailed.plain`; 401 → Sign in again; live-region errors |
-| L5 a network drop on rotation ends pairing; polling in background | first accepted, second rejected for now | Rotation retries. Background polling stops with the process; a lifecycle-aware pause can come with phase 3's lifecycle work |
+| L5 a network drop on rotation ends pairing; polling in background | first accepted, second rejected for now | Rotation retries. Background polling: fixed in 2c (ON_STOP cancels, 10-minute cap) |
 | L6 stale STATUS; hostname in repo | STATUS accepted, hostname rejected | This file; the hostname is plan 4's named setting |
 | No AppModel test | accepted as a gap | Logic is kept in AccountFlows/drivers (tested); AppModel is glue. Listed under Not unit-tested |
 
