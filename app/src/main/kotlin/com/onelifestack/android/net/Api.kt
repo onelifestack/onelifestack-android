@@ -30,7 +30,12 @@ data class DeviceView(
     val live: Boolean,
     /** False: sync paused for this device (it keeps receiving but can't send). */
     val sync: Boolean = true,
+    /** ISO-8601 text as the server sends it, or null. */
+    val lastSeenAt: String? = null,
 )
+
+/** One other device's latest presence ping (`GET /api/relay/presence`): still sealed. */
+data class PresenceItem(val device: String, val sealed: String, val at: String?)
 
 /** `rebind` of `POST /api/devices` (docs/API.md "Re-bind"). */
 data class RebindBody(val deviceId: String, val at: Long, val sig: String)
@@ -104,6 +109,15 @@ interface ServerApi {
     suspend fun pairClaimerView(token: String, id: String): ClaimerPoll
     suspend fun pairReveal(token: String, id: String, claimerPub: ByteArray)
     suspend fun pairApprove(token: String, id: String, sealedRoot: String)
+
+    /** `DELETE /api/devices/{id}`: ends that device's session, marks it unlinked, deletes its mailbox. */
+    suspend fun unlinkDevice(token: String, id: String): Unit = throw UnsupportedOperationException("unlinkDevice")
+
+    /** The other live devices' latest pings, up to 10 minutes old. */
+    suspend fun getPresence(token: String): List<PresenceItem> = emptyList()
+
+    /** Replaces this device's latest ping (409 `sync_paused` while paused). */
+    suspend fun putPresence(token: String, sealed: String) = Unit
 }
 
 /** [ServerApi] over [Http]. */
@@ -267,6 +281,22 @@ class OlsApi(private val http: Http) : ServerApi {
         http.send("POST", "/api/pair/${seg(id)}/approve", JSONObject().put("sealedRoot", sealedRoot), bearer = token)
     }
 
+    override suspend fun unlinkDevice(token: String, id: String) {
+        http.send("DELETE", "/api/devices/${seg(id)}", bearer = token)
+    }
+
+    override suspend fun getPresence(token: String): List<PresenceItem> {
+        val a = http.send("GET", "/api/relay/presence", bearer = token).arr()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            PresenceItem(o.str("device") ?: return@mapNotNull null, o.str("sealed") ?: return@mapNotNull null, o.str("at"))
+        }
+    }
+
+    override suspend fun putPresence(token: String, sealed: String) {
+        http.send("PUT", "/api/relay/presence", JSONObject().put("sealed", sealed), bearer = token)
+    }
+
     companion object {
         const val KIND = "android"
         const val SECRET = "X-Pair-Secret"
@@ -282,6 +312,7 @@ class OlsApi(private val http: Http) : ServerApi {
         private fun device(o: JSONObject) = DeviceView(
             o.need("id"), o.str("name") ?: "", o.str("kind") ?: "", o.str("boxPub") ?: "", o.str("signPub") ?: "",
             o.optBoolean("current", false), o.optBoolean("live", true), o.optBoolean("sync", true),
+            o.str("lastSeenAt"),
         )
     }
 }

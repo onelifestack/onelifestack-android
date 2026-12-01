@@ -151,6 +151,22 @@ object Own {
         if (h.isNotEmpty()) db.queue(Change("reminder", id, h, JsonObject(LinkedHashMap(changed.mapValues { (_, v) -> fieldJson(v, h) }))))
     }
 
+    /**
+     * Saves fields of the account's one `settings` record (quietHours, timezone, displayName), as [reminder] does:
+     * only changed fields are stamped and queued. Needs this phone's device id (Settings is reached after joining).
+     */
+    fun settings(db: SyncDb, self: String, next: Map<String, JsonValue>, now: Long) {
+        val cur = LinkedHashMap(db.fields(FieldTable.SETTINGS, SETTINGS_ID).orEmpty())
+        val changed = next.filter { (k, v) -> k in RecordMerge.SETTINGS_FIELDS && cur[k]?.v != v }
+        if (changed.isEmpty()) return
+        val h = nextHlc(db, self, now)
+        for ((k, v) in changed) cur[k] = Field(v, h)
+        db.putFields(FieldTable.SETTINGS, SETTINGS_ID, cur)
+        db.queue(Change("settings", SETTINGS_ID, h, JsonObject(LinkedHashMap(changed.mapValues { (_, v) -> fieldJson(v, h) }))))
+    }
+
+    const val SETTINGS_ID = "settings"
+
     /** Fields kept before this phone had a device id: stamped now and queued. */
     fun stampPending(db: SyncDb, self: String, now: Long) {
         for ((id, fields) in db.allFields(FieldTable.REMINDER)) {
