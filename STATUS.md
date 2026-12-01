@@ -15,16 +15,18 @@ under "What ran" have run.
 ## Plan 4, phase 4: sync (feat/issue-14, 2026-12-01)
 
 ### What ran (this session, on the Predator)
-- `./gradlew testDebugUnitTest --offline --max-workers=2`: BUILD SUCCESSFUL at 17f33c0 (the last code commit):
-  280 tests in 23 classes, 0 failures, 0 skipped.
-- `./gradlew testDebugUnitTest lint --offline --max-workers=2`: BUILD SUCCESSFUL at 17f33c0. Lint: 5 warnings, all from before
+- `./gradlew testDebugUnitTest --offline --max-workers=2`: BUILD SUCCESSFUL at e7476af (the last code commit):
+  282 tests in 23 classes, 0 failures, 0 skipped.
+- `./gradlew testDebugUnitTest lint --offline --max-workers=2`: BUILD SUCCESSFUL at e7476af. Lint: 5 warnings, all from before
   this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore), no errors. `--offline` as in every
   earlier phase: this Gradle can't reach Maven (PKIX), so the issue's command without it can't resolve anything.
 - `./gradlew assembleRelease --offline --max-workers=2`: BUILD SUCCESSFUL at 88eba49 and again at 17f33c0 (unsigned
-  APK; nothing signed or uploaded).
+  APK; nothing signed or uploaded). Not rebuilt after e7476af (one Kotlin file of glue changed).
 - The shared contract vectors still pass (`ContractVectorsTest`, 10 tests; `ContractReviewTest`, 10).
 - **Not run:** `loop gate android` (needs approval), `zipalign -c -P 16 -v 4` (blocked by this session's
-  permissions, as was a Python check of the zip offsets), any emulator or device run, anything against the snapshot.
+  permissions, as was a Python check of the zip offsets), any emulator or device run, anything against the snapshot,
+  `loop similar` / `loop lesson list` (refused to the reviewer as well), the Kan card and developer-site updates (no
+  access from this session). No second review of the commits after 88eba49 (the fixes to the review's findings).
 
 ### #13 review follow-ups (issue #14 comment), one commit each
 | # | Commit | Fix | Test, red first? |
@@ -94,16 +96,20 @@ ForceStop and Reschedule receivers, Room's invalidation service).
 
 ### Tests (phase 4)
 - `SyncEngineTest` (21, on a Kotlin port of the web's `fakeRelay.ts`, pages of 3): every case of the web's
-  `engine.test.ts`, plus: two devices exchange usage, sessions, app and device meta, reminders and events both ways
+  `engine.test.ts` but one. The web's "a second call gets the round in flight" is different here: a second call waits,
+  then runs its own round (so it also sends what changed meanwhile). That is tested on the runner the app and the job
+  share (`twoCallsAtOnceRunOneRoundAtATime`, red without the lock). Plus: two devices exchange usage, sessions, app and device meta, reminders and events both ways
   (stamps kept); made-up `app_meta` vs a real one and a picked category; a re-delivered batch changes nothing; pause
   stops both ways and resume sends what queued; a late round pulls 40 queued batches; reminder fields kept before a
   device id are sent once it has one.
-- `SyncRunnerTest` (8, the real reader and store, a relay that answers 401 to a revoked token as the server does):
+- `SyncRunnerTest` (9, the real reader and store, a relay that answers 401 to a revoked token as the server does):
   the phone's usage and `device_meta` reach the other device and Home counts only the phone; Usage Access revoked →
   `no_access` with `usageUntil` at the last good read; an unlinked token is signed out, not wiped; a list without
   this phone wipes data and secrets; 401 keeps everything; nothing leaves before onboarding is over; "Keep sync off" pauses and stops both ways until resumed; a job nine
   hours late catches up from the system's history and the relay.
-- `OnboardingFlowTest` (+4): a words sign-in skips the starters and the sync step; an unlinked round lands on Welcome with the account gone; a wipe by the job is noticed
+- `OnboardingFlowTest` (+5): a words sign-in skips the starters and the sync step; **an unlinked phone (its token
+  401, as API.md line 99 says) is signed out by sync, then wiped to Welcome when the person signs in again**; an
+  unlinked round lands on Welcome with the account gone; a wipe by the job is noticed
   on the next open; a 401 asks for the password and keeps the root.
 
 ### Review (android-reviewer on origin/feat/issue-12..88eba49, without my reasoning)
@@ -121,6 +127,9 @@ before" means run on 88eba49 in a scratch worktree.
 | L: Room schema changed while still at version 1 | accepted (note) | none | **Uninstall or clear the app's data** on any phone with an issue-12/13 build before the smoke pass, or Room refuses the old file |
 | L: one `usage_hour` change per session in an hour | accepted | 17f33c0 | `aReadQueuesOneUsageHourChangePerHour`, red before (4 for 1) |
 | L: a batch from a device registered after this round's device list is skipped and acked | not fixed (same as the web): **for you, with M5** | none | The relay counted it as delivered, so the sender never resends it. If it was the new device's full copy, this device misses that device's history until a contract-level resync exists (M5). The window is one round (seconds). A fix (don't ack a batch whose sender isn't listed yet) must land in the web too |
+| H1 (second part): a large page may outlast the 30 s call timeout on a slow connection | rejected for now | none | A timeout is a network error, so the round fails and the next one tries again from the same cursor. Nothing is lost, but a page that always times out would never pass. After the H1 fix a page is at most about 1 MiB; on a link too slow for that in 30 s, sync waits. To change if the device pass shows it |
+| L: the outbox grows without limit while paused | rejected (by design) | none | Paused means "keeps receiving, can't send" (API.md); the outbox is what goes on resume. With one change per hour per read (17f33c0) it grows by roughly the hours used plus one `device_meta` per read. No cap, like the web |
+| (from the final check, not the reviewer) the reader cached a database that `KeyedOpener` may close | accepted | e7476af | `No-test:` Android glue; the reader now looks the database up per call |
 | L: Home said "nothing is lost, it catches up" | accepted | 17f33c0 | `No-test:` copy: "catches up from the last few days the phone keeps when the app next runs" |
 
 Also ruled out by the reviewer: `KeyedOpener` can't wipe on a Keystore hiccup (`SecretsLost` is thrown, never a
