@@ -286,6 +286,7 @@ private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
         NewDeviceDriver.State.Collecting -> {
             Title("Waiting for the other device")
             Body("Tap \"They match, add it\" on the other device.")
+            Body("Keep this screen open until it's done.")
             Busy()
         }
     }
