@@ -173,5 +173,63 @@
       "theirPub": "D/gSWgXKc1fGjgs/fubTMK5XqfOYw1mvnEx0qlQYS3c=",
       "sealed": "AR4fICEiIyQlJicoKUOBvOMYDPosxPXTgeN9Srvjss6ZL3ofoKx4TyFYR5yk"
     }
-  ]
+  ],
+  "recoveryCode": {
+    "valid": [
+      {
+        "rootHex": "00000000000000000000000000000000",
+        "code": "0000-0000-0000-0000-0000-0000-006X"
+      },
+      {
+        "rootHex": "ffffffffffffffffffffffffffffffff",
+        "code": "7ZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZBB"
+      },
+      {
+        "rootHex": "52ce8ca32f794f14fc9a6cb06882393d",
+        "code": "2JST-6A6B-VS9W-AFS6-KCP1-M84E-9X4X"
+      },
+      {
+        "rootHex": "9bc37ceb142751ff5e7f2cae3e8fe6d1",
+        "code": "4VRD-YEP5-17A7-ZNWZ-SCNR-Z8ZS-PHX2"
+      },
+      {
+        "rootHex": "42a99d3e0391f59cdcf099a521a8ff73",
+        "code": "22N6-EKW0-WHYP-EDSW-4SMM-GTHZ-VKTW"
+      }
+    ],
+    "invalid": [
+      {
+        "input": "0000-0000-0000-0000-0000-0000-006",
+        "why": "27 symbols"
+      },
+      {
+        "input": "0000-0000-0000-0000-0000-0000-006X0",
+        "why": "29 symbols"
+      },
+      {
+        "input": "0000-U000-0000-0000-0000-0000-006X",
+        "why": "U is not in the alphabet"
+      },
+      {
+        "input": "8000-0000-0000-0000-0000-0000-006X",
+        "why": "top 2 bits set"
+      },
+      {
+        "input": "0000-0000-0000-0000-0000-0000-006Y",
+        "why": "wrong check symbol"
+      },
+      {
+        "input": "2JST6A6BVSAWAFS6KCP1M84E9X4X",
+        "why": "one data symbol changed"
+      },
+      {
+        "input": "00*0-0000-0000-0000-0000-0000-006X",
+        "why": "stray symbol"
+      },
+      {
+        "input": "",
+        "why": "empty"
+      }
+    ]
+  }
 }

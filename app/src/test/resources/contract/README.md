@@ -133,19 +133,32 @@ the current time in ms as a decimal integer. The server verifies it with the sto
 minutes of its clock and only above the last accepted one, and keeps the device's id, keys and mailbox
 (`docs/API.md` "Devices"; TypeScript `rebindProof` in `apps/web/src/platform/devices.ts`).
 
+## Recovery code
+
+The root as a person writes it down (it replaced the 12 words on 2026-12-01). Alphabet (Crockford base32)
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`. The 16-byte root, read big-endian as a 130-bit number whose top 2 bits are zero,
+gives 26 symbols, most significant first; then 2 check symbols, the first 10 bits of SHA-256(root). The 28 symbols are
+shown as 7 groups of 4 joined by `-`. Reading one back: ignore case, spaces, hyphens and line breaks; read `O` as `0`
+and `I`/`L` as `1`; anything else (including `U`), a length other than 28, a first symbol above `7` (top bits set) or a
+wrong check is the typed error `bad_code`, before any server or vault call. A recovery file
+(`OneLifeStack recovery code <last group>.txt`, at most 16 KB) is read by taking the first run of 28 code symbols whose check
+passes; its groups may be split by up to 3 separator characters (dashes, spaces, dots, line breaks), and a run that
+isn't a code is skipped. `vectors/v1.json` `recoveryCode.valid` (root hex and code, both ways) and `recoveryCode.invalid` (inputs that
+must be `bad_code`) pin it for every implementation.
+
 ## Account check
 
 Every account has at most one check blob on the server (`GET`/`PUT /api/account/vault-check`, `docs/API.md`):
 `check` = the sealed blob (§ Sealed blob) of the UTF-8 text `ols-account-ok` under the account's data key, AAD
 `account-check`, base64. The first device whose vault is open writes it when `GET` says there is none (a `PUT` that
 gets 409 `exists` lost a race and leaves it alone); the server never replaces it. Every device that opens a vault from
-typed recovery words (web, Android, desktop) must first derive the data key from them and, when a check exists, refuse
-the words (`bad_words`) unless the check opens to exactly that text, writing nothing. When none exists and the account
-already has devices, the words are refused too (`no_account_check`: "Your words can't be checked yet. Use another
-device instead."), so a mistyped or foreign word list can never become a device's root or the account's first check
+a typed or uploaded recovery code (web, Android, desktop) must first derive the data key from it and, when a check
+exists, refuse the code (`bad_code`) unless the check opens to exactly that text, writing nothing. When none exists and
+the account already has devices, the code is refused too (`no_account_check`: "Your code can't be checked yet. Use
+another device instead."), so a foreign code can never become a device's root or the account's first check
 (ruling R-P3-6). Only a device whose root is trusted writes the check: the account's first device (no devices and no
 check yet), a device that received the root by pairing (it came from a device of the account), or a device whose
-words were verified against an existing check. TypeScript: `apps/web/src/vault/accountCheck.ts` and
+recovery code was verified against an existing check. TypeScript: `apps/web/src/vault/accountCheck.ts` and
 `apps/web/src/vault/rootTrust.ts`.
 
 ## Vectors (`vectors/v1.json`)
