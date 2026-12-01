@@ -102,12 +102,8 @@ fun AppScreens(model: AppController, screen: Screen) {
             Body("Adding this phone to your account. This takes a moment.")
             Busy()
         }
-        is Screen.Home -> Page {
-            Title("You're signed in")
-            Body("Signed in as ${screen.email}. Screen time arrives in the next update.")
-            screen.note?.let { Error(it) }
-            Primary("Devices", onClick = model::goDevices)
-        }
+        is Screen.Home -> HomeScreen(model, screen)
+        is Screen.Onboard -> OnboardScreen(model, screen)
         is Screen.Devices -> Page {
             Title("Devices")
             screen.note?.let { Body(it) }
@@ -313,7 +309,7 @@ private fun TypeCodeForm(model: AppController, s: Screen.TypeCode) = Page {
 // ---- pieces ----
 
 @Composable
-private fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
+internal fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
     content = content,
@@ -338,14 +334,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 /** The progress indicator, named for TalkBack. */
 @Composable
-private fun Busy() = CircularProgressIndicator(Modifier.semantics { contentDescription = "Working, please wait" })
+internal fun Busy() = CircularProgressIndicator(Modifier.semantics { contentDescription = "Working, please wait" })
 
-@Composable private fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
+@Composable internal fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
 
-@Composable private fun Body(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
+@Composable internal fun Body(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
 
 @Composable
-private fun Error(text: String) = Text(
+internal fun Error(text: String) = Text(
     text,
     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     color = MaterialTheme.colorScheme.error,
@@ -360,11 +356,11 @@ private fun Digits(digits: String) = Text(
 )
 
 @Composable
-private fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+internal fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) =
     Button(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text(text) }
 
 @Composable
-private fun Secondary(text: String, onClick: () -> Unit) =
+internal fun Secondary(text: String, onClick: () -> Unit) =
     OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(text) }
 
 @Composable

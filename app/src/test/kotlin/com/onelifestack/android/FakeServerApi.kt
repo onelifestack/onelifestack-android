@@ -100,6 +100,16 @@ class FakeServerApi : ServerApi {
         return DeviceView(d.id, name, "android", d.boxPub, d.signPub, true, true)
     }
 
+    val names = LinkedHashMap<String, String>()
+
+    override suspend fun renameDevice(token: String, id: String, name: String): DeviceView {
+        calls += "renameDevice"
+        val a = user(token)
+        val d = devices.find { it.id == id && it.userId == a.user.id } ?: throw ApiError(404, "not_found", "gone")
+        names[id] = name
+        return DeviceView(d.id, name, "android", d.boxPub, d.signPub, d.session == token, true)
+    }
+
     // ---- pairing ----
 
     override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: kotlin.Pair<String, String>?): PairCreated {

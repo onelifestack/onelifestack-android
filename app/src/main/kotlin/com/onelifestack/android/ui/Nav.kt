@@ -30,8 +30,25 @@ sealed interface Screen {
     /** The pairing delivered the root and token; this phone is storing and registering them. No Cancel. */
     data object Finishing : Screen
 
-    /** [note]: something the person should know, e.g. this phone's key doesn't match the account. */
-    data class Home(val email: String, val note: String? = null) : Screen
+    /**
+     * [note]: something the person should know, e.g. this phone's key doesn't match the account. [today]: this
+     * phone's screen time today, once read. [usageOff]: Usage Access is off (never granted, or revoked), so Home says
+     * so instead of showing missing time as none.
+     */
+    data class Home(
+        val email: String,
+        val note: String? = null,
+        val today: com.onelifestack.android.usage.Today? = null,
+        val usageOff: Boolean = false,
+    ) : Screen
+
+    /** One onboarding step (spec 5.7); [name] the suggested or chosen device name; [note] e.g. "not on yet". */
+    data class Onboard(
+        val step: com.onelifestack.android.onboarding.Onboarding.Step,
+        val name: String = "",
+        val note: String? = null,
+        val busy: Boolean = false,
+    ) : Screen
     data class Devices(val list: List<DeviceView>? = null, val error: String? = null, val note: String? = null) : Screen
     data class TypeCode(val busy: Boolean = false, val error: String? = null) : Screen
     data class Scan(val error: String? = null) : Screen
@@ -39,6 +56,19 @@ sealed interface Screen {
 
     /** Screens that show or take recovery words: kept out of screenshots and Recents. */
     val secret: Boolean get() = this is ShowWords || this is Quiz || this is EnterWords
+}
+
+/** Durations as Home writes them. */
+object TimeText {
+    /** "0 min", "45 min", "1 h", "2 h 05 min" (whole minutes, rounded down). */
+    fun duration(seconds: Long): String {
+        val m = seconds.coerceAtLeast(0) / 60
+        return when {
+            m < 60 -> "$m min"
+            m % 60 == 0L -> "${m / 60} h"
+            else -> "${m / 60} h %02d min".format(m % 60)
+        }
+    }
 }
 
 object Nav {
@@ -71,6 +101,8 @@ object Nav {
         // a joined account is being stored: leaving now would leave it half kept
         Screen.Finishing -> Back.Stay
         is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
+        // onboarding resumes where it stopped: Back never skips a step, it leaves the app
+        is Screen.Onboard -> if (s.busy) Back.Stay else Back.Exit
         is Screen.Home, is Screen.Loading, is Screen.Welcome, is Screen.StartFailed -> Back.Exit
     }
 

@@ -73,6 +73,9 @@ interface ServerApi {
         rebind: RebindBody?,
     ): DeviceView
 
+    /** `PATCH /api/devices/{id}` `{name}`: this device's name as the person chose it in onboarding. */
+    suspend fun renameDevice(token: String, id: String, name: String): DeviceView
+
     suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated
     suspend fun pairPoll(id: String, secret: String): PairPoll
     suspend fun pairReady(id: String, secret: String, nonce: ByteArray)
@@ -151,6 +154,9 @@ class OlsApi(private val http: Http) : ServerApi {
         rebind?.let { body.put("rebind", JSONObject().put("deviceId", it.deviceId).put("at", it.at).put("sig", it.sig)) }
         return device(http.send("POST", "/api/devices", body, bearer = token).obj())
     }
+
+    override suspend fun renameDevice(token: String, id: String, name: String): DeviceView =
+        device(http.send("PATCH", "/api/devices/${seg(id)}", JSONObject().put("name", name.take(80)), bearer = token).obj())
 
     override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated {
         val body = JSONObject().put("newPub", B64.encode(newPub)).put("name", name.take(80)).put("kind", KIND)

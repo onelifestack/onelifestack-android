@@ -12,6 +12,8 @@ import com.onelifestack.android.account.StoredAccount
 import com.onelifestack.android.account.WordList
 import com.onelifestack.android.account.WordQuiz
 import com.onelifestack.android.net.ApiError
+import com.onelifestack.android.onboarding.Onboarding
+import com.onelifestack.android.usage.Today
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.pairing.ClaimerDriver
 import com.onelifestack.android.pairing.NewDeviceDriver
@@ -42,7 +44,19 @@ class AppController(
     private val dispatcher: CoroutineDispatcher,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val flows: AccountFlows = AccountFlows(api, secrets, name),
+    /** Null: no onboarding (the phase 2 tests); the app always passes one. */
+    private val onboarding: Onboarding? = null,
+    /** Null: no screen time (the phase 2 tests); the app always passes one. */
+    private val screenTime: ScreenTime? = null,
 ) {
+    /** This phone's screen time, as Home needs it. */
+    interface ScreenTime {
+        fun hasAccess(): Boolean
+
+        /** Reads what's new (app open) and returns today; null if it couldn't be read. */
+        suspend fun refresh(): Today?
+    }
+
     private val words by lazy(wordList)
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -54,7 +68,35 @@ class AppController(
     /** What Home must say for this account (a key mismatch), kept so it survives leaving Home and coming back. */
     @Volatile private var homeNote: String? = null
 
-    private fun home() = Screen.Home(email, homeNote)
+    /** The onboarding step this account is on (cached off the main thread); null or DONE: none. */
+    @Volatile private var step: Onboarding.Step? = null
+
+    @Volatile private var today: Today? = null
+    @Volatile private var usageOff = false
+
+    /** Where every route to Home goes: the onboarding step while it isn't done, else Home. */
+    private fun home(): Screen {
+        val s = step
+        if (s != null && s != Onboarding.Step.DONE) return Screen.Onboard(s, name = suggestedName)
+        return Screen.Home(email, homeNote, today, usageOff)
+    }
+
+    @Volatile private var suggestedName = name
+
+    /** An account arrived on this phone ([path]): onboarding begins, unless it already ran here. */
+    private fun beginOnboarding(path: Onboarding.Path) {
+        val o = onboarding ?: return
+        step = o.begin(path)
+        suggestedName = o.deviceName() ?: name
+    }
+
+    /** The account left this phone: its onboarding and screen-time view go with it. */
+    private fun accountGone() {
+        step = null
+        today = null
+        usageOff = false
+        homeNote = null
+    }
 
     private var job: Job? = null
     @Volatile private var newDevice: NewDeviceDriver? = null
@@ -76,9 +118,23 @@ class AppController(
             if (pending != null) {
                 Screen.ShowWords(pending, words.toWords(pending.root))
             } else {
+                // signed in with no onboarding record (an install from before it existed): onboard as a new account
+                beginOnboarding(Onboarding.Path.ACCOUNT)
                 resumeInBackground(s.account)
+                refreshHome()
                 home()
             }
+        }
+    }
+
+    /** Reads this phone's screen time (on app open and whenever Home is reached) and puts it on Home. */
+    private fun refreshHome() {
+        val st = screenTime ?: return
+        io({ log("screen time: $it", null) }) {
+            val t = st.refresh()
+            usageOff = !st.hasAccess()
+            if (t != null) today = t
+            (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }
     }
 
@@ -90,6 +146,99 @@ class AppController(
         val token = a.token ?: return
         io({ log("resume: $it", null) }) {
             if (flows.resume(token, a.userId) == CheckResult.MISMATCH) keyMismatch()
+            sendName()
+        }
+    }
+
+    /** The name chosen in onboarding, to the server once this phone has a device id; retried on every start. */
+    private suspend fun sendName() {
+        val o = onboarding ?: return
+        if (!o.namePending()) return
+        val n = o.deviceName() ?: return
+        val token = secrets.getString(Secrets.TOKEN) ?: return
+        val id = secrets.getString(Secrets.DEVICE_ID) ?: return // registration finishes later; so does the name
+        try {
+            api.renameDevice(token, id, n)
+            o.nameSent()
+        } catch (e: ApiError) {
+            if (e.status == 401) throw e
+            log("name not sent yet", e) // kept pending: the next start tries again
+        }
+    }
+
+    // ---- onboarding (spec 5.7) ----
+
+    private fun onboardStep(next: Onboarding.Step) {
+        step = next
+        _screen.value = home()
+        if (next == Onboarding.Step.DONE) refreshHome()
+    }
+
+    fun onboardName(typed: String) {
+        val o = onboarding ?: return
+        val n = typed.trim()
+        if (n.isEmpty() || n.length > Onboarding.MAX_NAME) {
+            _screen.value = Screen.Onboard(Onboarding.Step.NAME, typed, note = "Give this phone a name of 1 to ${Onboarding.MAX_NAME} characters.")
+            return
+        }
+        _screen.value = Screen.Onboard(Onboarding.Step.NAME, n, busy = true)
+        io({ _screen.value = Screen.Onboard(Onboarding.Step.NAME, n, note = it) }) {
+            val next = o.named(n)
+            suggestedName = n
+            onboardStep(next)
+            sendName() // best effort now; resume retries
+        }
+    }
+
+    /**
+     * Back from system settings (or "I turned it on"): on → next step; still off → say so, the person may skip.
+     * [quiet]: the app merely came to the front (the person may not have gone to settings yet): no note.
+     */
+    fun usageCheck(quiet: Boolean = false) {
+        val o = onboarding ?: return
+        io {
+            if (screenTime?.hasAccess() == true) {
+                onboardStep(o.usageDone())
+            } else if (step == Onboarding.Step.USAGE && !quiet) {
+                _screen.value = Screen.Onboard(Onboarding.Step.USAGE, suggestedName, note = USAGE_NOT_ON)
+            }
+        }
+    }
+
+    /** Skips the current step (every one but the name). */
+    fun skipStep() {
+        val o = onboarding ?: return
+        val s = step ?: return
+        io {
+            onboardStep(
+                when (s) {
+                    Onboarding.Step.USAGE -> o.usageDone()
+                    Onboarding.Step.NOTIFICATIONS -> o.notificationsDone()
+                    Onboarding.Step.STARTERS -> o.startersChosen(null)
+                    Onboarding.Step.SYNC -> o.syncSkipped()
+                    Onboarding.Step.NAME, Onboarding.Step.DONE -> return@io
+                },
+            )
+        }
+    }
+
+    /** The system's notification question was answered, either way. */
+    fun notificationsAnswered() {
+        val o = onboarding ?: return
+        io { onboardStep(o.notificationsDone()) }
+    }
+
+    fun startersChosen(on: Set<String>) {
+        val o = onboarding ?: return
+        io { onboardStep(o.startersChosen(on)) }
+    }
+
+    /** [addDevices]: then straight to Devices to show or scan a code. */
+    fun syncChosen(on: Boolean, addDevices: Boolean = false) {
+        val o = onboarding ?: return
+        io {
+            onboardStep(o.syncChosen(on))
+            if (addDevices) goDevices()
         }
     }
 
@@ -106,7 +255,8 @@ class AppController(
         val b = Nav.back(_screen.value, email) as? Nav.Back.To ?: return
         cancelJobs()
         b.abandon?.let { s -> io { flows.abandon(s) } }
-        _screen.value = (b.screen as? Screen.Home)?.copy(note = homeNote) ?: b.screen
+        _screen.value = if (b.screen is Screen.Home) home() else b.screen
+        if (b.screen is Screen.Home) refreshHome()
     }
 
     /** An empty account whose person has no words: make fresh ones instead. */
@@ -131,7 +281,7 @@ class AppController(
         io({ _screen.value = Screen.Welcome(it) }) {
             secrets.clear()
             email = ""
-            homeNote = null
+            accountGone()
             _screen.value = Screen.Welcome()
         }
     }
@@ -164,7 +314,9 @@ class AppController(
         io({ _screen.value = Screen.Quiz(s.acc, s.words, s.quiz, error = it) }) {
             flows.finish(s.acc)
             homeNote = null // a new account: its check was just written by this root
+            beginOnboarding(Onboarding.Path.ACCOUNT)
             _screen.value = home()
+            refreshHome()
         }
     }
 
@@ -191,7 +343,9 @@ class AppController(
         io({ _screen.value = Screen.EnterWords(s.signIn, s.empty, error = it) }) {
             flows.acceptWords(s.signIn, typed, words)
             homeNote = null // the words opened the check
+            beginOnboarding(Onboarding.Path.ACCOUNT)
             _screen.value = home()
+            refreshHome()
         }
     }
 
@@ -230,14 +384,20 @@ class AppController(
         } catch (e: Exception) {
             e
         }
+        // joined by QR: name and permissions only (spec 5.7); the join's own wipe ran before this
+        val kept = failed == null || runCatching { flows.hasStoredRoot() }.getOrDefault(false)
+        if (kept) runCatching { beginOnboarding(Onboarding.Path.PAIRED) }.onFailure { log("onboarding not begun", it) }
         when {
-            failed == null -> _screen.value = home()
+            failed == null -> {
+                _screen.value = home()
+                refreshHome()
+            }
             // wiped (unlinked, set up elsewhere) or the store broke: the usual handling
             failed is SecretsLost || failed is FlowError && (failed.code == "unlinked" || failed.code == ACCOUNT_CHANGED) -> throw failed
             // the root and token are kept (the token is minted once): never a cancellable error over them. Resume,
             // as the next start would: Home, finishing registration and the check in the background (a 401
             // there asks for the password).
-            runCatching { flows.hasStoredRoot() }.getOrDefault(false) -> {
+            kept -> {
                 log("join finishes later", failed)
                 _screen.value = start()
             }
@@ -332,7 +492,13 @@ class AppController(
         _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting)
     }
 
+    /** The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile. */
     fun onStart() {
+        when (val s = _screen.value) {
+            is Screen.Home -> refreshHome()
+            is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
+            else -> Unit
+        }
         if (!pairingStopped) return
         pairingStopped = false
         if (_screen.value is Screen.ShowCode) showCode()
@@ -356,10 +522,11 @@ class AppController(
             throw e
         } catch (e: SecretsLost) {
             runCatching { secrets.clear() }
+            accountGone()
             _screen.value = Screen.Lost
         } catch (e: FlowError) {
             if (e.code == "unlinked" || e.code == ACCOUNT_CHANGED) {
-                homeNote = null // the account left this phone
+                accountGone() // the account left this phone
                 _screen.value = Screen.Welcome(e.message)
             } else {
                 onError(e.message ?: e.code)
@@ -379,6 +546,7 @@ class AppController(
         // This app has no "remove device" yet, so the copy names no screen for it.
         const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
             "what it saves. Remove this phone from your account, then add it again with \"Sign in with another device\"."
+        const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for OneLifeStack, or skip this for now."
     }
 
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)

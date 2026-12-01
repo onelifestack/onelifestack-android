@@ -1,0 +1,182 @@
+package com.onelifestack.android.ui
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import com.onelifestack.android.onboarding.Onboarding
+import com.onelifestack.android.onboarding.Reminder
+import com.onelifestack.android.onboarding.Starters
+
+/** Onboarding (spec 5.7), functional first: a plain reason before each permission, every step but the name skippable. */
+@Composable
+internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
+    val context = LocalContext.current
+    when (s.step) {
+        Onboarding.Step.NAME -> {
+            var name by rememberSaveable(s.name) { mutableStateOf(s.name) }
+            Title("Name this device")
+            Body("Your other devices will show this phone by this name.")
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(Onboarding.MAX_NAME) },
+                label = { Text("Device name") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            s.note?.let { Error(it) }
+            if (s.busy) Busy() else Primary("Continue") { model.onboardName(name) }
+        }
+        Onboarding.Step.USAGE -> {
+            Title("See your screen time")
+            Body("OneLifeStack counts how long you spend in each app on this phone, so you can see your day and get reminders to take a break.")
+            Body("Android calls this Usage Access. What it counts stays on your devices, encrypted. Nobody else can read it.")
+            Body("On the next screen, find OneLifeStack and turn on usage access. Then come back here.")
+            s.note?.let { Error(it) }
+            Primary("Open settings") { openUsageAccess(context) }
+            Secondary("I turned it on", onClick = { model.usageCheck() })
+            Skip(model)
+        }
+        Onboarding.Step.NOTIFICATIONS -> {
+            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.notificationsAnswered() }
+            Title("Reminders")
+            Body("OneLifeStack can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
+            Body("A reminder uses your own words. It never shows your screen time.")
+            Primary("Allow notifications") { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            Skip(model)
+        }
+        Onboarding.Step.STARTERS -> {
+            var picked by rememberSaveable { mutableStateOf(Starters.ALL.filter { it.on }.map { it.id }.toSet().toList()) }
+            Title("Pick some reminders")
+            Body("You can change or switch them off later.")
+            Starters.ALL.forEach { r ->
+                val on = r.id in picked
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = on, role = Role.Checkbox) { picked = if (it) picked + r.id else picked - r.id },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = on, onCheckedChange = null)
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text("${r.icon} ${r.title}", style = MaterialTheme.typography.titleMedium)
+                        Text(describe(r), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Primary("Save these") { model.startersChosen(picked.toSet()) }
+            Skip(model)
+        }
+        Onboarding.Step.SYNC -> {
+            Title("Sync your devices")
+            Body("With sync on, this phone shares its screen time and reminders with your other devices, end-to-end encrypted.")
+            Body("With sync off, everything stays on this phone, and each device reminds you on its own.")
+            Primary("Turn sync on") { model.syncChosen(true) }
+            Secondary("Keep sync off", onClick = { model.syncChosen(false) })
+            Secondary("Turn sync on and add your other devices", onClick = { model.syncChosen(on = true, addDevices = true) })
+            Skip(model)
+        }
+        Onboarding.Step.DONE -> Busy()
+    }
+}
+
+@Composable
+private fun Skip(model: AppController) =
+    TextButton(onClick = model::skipStep, modifier = Modifier.heightIn(min = 48.dp)) { Text("Skip for now") }
+
+/** "Every 60 min, 09:00–19:00" / "After 50 min of screen use" / "At 15:00 on weekdays". */
+internal fun describe(r: Reminder): String {
+    val window = if (r.from == r.until) "" else ", ${r.from}–${r.until}"
+    val days = when {
+        r.days.all { it } -> ""
+        r.days == List(7) { it < 5 } -> " on weekdays"
+        else -> " on some days"
+    }
+    return when (val t = r.trigger) {
+        is Reminder.Trigger.Clock ->
+            (if (t.every != null) "Every ${t.every} min" else "At ${t.at.joinToString(", ")}") + window + days
+        is Reminder.Trigger.Screen -> "After ${t.after} min of screen use" + window + days
+    } + if (r.on) "" else " (off to start with)"
+}
+
+/** Usage Access in system settings: this app's own page where the phone has one, else the list. */
+internal fun openUsageAccess(context: Context) {
+    val pkg = Uri.fromParts("package", context.packageName, null)
+    try {
+        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkg))
+    } catch (e: ActivityNotFoundException) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        } catch (e2: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+}
+
+/** Home: today's minutes on this phone (a plain list for now; the charts come in phase 5). */
+@Composable
+internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
+    val context = LocalContext.current
+    Title("Today on this phone")
+    s.note?.let { Error(it) }
+    if (s.usageOff) {
+        Error("Screen time is off: Usage Access isn't on for OneLifeStack, so time on this phone isn't being counted. Missing time is shown as missing, not as zero.")
+        Primary("Turn on Usage Access") { openUsageAccess(context) }
+    }
+    val t = s.today
+    when {
+        t == null -> if (!s.usageOff) Busy()
+        else -> {
+            Text(TimeText.duration(t.totalSeconds), style = MaterialTheme.typography.displaySmall)
+            val facts = listOfNotNull(
+                t.pickups?.let { "$it pickups" },
+                if (t.longestStretchMs > 0) "longest stretch ${TimeText.duration(t.longestStretchMs / 1000)}" else null,
+            )
+            if (facts.isNotEmpty()) Body(facts.joinToString(" · "))
+            if (t.apps.isEmpty()) Body(if (s.usageOff) "Nothing counted today yet." else "No app time today yet.")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                t.apps.forEach { a ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(a.name, style = MaterialTheme.typography.titleMedium)
+                            Text(a.category, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(TimeText.duration(a.seconds), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+    }
+    Body("Signed in as ${s.email}.")
+    Primary("Devices", onClick = model::goDevices)
+}

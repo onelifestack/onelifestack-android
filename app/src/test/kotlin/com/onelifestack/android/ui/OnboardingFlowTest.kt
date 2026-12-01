@@ -1,0 +1,228 @@
+package com.onelifestack.android.ui
+
+import com.onelifestack.android.FakeServerApi
+import com.onelifestack.android.account.AccountFlows
+import com.onelifestack.android.account.MemorySecrets
+import com.onelifestack.android.account.Secrets
+import com.onelifestack.android.account.WordList
+import com.onelifestack.android.onboarding.MemoryReminders
+import com.onelifestack.android.onboarding.Onboarding
+import com.onelifestack.android.onboarding.Onboarding.Step
+import com.onelifestack.android.pairing.ClaimerDriver
+import com.onelifestack.android.pairing.NewDeviceDriver
+import com.onelifestack.android.usage.AppToday
+import com.onelifestack.android.usage.Today
+import com.onelifestack.android.usage.Tracking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+/** Plan 4 phase 3: onboarding after an account arrives (spec 5.7), and Home's screen time. */
+class OnboardingFlowTest {
+    private val server = FakeServerApi()
+    private val secrets = MemorySecrets()
+    private val reminders = MemoryReminders()
+    private val english = WordList.english(java.io.File("src/main/assets/bip39-english.txt").readText())
+    private val root = ByteArray(16) { (it * 7).toByte() }
+
+    private class FakeScreenTime : AppController.ScreenTime {
+        var access = false
+        var reads = 0
+        var today: Today? = null
+        override fun hasAccess() = access
+        override suspend fun refresh(): Today? {
+            reads++
+            return today
+        }
+    }
+
+    private val st = FakeScreenTime()
+
+    private fun TestScope.controller(sdk: Int = 34, scope: CoroutineScope = backgroundScope) = AppController(
+        api = server,
+        secrets = secrets,
+        name = "Pixel 8",
+        wordList = { english },
+        elapsedMs = { testScheduler.currentTime },
+        scope = scope,
+        dispatcher = StandardTestDispatcher(testScheduler),
+        flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
+        onboarding = Onboarding(secrets, sdk, reminders),
+        screenTime = st,
+    ).also { it.retryStart(); runCurrent() }
+
+    private fun TestScope.createdAccount(c: AppController) {
+        c.create("a@b.c", "password", "A", "")
+        runCurrent()
+        val shown = c.screen.value as Screen.ShowWords
+        c.wordsWritten(shown)
+        val quiz = c.screen.value as Screen.Quiz
+        c.checkQuiz(quiz, quiz.quiz.positions.map { shown.words[it] })
+        runCurrent()
+    }
+
+    private val AppController.onboard get() = screen.value as Screen.Onboard
+
+    @Test fun aNewAccountIsOnboardedStepByStepThenLandsOnHomeWithTodaysMinutes() = runTest {
+        val c = controller()
+        createdAccount(c)
+        assertEquals(Screen.Onboard(Step.NAME, name = "Pixel 8"), c.screen.value)
+
+        c.onboardName("Om's phone")
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        assertEquals("Om's phone", server.names[secrets.getString(Secrets.DEVICE_ID)]) // PATCH /api/devices/{id}
+
+        c.usageCheck() // back from settings without turning it on
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        assertNotNull(c.onboard.note)
+        st.access = true
+        c.onStart() // back from settings, turned on: noticed on return
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c.onboard.step)
+
+        c.notificationsAnswered()
+        runCurrent()
+        assertEquals(Step.STARTERS, c.onboard.step)
+        c.startersChosen(setOf("starter-water", "starter-break"))
+        runCurrent()
+        assertEquals(setOf("starter-water", "starter-break"), reminders.all().filter { it.on }.map { it.id }.toSet())
+
+        st.today = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "App A", "Other", 600)), 600, 3, 600_000, Tracking.OK, 1)
+        c.syncChosen(on = true)
+        runCurrent()
+        val home = c.screen.value as Screen.Home
+        assertEquals(600L, home.today!!.totalSeconds)
+        assertEquals(false, home.usageOff)
+    }
+
+    @Test fun everyStepButTheNameCanBeSkipped() = runTest {
+        val c = controller()
+        createdAccount(c)
+        c.skipStep() // the name can't be skipped
+        runCurrent()
+        assertEquals(Step.NAME, c.onboard.step)
+        c.onboardName("")
+        assertNotNull(c.onboard.note)
+        c.onboardName("Phone")
+        runCurrent()
+        repeat(4) { c.skipStep(); runCurrent() }
+        val home = c.screen.value as Screen.Home
+        assertTrue("Usage Access never turned on: Home says so", home.usageOff)
+        assertTrue(reminders.rows.isEmpty())
+        assertNull(Onboarding(secrets, 34, reminders).syncOn())
+    }
+
+    @Test fun onboardingResumesAfterTheProcessDies() = runTest {
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val c = controller(scope = process1)
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        assertEquals(Step.USAGE, c.onboard.step)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel() // killed while in system settings
+        st.access = true
+        val c2 = controller()
+        assertEquals(Step.USAGE, c2.onboard.step) // where it stopped, not Home and not the name again
+        c2.onStart()
+        runCurrent()
+        assertEquals(Step.NOTIFICATIONS, c2.onboard.step)
+    }
+
+    @Test fun aPhoneAddedByQrNamesItselfAndAsksForAccessOnly() = runTest {
+        val owner = server.addAccount("owner@x.y")
+        server.sessions["claimer"] = owner.user.id
+        val c = controller(sdk = 30)
+        c.showCode()
+        runCurrent()
+        val code = ((c.screen.value as Screen.ShowCode).state as NewDeviceDriver.State.ShowCode).code
+        val claimer = ClaimerDriver(server, "claimer")
+        val compare = async { claimer.start(code.replace("-", "")) }
+        advanceTimeBy(10_000)
+        compare.await()
+        c.confirmJoin()
+        claimer.approve(root)
+        advanceTimeBy(5_000)
+        assertEquals(Step.NAME, c.onboard.step)
+        c.onboardName("Tablet")
+        runCurrent()
+        c.skipStep() // Usage Access
+        runCurrent()
+        assertTrue(c.screen.value is Screen.Home) // no notifications below 13; no starters or sync after a QR join
+    }
+
+    @Test fun backFromDevicesDuringOnboardingReturnsToTheStep() = runTest {
+        val c = controller()
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        c.goDevices()
+        c.back()
+        assertEquals(Step.USAGE, c.onboard.step)
+    }
+
+    @Test fun usageAccessRevokedLaterShowsTheWarningOnHome() = runTest {
+        st.access = true
+        val c = controller()
+        createdAccount(c)
+        c.onboardName("Phone")
+        runCurrent()
+        repeat(4) { c.skipStep(); runCurrent() }
+        assertEquals(false, (c.screen.value as Screen.Home).usageOff)
+        st.access = false // turned off in settings (or by the maker's cleanup)
+        c.onStart()
+        runCurrent()
+        assertEquals(true, (c.screen.value as Screen.Home).usageOff)
+    }
+
+    @Test fun signingOutForgetsTheOnboardingOfThatAccount() = runTest {
+        val c = controller()
+        createdAccount(c)
+        server.sessions.clear()
+        c.onboardName("Phone") // the rename answers 401: Sign in again
+        runCurrent()
+        val again = c.screen.value as Screen.SignIn
+        assertTrue(again.again)
+        c.forgetAccount()
+        runCurrent()
+        assertNull(Onboarding(secrets, 34, reminders).step())
+    }
+
+    @Test fun homeWritesDurationsInWholeMinutesAndStartersInPlainWords() {
+        assertEquals("0 min", TimeText.duration(59))
+        assertEquals("45 min", TimeText.duration(45 * 60 + 59))
+        assertEquals("1 h", TimeText.duration(3600))
+        assertEquals("2 h 05 min", TimeText.duration(2 * 3600 + 5 * 60))
+        val s = com.onelifestack.android.onboarding.Starters.ALL.associateBy { it.id }
+        assertEquals("Every 60 min, 09:00–19:00", describe(s.getValue("starter-water")))
+        assertEquals("After 50 min of screen use", describe(s.getValue("starter-break")))
+        assertEquals("At 15:00 on weekdays", describe(s.getValue("starter-walk")))
+        assertEquals("After 20 min of screen use (off to start with)", describe(s.getValue("starter-eyes")))
+    }
+
+    @Test fun theNameIsSentLaterWhenTheDeviceRegistersLate() = runTest {
+        val c = controller()
+        createdAccount(c)
+        val id = secrets.getString(Secrets.DEVICE_ID)!!
+        secrets.remove(Secrets.DEVICE_ID) // as if registration had not finished yet
+        c.onboardName("Phone")
+        runCurrent()
+        assertTrue(Onboarding(secrets, 34, reminders).namePending())
+        secrets.putAll(mapOf(Secrets.DEVICE_ID to id.encodeToByteArray()))
+        controller() // next start: resume sends it
+        runCurrent()
+        assertEquals("Phone", server.names[id])
+        assertTrue(!Onboarding(secrets, 34, reminders).namePending())
+    }
+}
