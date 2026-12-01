@@ -3,7 +3,7 @@ package com.onelifestack.android.sync
 import com.onelifestack.android.contract.Change
 
 /** [SyncDb] in memory: a transaction that throws leaves every map as it was, like Room's. */
-class MemorySyncDb : SyncDb {
+open class MemorySyncDb : SyncDb {
     val hours = LinkedHashMap<String, UsageHourRec>()
     val sessions = LinkedHashMap<String, SessionRec>()
     val apps = LinkedHashMap<String, AppRec>()
@@ -16,7 +16,8 @@ class MemorySyncDb : SyncDb {
     private var nextSeq = 1L
     private var depth = 0
 
-    private fun all(): List<MutableMap<*, *>> = listOf(hours, sessions, apps, devices, events, reminders, settings, kvs, outboxRows)
+    /** Every map a failed transaction puts back. */
+    protected open fun all(): List<MutableMap<*, *>> = listOf(hours, sessions, apps, devices, events, reminders, settings, kvs, outboxRows)
 
     @Suppress("UNCHECKED_CAST")
     @Synchronized

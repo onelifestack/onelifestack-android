@@ -14,12 +14,12 @@ import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.ReminderJson
 import com.onelifestack.android.onboarding.ReminderStore
-import com.onelifestack.android.usage.AppMeta
-import com.onelifestack.android.usage.Batch
-import com.onelifestack.android.usage.SessionRow
+import com.onelifestack.android.sync.AppRec
+import com.onelifestack.android.sync.SessionRec
+import com.onelifestack.android.sync.UsageHourRec
+import com.onelifestack.android.usage.LocalStore
 import com.onelifestack.android.usage.TrackerState
 import com.onelifestack.android.usage.Tracking
-import com.onelifestack.android.usage.UsageStore
 import com.onelifestack.android.usage.ZoneLog
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.security.SecureRandom
@@ -92,15 +92,17 @@ data class ReminderEntity(val id: String, val body: String)
 interface UsageDao {
     @Query("select * from st_tracker where one = 1") fun tracker(): TrackerEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putTracker(t: TrackerEntity)
-    @Insert(onConflict = OnConflictStrategy.IGNORE) fun addSessions(s: List<SessionEntity>)
+    @Query("select * from st_session where id = :id") fun session(id: String): SessionEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSession(s: SessionEntity)
     @Query("delete from st_session where `end` < :before") fun dropSessions(before: Long)
     @Query("select * from st_session where `end` > :from and start < :to order by start") fun sessions(from: Long, to: Long): List<SessionEntity>
-    @Query("select seconds from st_usage_hour where device_id = :d and app_id = :a and hour_start = :h") fun hour(d: String, a: String, h: Long): Int?
+    @Query("select * from st_usage_hour where device_id = :d and app_id = :a and hour_start = :h") fun hour(d: String, a: String, h: Long): UsageHourEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putHour(h: UsageHourEntity)
     @Query("select count from st_pickups where day = :day") fun pickups(day: String): Int?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putPickups(p: PickupEntity)
-    @Query("select * from st_app") fun apps(): List<AppEntity>
-    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putApps(a: List<AppEntity>)
+    @Query("select * from st_app where app_id = :id") fun app(id: String): AppEntity?
+    @Query("select * from st_app order by app_id") fun apps(): List<AppEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putApp(a: AppEntity)
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putReminders(r: List<ReminderEntity>)
     @Query("select * from st_reminder order by id") fun reminders(): List<ReminderEntity>
 }
@@ -120,68 +122,56 @@ abstract class LocalDb : RoomDatabase() {
         const val FILE = "ols-local.db"
         const val KEY = "db_key"
 
-        @Volatile private var instance: LocalDb? = null
+        private var opener: KeyedOpener<LocalDb>? = null
+
+        private fun opener(context: Context): KeyedOpener<LocalDb> = opener ?: context.applicationContext.let { app ->
+            KeyedOpener<LocalDb>(
+                name = KEY,
+                open = { key ->
+                    System.loadLibrary("sqlcipher")
+                    Room.databaseBuilder(app, LocalDb::class.java, FILE).openHelperFactory(SupportOpenHelperFactory(key)).build()
+                },
+                close = { it.close() },
+                deleteFile = { app.deleteDatabase(FILE) },
+                newKey = { ByteArray(32).also { SecureRandom().nextBytes(it) } },
+            ).also { opener = it }
+        }
 
         /**
          * The database, encrypted by SQLCipher with a random 32-byte key that only [Secrets] (Keystore-wrapped)
-         * holds. No key (a new install, or the account left this phone and the secrets were cleared): any old file
-         * can't be read any more, so it is deleted and a new one starts.
+         * holds. It never outlives that key ([KeyedOpener]): no key (a new install, or the secrets were cleared by an
+         * account leaving or a join wiping leftovers) closes and deletes any old file and starts a new one.
          */
-        fun get(context: Context, secrets: Secrets): LocalDb = instance ?: synchronized(this) {
-            instance ?: open(context.applicationContext, secrets).also { instance = it }
-        }
-
-        private fun open(context: Context, secrets: Secrets): LocalDb {
-            System.loadLibrary("sqlcipher")
-            val key = secrets.get(KEY) ?: ByteArray(32).also {
-                SecureRandom().nextBytes(it)
-                context.deleteDatabase(FILE)
-                secrets.putAll(mapOf(KEY to it))
-            }
-            return Room.databaseBuilder(context, LocalDb::class.java, FILE)
-                .openHelperFactory(SupportOpenHelperFactory(key))
-                .build()
-        }
+        fun get(context: Context, secrets: Secrets): LocalDb = synchronized(this) { opener(context).get(secrets) }
 
         /** The account left this phone: close and delete the file (its key goes with the cleared secrets). */
-        fun wipe(context: Context) = synchronized(this) {
-            instance?.close()
-            instance = null
-            context.applicationContext.deleteDatabase(FILE)
-        }
+        fun wipe(context: Context) = synchronized(this) { opener(context).wipe() }
     }
 }
 
-/** [UsageStore] over [LocalDb]: each read is one transaction, applied only over the version it started from. */
-class RoomUsageStore(private val db: LocalDb) : UsageStore {
+/** [LocalStore] over [LocalDb]: rows only; the rules are [com.onelifestack.android.usage.ScreenTimeStore]'s. */
+class RoomLocalStore(private val db: LocalDb) : LocalStore {
     private val dao = db.usage()
 
-    override fun state(): TrackerState? = dao.tracker()?.toState()
+    override fun <T> tx(block: () -> T): T = db.runInTransaction<T>(block)
 
-    override fun apply(expectedVersion: Long?, batch: Batch): Boolean = db.runInTransaction<Boolean> {
-        if (dao.tracker()?.version != expectedVersion) return@runInTransaction false
-        dao.addSessions(batch.sessions.map { SessionEntity(it.id, it.deviceId, it.appId, it.start, it.end) })
-        for ((k, s) in batch.hours) {
-            val (d, a, h) = k
-            dao.putHour(UsageHourEntity(d, a, h, minOf(3600, (dao.hour(d, a, h) ?: 0) + s)))
-        }
-        for ((day, n) in batch.pickups) dao.putPickups(PickupEntity(day, (dao.pickups(day) ?: 0) + n))
-        dao.putApps(batch.apps.map { AppEntity(it.appId, it.name, it.category) })
-        dao.dropSessions(batch.dropSessionsBefore)
-        dao.putTracker(batch.state.toEntity())
-        true
-    }
-
-    override fun setTracking(t: Tracking, initial: TrackerState) = db.runInTransaction {
-        val cur = state() ?: initial
-        dao.putTracker(cur.copy(version = cur.version + 1, tracking = t).toEntity())
-    }
-
-    override fun sessions(from: Long, to: Long) = dao.sessions(from, to).map { SessionRow(it.id, it.deviceId, it.appId, it.start, it.end) }
-
+    override fun tracker(): TrackerState? = dao.tracker()?.toState()
+    override fun putTracker(s: TrackerState) = dao.putTracker(s.toEntity())
+    override fun session(id: String) = dao.session(id)?.let { SessionRec(it.id, it.deviceId, it.appId, it.start, it.end, it.hlc) }
+    override fun putSession(r: SessionRec) = dao.putSession(SessionEntity(r.id, r.deviceId, r.appId, r.start, r.end, r.hlc))
+    override fun hour(deviceId: String, appId: String, hourStart: Long) =
+        dao.hour(deviceId, appId, hourStart)?.let { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun putHour(r: UsageHourRec) = dao.putHour(UsageHourEntity(r.deviceId, r.appId, r.hourStart, r.seconds, r.hlc))
+    override fun app(appId: String) = dao.app(appId)?.toRec()
+    override fun putApp(r: AppRec) = dao.putApp(AppEntity(r.appId, r.name, r.category, r.hlc))
     override fun pickups(day: String) = dao.pickups(day)
+    override fun putPickups(day: String, count: Int) = dao.putPickups(PickupEntity(day, count))
+    override fun dropSessions(before: Long) = dao.dropSessions(before)
+    override fun sessionsBetween(from: Long, to: Long) =
+        dao.sessions(from, to).map { SessionRec(it.id, it.deviceId, it.appId, it.start, it.end, it.hlc) }
+    override fun allApps() = dao.apps().map { it.toRec() }
 
-    override fun apps() = dao.apps().associate { it.appId to AppMeta(it.appId, it.name, it.category) }
+    private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
 
     private fun TrackerEntity.toState() = TrackerState(
         version, eventsFrom, readUntil, front, openStart, pausedAt, screenOn,

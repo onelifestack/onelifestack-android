@@ -352,6 +352,25 @@ class UsageReaderTest {
         assertEquals(2, store.applies) // the other read, then this one's retry with nothing new
     }
 
+    /**
+     * Review follow-up 4 (PR #13): a read over events whose sessions are already stored (here the reader's state was
+     * lost, so it starts again from midnight) adds no hours for them: the session and its hours are one write.
+     */
+    @Test fun aSessionSeenAgainDoesNotAddItsHoursAgain() {
+        boot = t("2026-12-01T00:00:00Z")
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.a")
+        ev("2026-12-01T10:20:00Z", PAUSED, "com.a")
+        readAt("2026-12-01T10:30:00Z")
+        assertEquals(1200, store.secondsOf("com.a"))
+        store.st = null
+        ev("2026-12-01T10:40:00Z", RESUMED, "com.b")
+        ev("2026-12-01T10:50:00Z", PAUSED, "com.b")
+        readAt("2026-12-01T11:00:00Z")
+        assertEquals(1, store.sessionRows.values.count { it.appId == "com.a" })
+        assertEquals(1200, store.secondsOf("com.a"))
+        assertEquals(600, store.secondsOf("com.b")) // a new session in the same read still counts
+    }
+
     @Test fun withNoDeviceIdYetNothingIsReadAndNothingIsLost() {
         boot = t("2026-12-01T00:00:00Z")
         device = null

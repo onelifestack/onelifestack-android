@@ -12,9 +12,8 @@ data class AppMeta(val appId: String, val name: String, val category: String)
 
 /** One read's results, stored all together or not at all. */
 class Batch(
+    /** Each new session adds its seconds to its UTC hours ([Hours.split]); one already stored adds nothing. */
     val sessions: List<SessionRow>,
-    /** Seconds to add, by (deviceId, appId, hourStart); a row never goes past 3600. */
-    val hours: Map<Triple<String, String, Long>, Int>,
     /** Pickups to add, by local day `YYYY-MM-DD`. */
     val pickups: Map<String, Int>,
     /** Apps seen for the first time, or a better label for one stored under its package name: stored as given. */
@@ -114,14 +113,7 @@ class UsageReader(
             val zones = st.zones.seen(st.readUntil ?: st.eventsFrom, zone())
             val out = Sessionizer.run(st.copy(zones = zones), events, now, bootMs(), ignored())
             val known = store.apps()
-            val hours = LinkedHashMap<Triple<String, String, Long>, Int>()
-            val sessions = out.closed.map { s ->
-                Hours.split(s.start, s.end).forEach { (h, sec) ->
-                    val k = Triple(id, s.appId, h)
-                    hours[k] = (hours[k] ?: 0) + sec
-                }
-                SessionRow("$id|${s.appId}|${s.start}", id, s.appId, s.start, s.end)
-            }
+            val sessions = out.closed.map { s -> SessionRow("$id|${s.appId}|${s.start}", id, s.appId, s.start, s.end) }
             val pickups = if (source.screenEvents) out.screenOns.groupingBy { zones.dayOf(it).toString() }.eachCount() else emptyMap()
             // new apps, and apps stored under their package name for lack of a label that the phone now shows
             val newApps = (out.closed.map { it.appId } + listOfNotNull(out.state.front)).distinct()
@@ -139,7 +131,7 @@ class UsageReader(
                 tracking = Tracking.OK,
                 zones = zones.prunedBefore(keepFrom),
             )
-            val batch = Batch(sessions, hours, pickups, newApps, next, keepFrom)
+            val batch = Batch(sessions, pickups, newApps, next, keepFrom)
             if (store.apply(stored?.version, batch)) return Outcome.Read(sessions.size)
         }
         Outcome.Busy

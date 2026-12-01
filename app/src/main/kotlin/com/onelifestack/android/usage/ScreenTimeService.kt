@@ -11,7 +11,7 @@ import androidx.work.WorkerParameters
 import com.onelifestack.android.account.SecretStore
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.data.LocalDb
-import com.onelifestack.android.data.RoomUsageStore
+import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.ui.AppController
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -30,7 +30,7 @@ class ScreenTimeService private constructor(context: Context, private val secret
     private fun reader(): UsageReader = current ?: synchronized(this) {
         current ?: UsageReader(
             source = source,
-            store = RoomUsageStore(LocalDb.get(app, secrets)),
+            store = ScreenTimeStore(RoomLocalStore(LocalDb.get(app, secrets))),
             deviceId = { secrets.getString(Secrets.DEVICE_ID) },
             nowMs = System::currentTimeMillis,
             bootMs = { System.currentTimeMillis() - SystemClock.elapsedRealtime() },
