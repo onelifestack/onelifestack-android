@@ -1,0 +1,151 @@
+package com.onelifestack.android.net
+
+import com.onelifestack.android.account.Rebind
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.IOException
+import kotlin.coroutines.resumeWithException
+
+/**
+ * A failed call, keeping the server's problem-details `code` (docs/API.md "Errors"). Status 0 is "network": no
+ * answer at all. A body without a code gets one from the status ([codeFor]), so callers can match on codes alone.
+ */
+class ApiError(
+    val status: Int,
+    val code: String,
+    message: String,
+    val retryAfterSeconds: Long? = null,
+    val fieldErrors: Map<String, String> = emptyMap(),
+) : Exception(message) {
+    override fun toString() = "ApiError($status, $code)"
+
+    companion object {
+        const val NETWORK = "network"
+
+        fun codeFor(status: Int): String = when (status) {
+            401 -> "unauthorized"
+            403 -> "forbidden"
+            404 -> "not_found"
+            409 -> "conflict"
+            410 -> "gone"
+            429 -> "rate_limited"
+            else -> "error"
+        }
+    }
+}
+
+/**
+ * The server's clock from the `Date` header of the latest answer, carried forward on a monotonic clock
+ * (`SystemClock.elapsedRealtime` in the app), so a re-bind proof can be dated in server time (docs/API.md "Re-bind").
+ */
+class ServerClock(private val elapsedMs: () -> Long) {
+    private var serverAt: Long? = null
+    private var seenAt = 0L
+
+    @Synchronized
+    fun seen(dateHeader: String?) {
+        val t = Rebind.serverTimeMs(dateHeader) ?: return
+        serverAt = t
+        seenAt = elapsedMs()
+    }
+
+    /** Null until an answer with a usable `Date` header was seen. */
+    @Synchronized
+    fun nowMs(): Long? = serverAt?.let { it + maxOf(0, elapsedMs() - seenAt) }
+}
+
+/**
+ * JSON over OkHttp, off the main thread (OkHttp's own threads), cancelled with the coroutine. No cookies are kept;
+ * a bearer token or `X-Pair-Secret` is added only where a caller passes one.
+ */
+class Http(baseUrl: String, private val client: OkHttpClient, val clock: ServerClock) {
+    private val base = baseUrl.trimEnd('/')
+
+    class Reply(val status: Int, val body: Any?, val headers: okhttp3.Headers) {
+        fun obj(): JSONObject = body as? JSONObject ?: throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
+        fun arr(): JSONArray = body as? JSONArray ?: throw ApiError(status, "bad_reply", "The server sent an answer this app can't read.")
+    }
+
+    suspend fun send(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        bearer: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Reply {
+        val b = Request.Builder().url(base + path).header("Accept", "application/json")
+        bearer?.let { b.header("Authorization", "Bearer $it") }
+        headers.forEach { (k, v) -> b.header(k, v) }
+        val payload = when {
+            body != null -> body.toString().toRequestBody(JSON)
+            method == "GET" || method == "DELETE" -> null
+            else -> ByteArray(0).toRequestBody(null)
+        }
+        b.method(method, payload)
+        val res = try {
+            client.newCall(b.build()).await()
+        } catch (e: IOException) {
+            throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
+        }
+        return res.use { r ->
+            clock.seen(r.header("Date"))
+            val text = r.body?.string().orEmpty()
+            val parsed = if (text.isBlank()) null else parse(text)
+            if (!r.isSuccessful) throw problem(r, parsed)
+            Reply(r.code, parsed, r.headers)
+        }
+    }
+
+    private fun problem(r: Response, parsed: Any?): ApiError {
+        val p = parsed as? JSONObject
+        val code = p?.str("code") ?: ApiError.codeFor(r.code)
+        val detail = p?.str("detail") ?: defaultMessage(r.code)
+        val fields = LinkedHashMap<String, String>()
+        p?.optJSONObject("fieldErrors")?.let { f -> f.keys().forEach { k -> f.str(k)?.let { fields[k] = it } } }
+        val retry = r.header("Retry-After")?.trim()?.toLongOrNull()
+        return ApiError(r.code, code, detail, retry, fields)
+    }
+
+    private fun defaultMessage(status: Int) = when (status) {
+        401 -> "You're signed out. Sign in again."
+        429 -> "Too many tries. Wait a little and try again."
+        else -> "Something went wrong. Try again."
+    }
+
+    companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        private fun parse(text: String): Any? =
+            try {
+                JSONTokener(text).nextValue()
+            } catch (e: JSONException) {
+                null
+            }
+
+        private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+            enqueue(object : Callback {
+                override fun onResponse(call: Call, response: Response) {
+                    cont.resume(response) { _, r, _ -> r.close() }
+                }
+
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isCancelled) cont.resumeWithException(e)
+                }
+            })
+            cont.invokeOnCancellation { runCatching { cancel() } }
+        }
+    }
+}
+
+/** A string field, or null when it is absent or JSON null (org.json's optString would give "null" or ""). */
+fun JSONObject.str(name: String): String? = if (has(name) && !isNull(name)) get(name).toString() else null

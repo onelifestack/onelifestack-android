@@ -1,0 +1,212 @@
+package com.onelifestack.android.net
+
+import com.onelifestack.android.account.ServerCheck
+import com.onelifestack.android.contract.B64
+import org.json.JSONObject
+
+/*
+ * docs/API.md (vendored from onelifestack-app): Auth, Account vault check, Devices and Pairing, as typed calls.
+ * Keys, commits, nonces, secrets and sealed roots are standard base64 on the wire.
+ */
+
+data class User(val id: String, val email: String)
+
+class TokenReply(val token: String, val user: User) {
+    override fun toString() = "TokenReply(user=$user)"
+}
+
+data class DeviceView(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val boxPub: String,
+    val signPub: String,
+    val current: Boolean,
+    val live: Boolean,
+)
+
+/** `rebind` of `POST /api/devices` (docs/API.md "Re-bind"). */
+data class RebindBody(val deviceId: String, val at: Long, val sig: String)
+
+class PairCreated(val id: String, val code: String, val secret: String, val expiresAt: String?) {
+    override fun toString() = "PairCreated($id, $code)"
+}
+
+/** The new device's poll, `GET /api/pair/{id}` with `X-Pair-Secret`. */
+class PairPoll(
+    val status: String,
+    val claimerCommit: String?,
+    val nonce: String?,
+    val claimerPub: String?,
+    val sealedRoot: String?,
+    val token: String?,
+    val accountEmail: String?,
+)
+
+data class PairClaimed(val id: String, val newPub: String, val name: String, val kind: String)
+
+data class ClaimerPoll(val status: String, val nonce: String?)
+
+/** Everything the account and pairing flows need from the server; faked in the JVM tests. */
+interface ServerApi {
+    /** The server's time now, from the latest `Date` header; null before any answer. */
+    fun serverNowMs(): Long?
+
+    suspend fun register(email: String, password: String, displayName: String, inviteToken: String?)
+    suspend fun token(email: String, password: String, deviceName: String): TokenReply
+    suspend fun me(token: String): User
+
+    /** `DELETE /api/auth/session`: ends this token's own session. */
+    suspend fun endSession(token: String)
+
+    suspend fun getCheck(token: String): ServerCheck
+
+    /** False when the account already has one (409 `exists`). */
+    suspend fun putCheck(token: String, check: String): Boolean
+
+    suspend fun listDevices(token: String): List<DeviceView>
+    suspend fun registerDevice(
+        token: String,
+        name: String,
+        boxPub: ByteArray,
+        signPub: ByteArray,
+        rebind: RebindBody?,
+    ): DeviceView
+
+    suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated
+    suspend fun pairPoll(id: String, secret: String): PairPoll
+    suspend fun pairReady(id: String, secret: String, nonce: ByteArray)
+    suspend fun pairClaim(token: String, code: String, claimerCommit: String): PairClaimed
+    suspend fun pairClaimerView(token: String, id: String): ClaimerPoll
+    suspend fun pairReveal(token: String, id: String, claimerPub: ByteArray)
+    suspend fun pairApprove(token: String, id: String, sealedRoot: String)
+}
+
+/** [ServerApi] over [Http]. */
+class OlsApi(private val http: Http) : ServerApi {
+    override fun serverNowMs(): Long? = http.clock.nowMs()
+
+    override suspend fun register(email: String, password: String, displayName: String, inviteToken: String?) {
+        // /register is public but not exempt from CSRF: fetch the token, send it as cookie and header.
+        val csrf = http.send("GET", "/api/auth/csrf").obj()
+        val header = csrf.str("headerName") ?: "X-XSRF-TOKEN"
+        val value = csrf.str("token") ?: throw ApiError(200, "bad_reply", "The server sent an answer this app can't read.")
+        val body = JSONObject().put("email", email).put("password", password).put("displayName", displayName)
+        inviteToken?.takeIf { it.isNotBlank() }?.let { body.put("inviteToken", it.trim()) }
+        val reply = http.send("POST", "/api/auth/register", body, headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value"))
+        // The register call also opened a browser-style session (a cookie we don't keep): end it, best effort.
+        val session = reply.headers.values("Set-Cookie").firstOrNull { it.startsWith("ols_session=") }?.substringBefore(';')
+        if (session != null) {
+            runCatching {
+                http.send("POST", "/api/auth/logout", headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value; $session"))
+            }
+        }
+    }
+
+    override suspend fun token(email: String, password: String, deviceName: String): TokenReply {
+        val body = JSONObject().put("email", email).put("password", password).put("deviceName", deviceName.take(80))
+        val o = http.send("POST", "/api/auth/token", body).obj()
+        return TokenReply(o.need("token"), user(o.getJSONObject("user")))
+    }
+
+    override suspend fun me(token: String): User = user(http.send("GET", "/api/auth/me", bearer = token).obj())
+
+    override suspend fun endSession(token: String) {
+        http.send("DELETE", "/api/auth/session", bearer = token)
+    }
+
+    override suspend fun getCheck(token: String): ServerCheck {
+        val o = http.send("GET", "/api/account/vault-check", bearer = token).body as? JSONObject
+        return o?.str("check")?.let { ServerCheck.Blob(it) } ?: ServerCheck.None
+    }
+
+    override suspend fun putCheck(token: String, check: String): Boolean =
+        try {
+            http.send("PUT", "/api/account/vault-check", JSONObject().put("check", check), bearer = token)
+            true
+        } catch (e: ApiError) {
+            if (e.status == 409) false else throw e
+        }
+
+    override suspend fun listDevices(token: String): List<DeviceView> {
+        val a = http.send("GET", "/api/devices", bearer = token).arr()
+        return (0 until a.length()).map { device(a.getJSONObject(it)) }
+    }
+
+    override suspend fun registerDevice(
+        token: String,
+        name: String,
+        boxPub: ByteArray,
+        signPub: ByteArray,
+        rebind: RebindBody?,
+    ): DeviceView {
+        val body = JSONObject().put("name", name.take(80)).put("kind", KIND)
+            .put("boxPub", B64.encode(boxPub)).put("signPub", B64.encode(signPub))
+        rebind?.let { body.put("rebind", JSONObject().put("deviceId", it.deviceId).put("at", it.at).put("sig", it.sig)) }
+        return device(http.send("POST", "/api/devices", body, bearer = token).obj())
+    }
+
+    override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: Pair<String, String>?): PairCreated {
+        val body = JSONObject().put("newPub", B64.encode(newPub)).put("name", name.take(80)).put("kind", KIND)
+        replaces?.let { (id, secret) -> body.put("replaces", JSONObject().put("id", id).put("secret", secret)) }
+        val o = http.send("POST", "/api/pair", body).obj()
+        return PairCreated(o.need("id"), o.need("code"), o.need("secret"), o.str("expiresAt"))
+    }
+
+    override suspend fun pairPoll(id: String, secret: String): PairPoll {
+        val o = http.send("GET", "/api/pair/${seg(id)}", headers = mapOf(SECRET to secret)).obj()
+        return PairPoll(
+            o.need("status"), o.str("claimerCommit"), o.str("nonce"), o.str("claimerPub"),
+            o.str("sealedRoot"), o.str("token"), o.str("accountEmail"),
+        )
+    }
+
+    override suspend fun pairReady(id: String, secret: String, nonce: ByteArray) {
+        http.send("POST", "/api/pair/${seg(id)}/ready", JSONObject().put("nonce", B64.encode(nonce)), headers = mapOf(SECRET to secret))
+    }
+
+    override suspend fun pairClaim(token: String, code: String, claimerCommit: String): PairClaimed {
+        val body = JSONObject().put("code", code).put("claimerCommit", claimerCommit)
+        val o = try {
+            http.send("POST", "/api/pair/claim", body, bearer = token).obj()
+        } catch (e: ApiError) {
+            // like the web: only a bodyless 409/410 is renamed; server codes (no_device, rate_limited ...) stay
+            throw when {
+                e.status == 409 && e.code == "conflict" -> ApiError(409, "already_claimed", e.message ?: "", e.retryAfterSeconds)
+                e.status == 410 && e.code == "gone" -> ApiError(410, "expired", e.message ?: "", e.retryAfterSeconds)
+                else -> e
+            }
+        }
+        return PairClaimed(o.need("id"), o.need("newPub"), o.str("name") ?: "", o.str("kind") ?: "")
+    }
+
+    override suspend fun pairClaimerView(token: String, id: String): ClaimerPoll {
+        val o = http.send("GET", "/api/pair/${seg(id)}/claimer", bearer = token).obj()
+        return ClaimerPoll(o.need("status"), o.str("nonce"))
+    }
+
+    override suspend fun pairReveal(token: String, id: String, claimerPub: ByteArray) {
+        http.send("POST", "/api/pair/${seg(id)}/reveal", JSONObject().put("claimerPub", B64.encode(claimerPub)), bearer = token)
+    }
+
+    override suspend fun pairApprove(token: String, id: String, sealedRoot: String) {
+        http.send("POST", "/api/pair/${seg(id)}/approve", JSONObject().put("sealedRoot", sealedRoot), bearer = token)
+    }
+
+    companion object {
+        const val KIND = "android"
+        const val SECRET = "X-Pair-Secret"
+
+        private fun seg(id: String) = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+
+        private fun JSONObject.need(name: String): String =
+            str(name) ?: throw ApiError(200, "bad_reply", "The server sent an answer this app can't read.")
+
+        private fun user(o: JSONObject) = User(o.need("id"), o.need("email"))
+
+        private fun device(o: JSONObject) = DeviceView(
+            o.need("id"), o.str("name") ?: "", o.str("kind") ?: "", o.str("boxPub") ?: "", o.str("signPub") ?: "",
+            o.optBoolean("current", false), o.optBoolean("live", true),
+        )
+    }
+}
