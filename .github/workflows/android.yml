@@ -72,6 +72,17 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: ./gradlew connectedDebugAndroidTest
+      # The reminder proof must really run: a skip (its guard is an assumption) would otherwise leave the job green
+      - name: The reminder proof ran, every test, none skipped
+        shell: python3 {0}
+        run: |
+          import glob, sys, xml.etree.ElementTree as ET
+          cases = [c for f in glob.glob("app/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True)
+                   for c in ET.parse(f).getroot().iter("testcase") if c.get("classname", "").endswith(".ReminderProofTest")]
+          ran = [c for c in cases if c.find("skipped") is None and c.find("failure") is None and c.find("error") is None]
+          print(f"ReminderProofTest: {len(cases)} found, {len(ran)} passed")
+          if len(cases) < 5 or len(ran) != len(cases):
+              sys.exit("the reminder proof did not run in full (skipped, failed or missing)")
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
