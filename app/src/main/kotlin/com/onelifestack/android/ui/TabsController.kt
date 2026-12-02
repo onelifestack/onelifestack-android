@@ -28,7 +28,8 @@ interface TabsData {
     /** Each reminder's next time from this phone's view. */
     fun upcoming(): Map<String, Long>
     /** Saves the fields of [after] that differ from [before] (what the screen started from); null: every field. */
-    fun saveReminder(before: Reminder?, after: Reminder)
+    /** False (nothing written) when an edit reaches a reminder another device deleted meanwhile. */
+    fun saveReminder(before: Reminder?, after: Reminder): Boolean
     fun deleteReminder(id: String)
     fun saveSettings(patch: Map<String, JsonValue>)
     fun syncOn(): Boolean
@@ -195,8 +196,8 @@ class TabsController(
         show(s.copy(form = form, errors = emptyMap(), busy = true))
         io({ show(s.copy(form = form, busy = false, error = "That didn't save. Try again.")) }) {
             val id = s.id ?: data.newId()
-            data.saveReminder(s.start?.toReminder(id), form.toReminder(id))
-            goReminders("Saved.")
+            val saved = data.saveReminder(s.start?.toReminder(id), form.toReminder(id))
+            goReminders(if (saved) "Saved." else DELETED_ELSEWHERE)
         }
     }
 
@@ -212,8 +213,8 @@ class TabsController(
     /** The switch on a reminder's row: only `on` changes, whatever else synced in since the list was read. */
     fun setOn(r: Reminder, on: Boolean) {
         io({ show(Screen.Reminders(error = it)) }) {
-            data.saveReminder(r, r.copy(on = on))
-            goReminders()
+            val saved = data.saveReminder(r, r.copy(on = on))
+            goReminders(if (saved) null else DELETED_ELSEWHERE)
         }
     }
 
@@ -338,5 +339,10 @@ class TabsController(
             val root = secrets.get(Secrets.ROOT) ?: throw IllegalStateException("no root")
             show(Screen.RecoveryCodeShown(RecoveryCode.rootToCode(root), email()))
         }
+    }
+
+    companion object {
+        /** The web's words when an edit reaches a reminder another device deleted (PR #21 review, minor 3). */
+        const val DELETED_ELSEWHERE = "This reminder was deleted on another device."
     }
 }

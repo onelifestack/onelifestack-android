@@ -55,6 +55,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     @Volatile var unlockedAt: Long? = null
     @Volatile var stoppedAt: Long? = null
 
+    /**
+     * App lock: locked, waiting for the screen-lock confirm ([AppLock.waiting]). Kept here, not in the activity, so an
+     * activity recreated while the confirm covers it (not a config change) starts locked (PR #21 review, minor 2).
+     */
+    @Volatile var lockWaiting: Boolean = false
+
     /** Settings → App lock, read off the main thread by MainActivity. */
     fun appLock(): Boolean = secrets.get(AppLock.KEY)?.let { it.isNotEmpty() && it[0] == 1.toByte() } ?: false
 

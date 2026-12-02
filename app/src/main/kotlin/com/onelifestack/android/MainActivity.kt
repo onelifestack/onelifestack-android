@@ -47,8 +47,14 @@ class MainActivity : ComponentActivity() {
     private val confirm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK) {
             vm.unlockedAt = SystemClock.elapsedRealtime()
-            gate = AppLock.Gate.OPEN
+            moveGate(AppLock.Gate.OPEN)
         }
+    }
+
+    /** Every gate change goes through here: the ViewModel keeps "locked, waiting for confirm" past this activity. */
+    private fun moveGate(g: AppLock.Gate) {
+        gate = g
+        vm.lockWaiting = AppLock.waiting(g)
     }
 
     private fun deviceSecure() = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
@@ -102,7 +108,7 @@ class MainActivity : ComponentActivity() {
     private fun askToUnlock() {
         val i = screenLockIntent(this, "Unlock OneLifeStack", "Confirm it's you")
         if (i == null) { // the screen lock was removed meanwhile: nothing to ask for
-            gate = AppLock.Gate.OPEN
+            moveGate(AppLock.Gate.OPEN)
             return
         }
         confirm.launch(i)
@@ -113,13 +119,14 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         model.onStart()
         // known off (read or set earlier in this process): never covered, so the screens keep their unsaved fields
-        gate = AppLock.onStart(gate, vm.appLockOn.value, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
+        // locked and waiting for the confirm when the activity was recreated: starts locked (PR #21 review, minor 2)
+        moveGate(AppLock.onStart(gate, vm.appLockOn.value, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockWaiting))
         lifecycleScope.launch {
             // the Keystore: off the main thread. A failed read keeps it locked if the lock could be on (never opens it)
             val on = withContext(Dispatchers.IO) { runCatching { vm.appLock() }.getOrDefault(gate != AppLock.Gate.OPEN) }
             vm.appLockOn.value = on
             val was = gate
-            gate = AppLock.afterRead(was, on, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
+            moveGate(AppLock.afterRead(was, on, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockWaiting))
             if (gate == AppLock.Gate.LOCKED && was != AppLock.Gate.LOCKED) askToUnlock()
         }
     }

@@ -33,20 +33,37 @@ object AppLock {
      * On start, before the read: [known] is the setting as last read or set in this process (null: not yet). Known
      * off never covers (the screens stay, with their unsaved fields); otherwise covered when the app would have to ask
      * if the lock were on. Locked stays locked.
+     *
+     * [waitingForConfirm]: the ViewModel's "locked, waiting for the screen-lock confirm" ([waiting]). It outlives the
+     * activity, so one recreated while the confirm covered it (its `stoppedAt` only seconds old) starts locked too,
+     * never opened by the "away for a minute" rule.
      */
-    fun onStart(current: Gate, known: Boolean?, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
-        current == Gate.LOCKED -> Gate.LOCKED
+    fun onStart(
+        current: Gate, known: Boolean?, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long,
+        waitingForConfirm: Boolean = false,
+    ): Gate = when {
+        current == Gate.LOCKED || waitingForConfirm -> Gate.LOCKED
         known == false -> Gate.OPEN
         needsUnlock(true, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.CHECKING
         else -> Gate.OPEN
     }
 
     /** After the read: locked when it must ask now; otherwise open (a locked one stays locked until unlocked). */
-    fun afterRead(current: Gate, enabled: Boolean, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
+    fun afterRead(
+        current: Gate, enabled: Boolean, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long,
+        waitingForConfirm: Boolean = false,
+    ): Gate = when {
         needsUnlock(enabled, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.LOCKED
-        current == Gate.LOCKED && enabled && deviceSecure -> Gate.LOCKED
+        (current == Gate.LOCKED || waitingForConfirm) && enabled && deviceSecure -> Gate.LOCKED
         else -> Gate.OPEN
     }
+
+    /**
+     * The ViewModel's flag for [gate]: set while not open (locked until the confirm comes back OK, or covered while the
+     * read decides, which only happens when it would lock if the setting is on), cleared once open. A recreate during
+     * the read therefore can't open it either; a setting read as off still opens ([afterRead]).
+     */
+    fun waiting(gate: Gate) = gate != Gate.OPEN
 
     /** FLAG_SECURE while App lock is on (and can lock): Recents and screenshots show nothing of the app. */
     fun secureWindow(enabled: Boolean, deviceSecure: Boolean) = enabled && deviceSecure

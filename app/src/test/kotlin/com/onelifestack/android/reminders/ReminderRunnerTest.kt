@@ -225,6 +225,56 @@ class ReminderRunnerTest {
         assertEquals(1, events("fired").size)
     }
 
+    /** The instrumented proof's inputs (ReminderProofTest), pinned here where they run on every build. */
+    private fun proofReminder(): String {
+        db.tx { db.allFields(com.onelifestack.android.sync.FieldTable.REMINDER).forEach { (id, _) -> Own.reminder(db, me, id, mapOf("on" to com.onelifestack.android.contract.JsonBool(false)), at(8, 0)) } }
+        val r = com.onelifestack.android.onboarding.Reminder(
+            "proof-drink", "Drink water", "Time for a glass of water.", "💧",
+            com.onelifestack.android.onboarding.Reminder.Trigger.Clock(null, listOf("10:00")),
+            List(7) { true }, "00:00", "00:00", null, markDone = true, on = true,
+        )
+        db.tx { Own.reminder(db, me, r.id, SyncedReminders.fieldsOf(r), at(9, 59)) }
+        return r.id
+    }
+
+    @Test fun theProofsClockReminderAtTheCurrentMinuteIsDueWithDone() = runTest {
+        val id = proofReminder()
+        val d = runner.tick().single()
+        assertEquals(id, d.reminderId)
+        assertEquals("2026-12-01@10:00", d.slot)
+        assertTrue(d.markDone)
+    }
+
+    @Test fun theProofsPeerPingThatJustShowedTheSlotKeepsItOffThePhone() = runTest {
+        val id = proofReminder()
+        db.putDevice(DeviceRec("desk-1", "Laptop", "desktop", null, "ok", null, "h"))
+        presence = listOf(PresenceItem("desk-1", Presence.seal(key, "desk-1", Presence("idle", null, t, Engine.firedKey(id, "2026-12-01@10:00"))), null))
+        assertEquals(emptyList<Due>(), runner.tick())
+        assertEquals(0, events("fired").size)
+    }
+
+    /**
+     * PR #21 review, minor 1: three slots due together with an announce that hangs must not take 3 x 3 s (with the
+     * presence fetch, past the ~10 s `goAsync` budget). The announces run side by side under one 3 s timeout, and the
+     * sync round is still planned after them.
+     */
+    @Test fun threeDueSlotsWithAHangingAnnounceFinishInAboutThreeSeconds() = runTest {
+        for (id in listOf("water-2", "water-3")) {
+            val r = Starters.ALL.first { it.id == "starter-water" }.copy(id = id)
+            db.tx { Own.reminder(db, me, id, SyncedReminders.fieldsOf(r), at(8, 0)) }
+        }
+        var announcing = 0
+        send = { announcing++; delay(60_000); announced += it }
+        var announcesStartedBeforeChanged = -1
+        onChanged = { changes++; announcesStartedBeforeChanged = announcing }
+        val d = runner.tick()
+        assertEquals(3, d.size)
+        assertEquals(3, shown.size)
+        assertTrue("took ${currentTime} ms", currentTime in ReminderRunner.NET_TIMEOUT_MS..ReminderRunner.NET_TIMEOUT_MS + 500)
+        assertEquals(3, announcesStartedBeforeChanged)
+        assertEquals(1, changes)
+    }
+
     /**
      * Review of the PR #19 fixes, minor 3: the check inside the sync-soon job plans a sync round, which REPLACEs (so
      * cancels) that very job; the announce must already be out by then.
