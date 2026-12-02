@@ -168,6 +168,11 @@ class TabsControllerTest {
         assertEquals(false, v.timezoneSet)
         t.setAppLock(true)
         assertTrue(data.lock)
+        // FLAG_SECURE comes with it: say so (review of the PR #19 fixes, minor 5)
+        assertEquals(
+            "OneLifeStack now asks for this phone's screen lock when you open it. While it's on, the app is hidden in recent apps and can't be screenshotted.",
+            (screen as Screen.Settings).note,
+        )
         t.showCode()
         val c = screen as Screen.RecoveryCodeShown
         assertEquals(RecoveryCode.rootToCode(ByteArray(16) { it.toByte() }), c.code)

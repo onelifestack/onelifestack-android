@@ -310,7 +310,13 @@ class TabsController(
     fun setAppLock(on: Boolean) {
         io({ show(Screen.Settings(error = it)) }) {
             data.setAppLock(on)
-            goSettings(if (on) "OneLifeStack now asks for this phone's screen lock when you open it." else "App lock is off.")
+            goSettings(
+                if (on) {
+                    "OneLifeStack now asks for this phone's screen lock when you open it. While it's on, the app is hidden in recent apps and can't be screenshotted."
+                } else {
+                    "App lock is off."
+                },
+            )
         }
     }
 

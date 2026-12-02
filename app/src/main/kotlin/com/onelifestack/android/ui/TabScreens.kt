@@ -621,6 +621,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
     Section("Account and security") {
         Body(v.email)
         SwitchRow("App lock: ask for this phone's screen lock when OneLifeStack opens", v.appLock) { tabs.setAppLock(it) }
+        Small("While it's on, recent apps show nothing of OneLifeStack and screenshots are off.")
         // asked once per Settings load (v), not on every recomposition
         val hasLock = remember(v) { hasScreenLock(context) }
         if (!hasLock) Small("This phone has no screen lock, so App lock can't ask for one.")
