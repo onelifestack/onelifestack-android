@@ -40,6 +40,16 @@ class BootRearmTest {
         assertEquals(0, schedules)
     }
 
+    /** Review of the PR #19 fixes, low 7: the app declares the permission itself, not only through WorkManager's merge. */
+    @Test fun theManifestDeclaresThePermissionAndAnUnexportedReceiver() {
+        val m = java.io.File("src/main/AndroidManifest.xml").readText()
+        assertTrue(m.contains("""<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />"""))
+        val receiver = Regex("""<receiver android:name="\.reminders\.ReminderBootReceiver"([^>]*)>(.*?)</receiver>""", RegexOption.DOT_MATCHES_ALL)
+            .find(m)!!
+        assertTrue(receiver.groupValues[1].contains("""android:exported="false""""))
+        assertEquals(BootRearm.ACTIONS, Regex("""<action android:name="([^"]+)"""").findAll(receiver.groupValues[2]).map { it.groupValues[1] }.toSet())
+    }
+
     @Test fun aFailedCheckStillKeepsTheJobAndIsLogged() = runTest {
         checkFails = true
         assertTrue(run("android.intent.action.BOOT_COMPLETED"))

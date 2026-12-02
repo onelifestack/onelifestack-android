@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Wellbeing reminders (Android 13+ asks at runtime): requested in onboarding after a reason, skippable. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Re-arm the reminder alarm after a restart (ReminderBootReceiver); WorkManager declares it too, but the app
+         doesn't rely on its manifest for its own receiver. Already in allowedPermissions. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- No foreground service in the MVP (plan 4): WorkManager's foreground service and its permission are removed;
          nothing calls setForeground. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
