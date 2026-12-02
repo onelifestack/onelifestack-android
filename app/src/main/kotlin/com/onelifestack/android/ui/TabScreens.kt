@@ -84,7 +84,7 @@ internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar {
             selected = t == current,
             onClick = { onPick(t) },
             icon = { Text(glyph(t), style = MaterialTheme.typography.titleMedium) },
-            label = { Text(t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) },
+            label = { Text(t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) },
         )
     }
 }
@@ -202,7 +202,13 @@ private fun BarChart(bars: List<Bar>, order: List<String>) {
             }
         }
         Row(Modifier.fillMaxWidth()) {
-            bars.forEach { b -> Text(b.label, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Clip) }
+            // 12 sp at least (labelMedium); a label wider than its bar ends in "…" instead of being cut mid-letter
+            bars.forEach { b ->
+                Text(
+                    b.label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
     }
 }
