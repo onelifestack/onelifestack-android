@@ -42,7 +42,9 @@ class TabsControllerTest {
         override fun usage(from: Long, to: Long) = UsageRows(hours = hours.filter { it.hourStart in from until to })
         override fun snapshot() = ReminderRunner.Snapshot(reminders.values.toList(), emptyList(), AccountSettings())
         override fun upcoming() = emptyMap<String, Long>()
-        override fun saveReminder(r: Reminder) { reminders[r.id] = r }
+        /** Each save as (what the screen started from, what it saves). */
+        val saves = ArrayList<Pair<Reminder?, Reminder>>()
+        override fun saveReminder(before: Reminder?, after: Reminder) { saves += before to after; reminders[after.id] = after }
         override fun deleteReminder(id: String) { reminders.remove(id) }
         override fun saveSettings(patch: Map<String, JsonValue>) { patches += patch }
         override fun syncOn() = sync
@@ -111,7 +113,7 @@ class TabsControllerTest {
     @Test fun aStarterEditedIsSavedUnderItsOwnIdAndDeleteRemovesIt() = runTest(UnconfinedTestDispatcher()) {
         val t = tabs(backgroundScope)
         val walk = Starters.ALL.first { it.id == "starter-walk" }
-        t.edit(walk)
+        t.edit(walk, new = true)
         t.saveReminder(screen as Screen.EditReminder, ReminderForm.of(walk).copy(at = listOf("16:00")))
         assertEquals(listOf("16:00"), (data.reminders["starter-walk"]!!.trigger as Reminder.Trigger.Clock).at)
         t.edit(data.reminders["starter-walk"])
@@ -201,5 +203,30 @@ class TabsControllerTest {
         val s = tabs(backgroundScope).homeSummary()!!
         assertEquals(30.0, s.total, 0.0)
         assertEquals(listOf("Pixel", "Laptop"), s.split.map { it.name })
+    }
+
+    // ---- PR #19 review, important 2: a save is diffed against what the screen started from ----
+
+    @Test fun theSwitchSavesFromTheRowItFlippedAndTheEditorFromTheFormItOpened() = runTest(UnconfinedTestDispatcher()) {
+        val t = tabs(backgroundScope)
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        data.reminders[water.id] = water
+        t.goReminders()
+        val row = (screen as Screen.Reminders).rows!!.single().reminder
+        data.reminders[water.id] = water.copy(title = "Water, from the web") // a sync round lands meanwhile
+        t.setOn(row, false)
+        assertEquals(row to row.copy(on = false), data.saves.last())
+
+        t.edit(row)
+        val s = screen as Screen.EditReminder
+        assertEquals(ReminderForm.of(row), s.start)
+        t.saveReminder(s, s.form.copy(message = "A glass now"))
+        val (before, after) = data.saves.last()
+        assertEquals(ReminderForm.of(row).toReminder(water.id), before)
+        assertEquals("A glass now", after.message)
+
+        t.edit(null)
+        t.saveReminder(screen as Screen.EditReminder, ReminderForm(title = "Stretch"))
+        assertEquals(null, data.saves.last().first) // a new one: every field
     }
 }

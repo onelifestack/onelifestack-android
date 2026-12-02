@@ -84,7 +84,10 @@ sealed interface Screen {
         val note: String? = null,
     ) : Screen
 
-    /** The editor: [id] null for a new reminder; [devices] (id, label) to tick. */
+    /**
+     * The editor: [id] null for a new reminder; [devices] (id, label) to tick; [start] the form as it opened for a
+     * reminder already on the account (Save sends only what changed since), null for a new one or a starter added.
+     */
     data class EditReminder(
         val id: String?,
         val form: ReminderForm,
@@ -93,6 +96,7 @@ sealed interface Screen {
         val busy: Boolean = false,
         val error: String? = null,
         val syncOn: Boolean = true,
+        val start: ReminderForm? = null,
     ) : Screen
 
     data class Settings(val view: SettingsView? = null, val note: String? = null, val error: String? = null, val busy: Boolean = false) : Screen

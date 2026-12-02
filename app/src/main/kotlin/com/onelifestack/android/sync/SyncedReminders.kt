@@ -42,14 +42,19 @@ class SyncedReminders(
     }
 
     /**
-     * Saves one reminder from the editor, `deleted: false` included, so a starter added again after a delete comes
-     * back (a newer `deleted` wins, RECORDS.md). A delete is `deleted: true`, as the web's `deleteReminder`.
+     * Saves one reminder from the list or the editor: only the fields the person changed, diffed against [before]
+     * (what the screen started from), as the web does. A field another device edited since the screen was read keeps
+     * that edit. [before] null (a new reminder, or a starter added again) writes every field and `deleted: false`, so a
+     * starter added again after a delete comes back (a newer `deleted` wins, RECORDS.md). A delete is
+     * `deleted: true`, as the web's `deleteReminder`.
      */
-    fun save(r: Reminder) {
+    fun save(before: Reminder?, after: Reminder) {
+        val next = changedFields(before, after)
+        if (next.isEmpty()) return
         val d = db()
         val me = self()
         val at = now()
-        d.tx { Own.reminder(d, me, r.id, fieldsOf(r) + ("deleted" to JsonBool(false)), at) }
+        d.tx { Own.reminder(d, me, after.id, next, at) }
         changed()
     }
 
@@ -65,6 +70,14 @@ class SyncedReminders(
         /** The reminder's fields with the web's names (`id` is the record id, not a field). */
         fun fieldsOf(r: Reminder): Map<String, JsonValue> =
             (Json.parse(ReminderJson.write(r)) as JsonObject).fields.filterKeys { it != "id" }
+
+        /** The fields of [after] that differ from [before]; every field plus `deleted: false` when [before] is null. */
+        fun changedFields(before: Reminder?, after: Reminder): Map<String, JsonValue> {
+            val next = fieldsOf(after)
+            if (before == null) return next + ("deleted" to JsonBool(false))
+            val was = fieldsOf(before)
+            return next.filter { (k, v) -> was[k] != v }
+        }
 
         /** Null when deleted, or when a field this build needs is missing or unreadable. */
         fun read(id: String, f: Map<String, Field>): Reminder? {

@@ -27,7 +27,8 @@ interface TabsData {
     fun snapshot(): ReminderRunner.Snapshot
     /** Each reminder's next time from this phone's view. */
     fun upcoming(): Map<String, Long>
-    fun saveReminder(r: Reminder)
+    /** Saves the fields of [after] that differ from [before] (what the screen started from); null: every field. */
+    fun saveReminder(before: Reminder?, after: Reminder)
     fun deleteReminder(id: String)
     fun saveSettings(patch: Map<String, JsonValue>)
     fun syncOn(): Boolean
@@ -154,10 +155,14 @@ class TabsController(
         }
     }
 
-    /** Opens the editor for [r] (null: a new one; a starter: pre-filled, saved under its own id, so it is restored). */
-    fun edit(r: Reminder?) {
+    /**
+     * Opens the editor for [r] (null: a new one; a starter not on the account, [new]: pre-filled, saved under its own
+     * id with every field, so it is restored). An existing one keeps the form it opened with: Save sends only the
+     * fields changed since.
+     */
+    fun edit(r: Reminder?, new: Boolean = false) {
         val form = r?.let(ReminderForm::of) ?: ReminderForm()
-        val s = Screen.EditReminder(r?.id, form, syncOn = data.syncOn())
+        val s = Screen.EditReminder(r?.id, form, syncOn = data.syncOn(), start = form.takeIf { r != null && !new })
         show(s)
         io({ log("devices for the editor: $it", null) }) {
             val list = views() ?: return@io
@@ -175,7 +180,8 @@ class TabsController(
         }
         show(s.copy(form = form, errors = emptyMap(), busy = true))
         io({ show(s.copy(form = form, busy = false, error = "That didn't save. Try again.")) }) {
-            data.saveReminder(form.toReminder(s.id ?: data.newId()))
+            val id = s.id ?: data.newId()
+            data.saveReminder(s.start?.toReminder(id), form.toReminder(id))
             goReminders("Saved.")
         }
     }
@@ -189,10 +195,10 @@ class TabsController(
         }
     }
 
-    /** The switch on a reminder's row. */
+    /** The switch on a reminder's row: only `on` changes, whatever else synced in since the list was read. */
     fun setOn(r: Reminder, on: Boolean) {
         io({ show(Screen.Reminders(error = it)) }) {
-            data.saveReminder(r.copy(on = on))
+            data.saveReminder(r, r.copy(on = on))
             goReminders()
         }
     }

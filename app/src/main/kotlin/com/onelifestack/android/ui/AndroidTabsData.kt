@@ -36,7 +36,7 @@ class AndroidTabsData(
 
     override fun snapshot() = service.reminders.snapshot()
     override fun upcoming() = service.reminders.upcoming()
-    override fun saveReminder(r: Reminder) = reminders.save(r)
+    override fun saveReminder(before: Reminder?, after: Reminder) = reminders.save(before, after)
     override fun deleteReminder(id: String) = reminders.delete(id)
 
     override fun saveSettings(patch: Map<String, JsonValue>) {

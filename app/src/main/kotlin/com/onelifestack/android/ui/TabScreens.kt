@@ -381,7 +381,7 @@ internal fun RemindersScreen(model: AppController, s: Screen.Reminders) = Page {
     Primary("New reminder") { tabs.edit(null) }
     if (s.addable.isNotEmpty()) {
         Section("Start with one of these") {
-            s.addable.forEach { r -> Secondary("${r.icon} ${r.title}") { tabs.edit(r) } }
+            s.addable.forEach { r -> Secondary("${r.icon} ${r.title}") { tabs.edit(r, new = true) } }
         }
     }
     Small("With sync on, a reminder shows on the device you're using. When you're on none, clock reminders come to this phone; screen-use reminders wait until you're back on a screen.")
