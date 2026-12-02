@@ -51,10 +51,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Every gate change goes through here: the ViewModel keeps "locked, waiting for confirm" past this activity. */
+    /** Every gate change goes through here: the ViewModel keeps the gate for an activity recreated after this one. */
     private fun moveGate(g: AppLock.Gate) {
         gate = g
-        vm.lockWaiting = AppLock.waiting(g)
+        vm.lockHeld = g
     }
 
     private fun deviceSecure() = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
@@ -119,14 +119,15 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         model.onStart()
         // known off (read or set earlier in this process): never covered, so the screens keep their unsaved fields
-        // locked and waiting for the confirm when the activity was recreated: starts locked (PR #21 review, minor 2)
-        moveGate(AppLock.onStart(gate, vm.appLockOn.value, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockWaiting))
+        // recreated (a rotation or theme change) while the confirm covered it or during the read: starts from the gate
+        // the ViewModel held, so the seconds-old stoppedAt can't open it (PR #21 review, minor 2)
+        moveGate(AppLock.onStart(gate, vm.appLockOn.value, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockHeld))
         lifecycleScope.launch {
             // the Keystore: off the main thread. A failed read keeps it locked if the lock could be on (never opens it)
             val on = withContext(Dispatchers.IO) { runCatching { vm.appLock() }.getOrDefault(gate != AppLock.Gate.OPEN) }
             vm.appLockOn.value = on
             val was = gate
-            moveGate(AppLock.afterRead(was, on, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockWaiting))
+            moveGate(AppLock.afterRead(was, on, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime(), vm.lockHeld))
             if (gate == AppLock.Gate.LOCKED && was != AppLock.Gate.LOCKED) askToUnlock()
         }
     }

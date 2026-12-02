@@ -54,42 +54,50 @@ class AppLockTest {
     }
 
     /**
-     * PR #21 review, minor 2: locked, the screen-lock confirm covers the activity, so onStop stamps `stoppedAt`. If the
-     * activity is then recreated (not a config change) within a minute, its gate starts fresh and the "away for a
-     * minute" rule alone would open it. The ViewModel's "locked, waiting for confirm" flag keeps it locked.
+     * A new activity's start as MainActivity runs it: [AppLock.onStart] from the gate the ViewModel [held], then the
+     * read ([AppLock.afterRead], the ViewModel now holding the first gate). The gate it ends on, and whether it opens
+     * the confirm (it does when it locks now, not when it was already locked).
      */
-    @Test fun aRecreatedActivityWhileWaitingForTheConfirmStaysLocked() {
+    private fun recreated(held: AppLock.Gate, known: Boolean?, enabled: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Pair<AppLock.Gate, Boolean> {
+        val first = AppLock.onStart(AppLock.Gate.FIRST, known, true, unlockedAt, stoppedAt, now, held)
+        val after = AppLock.afterRead(first, enabled, true, unlockedAt, stoppedAt, now + 50, held = first)
+        return after to (after == AppLock.Gate.LOCKED && first != AppLock.Gate.LOCKED)
+    }
+
+    /**
+     * PR #21 review, minor 2: locked, the screen-lock confirm covers the activity, so onStop stamps `stoppedAt`. If the
+     * activity is then recreated within the minute (a rotation or theme change under the confirm), a fresh gate plus
+     * the "away for a minute" rule would open it. The gate the ViewModel held keeps it locked.
+     */
+    @Test fun aRecreatedActivityWhileTheConfirmIsUpStaysLocked() {
         val unlockedAt = 1_000L
         val stoppedAt = 70_000L // the confirm screen came up over the locked page
         val now = 75_000L // the activity is recreated 5 s later
-        // without the flag (what the old code did): opened unlocked
-        assertEquals(AppLock.Gate.OPEN, AppLock.onStart(AppLock.Gate.FIRST, true, true, unlockedAt, stoppedAt, now, waitingForConfirm = false))
-        // with it: locked at once, and the read keeps it locked
-        val start = AppLock.onStart(AppLock.Gate.FIRST, true, true, unlockedAt, stoppedAt, now, waitingForConfirm = true)
-        assertEquals(AppLock.Gate.LOCKED, start)
-        assertEquals(AppLock.Gate.LOCKED, AppLock.afterRead(start, true, true, unlockedAt, stoppedAt, now, waitingForConfirm = true))
-        // not read yet in this process either: still locked, never a blank cover that the read could open
-        assertEquals(AppLock.Gate.LOCKED, AppLock.onStart(AppLock.Gate.FIRST, null, true, unlockedAt, stoppedAt, now, waitingForConfirm = true))
+        // nothing held (what the old code did): opened unlocked
+        assertEquals(AppLock.Gate.OPEN to false, recreated(AppLock.Gate.OPEN, true, true, unlockedAt, stoppedAt, now))
+        // held locked: locked, and no second confirm (the first one's result comes back to the new activity)
+        assertEquals(AppLock.Gate.LOCKED to false, recreated(AppLock.Gate.LOCKED, true, true, unlockedAt, stoppedAt, now))
+        assertEquals(AppLock.Gate.LOCKED to false, recreated(AppLock.Gate.LOCKED, null, true, unlockedAt, stoppedAt, now))
         // the lock turned off or the screen lock removed meanwhile: nothing to wait for
-        assertEquals(AppLock.Gate.OPEN, AppLock.afterRead(start, enabled = false, deviceSecure = true, unlockedAt, stoppedAt, now, waitingForConfirm = true))
-        assertEquals(AppLock.Gate.OPEN, AppLock.afterRead(start, enabled = true, deviceSecure = false, unlockedAt, stoppedAt, now, waitingForConfirm = true))
-        // which gate leaves the flag set: any but open
-        assertTrue(AppLock.waiting(AppLock.Gate.LOCKED))
-        assertTrue(AppLock.waiting(AppLock.Gate.CHECKING))
-        assertFalse(AppLock.waiting(AppLock.Gate.OPEN))
+        val start = AppLock.onStart(AppLock.Gate.FIRST, true, true, unlockedAt, stoppedAt, now, held = AppLock.Gate.LOCKED)
+        assertEquals(AppLock.Gate.OPEN, AppLock.afterRead(start, enabled = false, deviceSecure = true, unlockedAt, stoppedAt, now, held = start))
+        assertEquals(AppLock.Gate.OPEN, AppLock.afterRead(start, enabled = true, deviceSecure = false, unlockedAt, stoppedAt, now, held = start))
     }
 
-    /** The same, recreated during the read after a minute away (covered, not locked yet): it doesn't open either. */
-    @Test fun aRecreatedActivityDuringTheReadAfterAMinuteAwayStaysCovered() {
+    /**
+     * Recreated during the read after a minute away (covered, not locked yet): stays covered, then locks and opens the
+     * confirm itself (review of this fix, low 2: not a locked page with no prompt).
+     */
+    @Test fun aRecreatedActivityDuringTheReadAfterAMinuteAwayLocksAndAsks() {
         val covered = AppLock.onStart(AppLock.Gate.OPEN, true, true, unlockedAt = 1_000, stoppedAt = 5_000, now = 65_000)
         assertEquals(AppLock.Gate.CHECKING, covered)
-        val waiting = AppLock.waiting(covered)
-        // recreated: onStop stamped stoppedAt a moment ago, so the minute rule alone would open it
-        val again = AppLock.onStart(AppLock.Gate.FIRST, true, true, unlockedAt = 1_000, stoppedAt = 65_100, now = 65_200, waitingForConfirm = waiting)
-        assertEquals(AppLock.Gate.LOCKED, AppLock.afterRead(again, true, true, unlockedAt = 1_000, stoppedAt = 65_100, now = 65_300, waitingForConfirm = waiting))
-        // a fresh start with the setting off: covered for the read, then open
+        // onStop stamped stoppedAt a moment ago, so the minute rule alone would open it
+        assertEquals(AppLock.Gate.CHECKING, AppLock.onStart(AppLock.Gate.FIRST, true, true, 1_000, 65_100, 65_200, held = covered))
+        assertEquals(AppLock.Gate.LOCKED to true, recreated(covered, true, true, unlockedAt = 1_000, stoppedAt = 65_100, now = 65_200))
+        // a fresh start not read yet, recreated during the read, the setting off: covered (no locked page), then open
         val fresh = AppLock.onStart(AppLock.Gate.FIRST, null, true, unlockedAt = null, stoppedAt = null, now = 0)
-        assertEquals(AppLock.Gate.OPEN, AppLock.afterRead(fresh, false, true, null, null, 10, waitingForConfirm = AppLock.waiting(fresh)))
+        assertEquals(AppLock.Gate.CHECKING, AppLock.onStart(AppLock.Gate.FIRST, null, true, null, 100, 200, held = fresh))
+        assertEquals(AppLock.Gate.OPEN to false, recreated(fresh, null, false, unlockedAt = null, stoppedAt = 100, now = 200))
     }
 
     @Test fun recentsIsHiddenWhileAppLockIsOn() {

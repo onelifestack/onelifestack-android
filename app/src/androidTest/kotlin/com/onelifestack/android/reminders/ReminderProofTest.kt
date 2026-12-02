@@ -40,6 +40,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +54,9 @@ import java.util.Collections
  * The reminder proof on a device: a clock reminder due now goes through the real runner ([ReminderRunner] inside
  * [ScreenTimeService]), the real notification is posted, its action is sent through the real [ReminderActionReceiver],
  * and the encrypted local store then holds the synced `reminder_event`, queued for sync. The server is a fake (no
- * network); the secrets are a throwaway file and Keystore alias, never the app's own.
+ * network); the secrets are a throwaway file and Keystore alias. The local database, the reminder alarm and the
+ * background jobs are the app's own (one per process): the test replaces them, so it refuses to run where the app's
+ * real secrets hold an account (a signed-in debug build run from the IDE); on CI the app is fresh.
  */
 @RunWith(AndroidJUnit4::class)
 class ReminderProofTest {
@@ -81,6 +84,9 @@ class ReminderProofTest {
     private fun store() = RoomLocalStore(LocalDb.get(context, secrets))
 
     @Before fun setUp() {
+        // never over a signed-in app's data (or secrets that no longer open): skipped, not failed
+        val real = runCatching { SecretStore(context).get(Secrets.ROOT) }
+        assumeTrue("the app holds an account here; this test would wipe its local data", real.isSuccess && real.getOrNull() == null)
         // no job left from another test (LaunchTest schedules the 15-minute one) may check reminders meanwhile
         androidx.work.WorkManager.getInstance(context).cancelAllWork().result.get()
         clean()
@@ -204,6 +210,8 @@ class ReminderProofTest {
         assertTrue(events("deleted").isEmpty())
         n.notification.actions.first { it.title.toString() == "Done" }.actionIntent.send()
         waitFor("the done event") { events("done").singleOrNull() }
+        // the receiver's last step: nothing of it still runs when tearDown wipes the store
+        waitFor("the notification to go") { if (posted() == null) Unit else null }
     }
 
     /** No network: presence is served from memory, the fired ping is recorded, anything else fails loudly. */
