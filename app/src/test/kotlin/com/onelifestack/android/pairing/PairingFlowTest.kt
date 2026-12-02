@@ -9,10 +9,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * One pairing record as the server would hold it. Typed, not JSON: the wire shapes in docs/API.md are not vendored
- * yet (STATUS.md). [tamper] lets a test play a dishonest relay.
- */
+/** One pairing record as the server would hold it, typed. Tests play a dishonest relay by changing its fields. */
 private class FakeServer(val email: String? = "a@example.com") {
     var newPub: ByteArray? = null
     var commit: String? = null
@@ -23,7 +20,7 @@ private class FakeServer(val email: String? = "a@example.com") {
 
     fun create(pub: ByteArray) { newPub = pub }
     fun claim(commit: String): ByteArray { this.commit = commit; claimed = true; return newPub!! }
-    fun newView() = NewView(commit, claimerPub, if (claimed) email else null)
+    fun newView() = NewView(commit, claimerPub, if (claimed) email else null, nonce)
     fun claimerView() = ClaimerView(newPub, nonce)
 }
 
@@ -147,8 +144,33 @@ class PairingFlowTest {
     @Test fun aChangedAccountEmailAborts() {
         val r = Run()
         r.toDigits()
-        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "evil@example.com"))
+        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "evil@example.com", r.server.nonce))
         assertAborted(r.newSide, "email_changed")
+    }
+
+    // Review fix (c): the poll echoes the nonce; it must be the one this device sent.
+
+    @Test fun aChangedEchoedNonceAborts() {
+        val r = Run()
+        r.claimer.onClaimed(r.server.claim(r.claimer.commit))
+        r.newPoll() // sends ready
+        r.server.nonce = ByteArray(32) { 9 }
+        r.newPoll()
+        assertAborted(r.newSide, "nonce_changed")
+    }
+
+    @Test fun aChangedEchoedNonceAbortsEvenAfterTheDigits() {
+        val r = Run()
+        r.toDigits()
+        r.newSide.confirm()
+        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "a@example.com", ByteArray(32) { 9 }))
+        assertAborted(r.newSide, "nonce_changed")
+    }
+
+    @Test fun aNonceEchoedBeforeThisDeviceSentOneAborts() {
+        val r = Run()
+        r.newSide.onPoll(NewView(null, null, null, ByteArray(32) { 1 }))
+        assertAborted(r.newSide, "nonce_before_ready")
     }
 
     @Test fun aRevealWithoutAnAccountEmailAborts() {
@@ -174,6 +196,24 @@ class PairingFlowTest {
         r.newSide.confirm()
         assertNull(runCatching { r.newSide.onCollected(other.claimer.approve(other.root)) }.getOrNull())
         assertAborted(r.newSide, "root_cannot_open")
+    }
+
+    // Review fix (b): whatever the relay puts in sealedRoot, collecting aborts and never throws.
+
+    @Test fun aGarbageSealedRootAbortsWithoutThrowing() {
+        val garbage = listOf(
+            "", "!!!", "AAAA", "not base64 at all", "\u0000",
+            java.util.Base64.getEncoder().encodeToString(ByteArray(40) { 7 }),
+            java.util.Base64.getEncoder().encodeToString(ByteArray(1) { 1 }),
+            "A".repeat(100_000),
+        )
+        for (g in garbage) {
+            val r = Run()
+            r.toDigits()
+            r.newSide.confirm()
+            assertNull(g.take(20), r.newSide.onCollected(g))
+            assertAborted(r.newSide, "root_cannot_open")
+        }
     }
 
     // One-shot aborts, claimer side.
@@ -245,7 +285,7 @@ class PairingFlowTest {
         r.newSide.cancel()
         assertEquals(NewDevicePairing.State.Done, r.newSide.state)
         val a = Run()
-        a.newSide.onPoll(NewView(null, ByteArray(32), "x@example.com"))
+        a.newSide.onPoll(NewView(null, ByteArray(32), "x@example.com", null))
         a.newSide.cancel()
         assertAborted(a.newSide, "reveal_before_ready")
     }
@@ -262,7 +302,7 @@ class PairingFlowTest {
         r.toDigits()
         r.server.sealedRoot = r.claimer.approve(r.root)
         r.newSide.confirm()
-        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "evil@example.com"))
+        r.newSide.onPoll(NewView(r.server.commit, r.server.claimerPub, "evil@example.com", r.server.nonce))
         assertNull(r.newSide.onCollected(r.server.sealedRoot!!))
         assertAborted(r.newSide, "email_changed")
     }

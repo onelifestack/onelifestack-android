@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.OneLifeStack" parent="@android:style/Theme.Material.Light.NoActionBar" />
+
+    <!-- SplashScreen API (androidx core-splashscreen, back to API 26): the sprout, then the app theme. -->
+    <style name="Theme.OneLifeStack.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_sprout</item>
+        <item name="postSplashScreenTheme">@style/Theme.OneLifeStack</item>
+    </style>
+</resources>

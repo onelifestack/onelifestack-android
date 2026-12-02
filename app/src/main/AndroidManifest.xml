@@ -1,20 +1,65 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Sync with the account's server (owner's phase 2b brief). TLS only: cleartext is off below. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Devices → Scan a code, asked for at that moment only. Phones without a camera can type the code. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Screen time (plan 4 phase 3): Usage Access, turned on by the person in system settings after a reason
+         screen. A special access, not a runtime grant, hence ProtectedPermissions. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <!-- Wellbeing reminders (Android 13+ asks at runtime): requested in onboarding after a reason, skippable. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Re-arm the reminder alarm after a restart (ReminderBootReceiver); WorkManager declares it too, but the app
+         doesn't rely on its manifest for its own receiver. Already in allowedPermissions. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- No foreground service in the MVP (plan 4): WorkManager's foreground service and its permission are removed;
+         nothing calls setForeground. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <!-- Screen time names the apps it counts: their labels and icons are visible to this app (Android 11+ package
+         visibility) for launcher apps and the home screen only, not every package (no QUERY_ALL_PACKAGES). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.OneLifeStack"
         tools:targetApi="31">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.OneLifeStack.Starting"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />
+        <!-- Reminders (plan 4 phase 5): the next check (an inexact alarm, no exact-alarm permission) and the Done,
+             Snooze and Skip buttons of a reminder notification. Only this app's own PendingIntents reach them. -->
+        <receiver android:name=".reminders.ReminderAlarmReceiver" android:exported="false" />
+        <receiver android:name=".reminders.ReminderActionReceiver" android:exported="false" />
+        <!-- After a restart or an update of this app: one reminder check re-arms the next alarm. Not exported: only
+             the system delivers these two (both exempt from the implicit-broadcast limits); others are ignored. -->
+        <receiver android:name=".reminders.ReminderBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

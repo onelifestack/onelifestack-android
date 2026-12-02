@@ -140,4 +140,27 @@ class ContractVectorsTest {
     }
 
     private fun mustFail() = (want["mustFail"] as JsonArray).items.map { it as JsonObject }
+
+    // ---- recovery code (contract/README.md "Recovery code") ----
+
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    private fun codes(kind: String) = (obj(want, "recoveryCode")[kind] as JsonArray).items.map { it as JsonObject }
+
+    @Test fun recoveryCodeMatchesTheValidVectorsBothWays() {
+        val valid = codes("valid")
+        assertTrue(valid.size >= 5)
+        for (v in valid) {
+            assertEquals(str(v, "rootHex"), str(v, "code"), RecoveryCode.rootToCode(hex(str(v, "rootHex"))))
+            assertArrayEquals(str(v, "code"), hex(str(v, "rootHex")), RecoveryCode.codeToRoot(str(v, "code")))
+        }
+    }
+
+    @Test fun recoveryCodeRejectsEveryInvalidVectorWithBadCode() {
+        val invalid = codes("invalid")
+        assertTrue(invalid.size >= 6)
+        for (v in invalid) {
+            val e = assertThrows(str(v, "why"), BadCode::class.java) { RecoveryCode.codeToRoot(str(v, "input")) }
+            assertEquals("bad_code", e.message)
+        }
+    }
 }

@@ -5,10 +5,25 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
-val allowedPermissions = setOf("com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+// INTERNET: sync with the account's server; CAMERA: Devices → Scan a code (owner's phase 2b brief, 2026-12-01).
+val allowedPermissions = setOf(
+    "com.onelifestack.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+    "android.permission.INTERNET",
+    "android.permission.CAMERA",
+    // WAKE_LOCK: WorkManager (phase 3, the 15-minute usage read) holds a wake lock while a job runs.
+    "android.permission.WAKE_LOCK",
+    // RECEIVE_BOOT_COMPLETED: WorkManager keeps the periodic usage read scheduled after a restart, and the reminder
+    // alarm is re-armed at once (ReminderBootReceiver, PR #19 review timing 4).
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    // PACKAGE_USAGE_STATS: Usage Access, granted by the person in system settings after a plain reason screen.
+    "android.permission.PACKAGE_USAGE_STATS",
+    // POST_NOTIFICATIONS: reminders (Android 13+), asked for in onboarding after a reason, skippable.
+    "android.permission.POST_NOTIFICATIONS",
+)
 
 android {
     namespace = "com.onelifestack.android"
@@ -22,17 +37,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        // The server is a build setting (plan 4): the homelab snapshot for debug; release has none until the owner
+        // names the production server.
+        debug { buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"") }
         release {
+            buildConfigField("String", "SERVER_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // The contract vector test runs on the JVM and on devices, so each device's own JCA (AES-GCM, HMAC) and the
     // bundled BouncyCastle are checked against the shared vectors.
     sourceSets {
@@ -56,7 +78,38 @@ dependencies {
     // X25519 and Ed25519 for the screen-time contract: the platform lacks them below API 31/33 (minSdk 26).
     // Lightweight API only; no JCA provider is registered.
     implementation(libs.bcprov)
+    // Phase 2b (owner's brief): HTTP, coroutines, splash, the camera (CameraX) and ZXing, which both draws and reads
+    // the pairing QR. No ML Kit: it brings Google's datatransport usage logging (owner ruling, phase 2c).
+    implementation(libs.okhttp)
+    implementation(libs.coroutines.android)
+    implementation(libs.core.splashscreen)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.zxing.core)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    // Phase 3 (plan 4): screen time kept in Room, encrypted on disk by SQLCipher (key wrapped by the Keystore), read
+    // by a 15-minute WorkManager job.
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.sqlcipher)
+    implementation(libs.work.runtime)
+    // OkHttp 4.12 (and its okio 3.6) ask for an old kotlin-stdlib-jdk8, CameraX for exifinterface 1.3.2: lift them to
+    // current versions (the Kotlin 2.x jdk8 artifact is an empty shim). CameraX's camera-view asks for appcompat
+    // 1.1.0 / fragment 1.1.0: lifted to the versions ML Kit used to pull in (the ones in the offline cache).
+    constraints {
+        implementation(libs.okio)
+        implementation(libs.kotlin.stdlib.jdk8)
+        implementation(libs.exifinterface)
+        implementation(libs.appcompat)
+        implementation(libs.fragment)
+    }
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    // The JVM org.json: android.jar's copy is a stub in unit tests.
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)

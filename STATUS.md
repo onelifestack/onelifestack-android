@@ -1,93 +1,939 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
-**Pipeline state: not done.** `loop gate android` has never run on this work (refused in all three sessions), and
-there has been no device smoke pass. Only the Gradle commands listed below have run.
+## Plan 4, phase 5: reminders and the app screens (feat/issue-17, 2026-12-02)
+
+**Stacks on #15's branch (PR #18, `origin/feat/issue-15`), merged at the start; supersedes #18 and through it the
+rest of the stack (#16, #13, #11, #9).** The worker opens the PR.
+
+**Pipeline state: not done.** The PR #19 review fixes are in (next section); the gate, zipalign, adb and the
+emulator were refused again in that session. `../pipeline/bin/loop gate android` was refused by this session's permissions.
+`adb` and `emulator` were refused too, and `winemu` is not on PATH, so **there is no emulator walkthrough, no
+screenshots, and no reminder fired on the emulator**. Nothing was worked around. "Done shows in the browser": **not
+proven against the snapshot (owner's account).** Nothing talked to the homelab server and nothing signed up anywhere.
+
+### PR #19 review fixes (2026-12-02, one commit each, on top of 716c59f)
+Made on the worker's branch `feat/issue-20`, which starts at `origin/feat/issue-17` (PR #19's head, d79360b), so the
+commits fast-forward PR #19. Nothing pushed from here.
+
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | d79360b | No network under the reminder lock: presence fetched before the lock, cut at 3 s (none in time = no peers); the notification right after its `fired` record; the announce after the lock, best effort, cut at 3 s; `act()` holds the lock only for its write | `ReminderRunnerTest` +4 (virtual time): Done doesn't wait on a 30 s presence fetch or a 30 s announce; shown before the announce returns; a presence timeout falls back and fires once. (Earlier session's commit; already on PR #19) |
+| 2 | 1a8d9c6 | A save sends only the fields the person changed, diffed against what the list or editor started from (the web's rule): the switch changes only `on`; the editor keeps its opening form (`EditReminder.start`). A new reminder or a starter added again writes every field and `deleted: false` | `SyncedRemindersTest` (4, new): a web title merged between the read and the switch survives, only `on` is queued; same for an editor save; a restored starter; nothing changed sends nothing. `TabsControllerTest` +1: the switch and editor pass what they started from. **Red before** (compile: `save(before, after)` didn't exist; the old `save(r)` wrote the stale title back) |
+| 3 | (this file) | The review result below, in place of the placeholder | `No-test:` docs |
+| 4 | e67fca9 | `ReminderBootReceiver` (not exported; `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` only, any other intent ignored) runs one check, which re-arms the alarm, and keeps the periodic job. `RECEIVE_BOOT_COMPLETED` was already allowed; its allowlist comment now names this use. Not `LOCKED_BOOT_COMPLETED` (the database is in credential-protected storage) | `BootRearmTest` (4, new): boot and update re-arm and keep the job; other intents (incl. locked boot, null) do nothing; a failed check still keeps the job. **Red before** (compile: no `BootRearm`) |
+| 5 | (this file) | Timing limits written down (below) | `No-test:` docs |
+| 6 | 33dcead | Tab bar and chart labels: `labelSmall` (11 sp) → `labelMedium` (12 sp); chart labels `Ellipsis`, centred, not `Clip` | `TextSizeTest` (new): no `typography.labelSmall`, no `TextOverflow.Clip` in the screens. **Red before** |
+| 7 | 59b4a56 | App lock starts covered (`AppLock.Gate.CHECKING`, a blank page) whenever it could have to ask, and opens or locks after the Keystore read (a failed read never opens it); `FLAG_SECURE` while App lock is on and the phone has a screen lock, applied at once from Settings' switch | `AppLockTest` +3: opens covered until the read; no cover when it could never lock or after seconds away; the FLAG_SECURE rule. **Red before** (compile: no `Gate`). The Activity glue is not device-tested (adb refused). A regression here (lock off still covered) was found in review and fixed in 48a4d87 (below) |
+| 8 | e0adf17 | Settings remembers `hasScreenLock(context)` per Settings load instead of building a confirm intent on every recomposition | `TextSizeTest.settingsRemembersWhetherThePhoneHasAScreenLock`. **Red before** |
+| 9 | 68acac5 | A sync round that merged something (the app's or the 15-minute job's) emits `ScreenTimeService.syncedChanges`; the Reminders list re-reads if it is showing (note kept); the editor is never reloaded under typing | `TabsControllerTest` +1: the list shows the merged title; another screen and the editor are left alone. **Red before** (compile: no `syncedChanges`) |
+| 10 | (this file) | One-liners below | `No-test:` docs |
+
+**Timing limits (review timing 5), kept as they are in the MVP:**
+- **A clock slot that becomes due while the app couldn't run is skipped after 10 minutes, with no trace.** This is
+  the web's LATE rule (`engine.ts`), kept so a phone waking late never bursts old reminders. Reasons it can't run: the
+  phone off, Doze holding the inexact alarm, the OEM's battery manager. The next slot is armed as usual.
+- **Screen-use reminders depend on the phone being in use at a check** (the alarm, the 15-minute job, app open).
+  There is no screen-on trigger in the MVP (no foreground service, no `SCREEN_ON` receiver, which Android only
+  delivers to a running process), so a stretch can be noticed up to one check late, or not at all if no check runs
+  while the screen is on.
+- **OEM battery managers can drop alarms and work:** OxygenOS, HyperOS/MIUI and others (and swiping the app from
+  Recents on some of them) may cancel the alarm and stop WorkManager jobs until the app is opened again. The boot
+  receiver covers restarts and updates only, and some of them (HyperOS without Autostart, OxygenOS with auto-launch
+  off) may not deliver `BOOT_COMPLETED` at all; not checked on a device. The fix, if wanted, is a "don't optimise" hint in onboarding (no
+  permission needed for the Settings link) or `SCHEDULE_EXACT_ALARM` (needs the owner).
+
+**One-liners (review minor 10):**
+- A notification that fails after `fired` is recorded is only logged (swallowed): the slot is closed everywhere with
+  nobody having seen it. The same trade-off as the web (`firing.ts` records first so it never shows twice).
+- A peer's presence is dropped until its `device_meta` has synced here (its kind is unknown), so a clock reminder
+  can show twice (on the peer and on this phone) until the peer's `fired` event arrives.
+- Insights' `localToUtc` uses `atZone` (the earlier offset in an overlap, shifted forward in a gap); the web guesses
+  the offset, so at a DST-gap edge the two can differ by an hour for that one hour boundary.
+
+- An editor save on a reminder another device deleted meanwhile keeps it deleted (only the changed fields are sent,
+  not `deleted: false`), yet the phone says "Saved." and the reminder stays gone. The web's `saveReminder` does the
+  same (it sends the fields, never `deleted`); kept for parity, flagged here. Before 1a8d9c6 the save brought it back.
+
+**Review of these fixes (android-reviewer on 716c59f..68acac5, without my reasoning), labelled:**
+| # | Finding | Label | Commit / reason |
+|---|---|---|---|
+| 1 | Important: App lock off still covered the app on every return (`unlockedAt` stays null), dropping the editor's and Settings' typed fields and possibly the recovery-file write's scope | **Accepted, fixed** | 48a4d87: `onStart` takes the last known setting; known off never covers. `AppLockTest.lockKnownOffNeverCoversTheAppOnReturn`, red first |
+| 2 | Minor: editing a reminder deleted elsewhere says "Saved." but stays deleted | **Accepted as a note** | Web parity (one-liner above); the owner can choose "an edit brings it back" |
+| 3 | Minor: inside the sync-soon job, `changed()` (REPLACE) cancelled the job before its announce | **Accepted, fixed** | 8208555: `changed()` runs last. `ReminderRunnerTest.theSyncRoundACheckPlansDoesNotCancelItsOwnAnnounce`, red first |
+| 4 | Minor: a list reload racing a switch flip can briefly show the old switch | **Rejected (for now)** | The same race already existed between two `goReminders` reads; the reload after the save corrects it; it can't be forced in the JVM tests without a suspension point. A generation counter (as Home's) is the fix if it shows on a device |
+| 5 | Minor: FLAG_SECURE blocks screenshots and the copy didn't say so | **Accepted, fixed** | 5fe201b: the switch's note and the confirmation say it. `TabsControllerTest` asserts the confirmation, red first |
+| 6 | Low: day-chart labels ellipsize to "10…" or "…" at 360 dp and large font | **Accepted as a device check** | Needs the emulator walkthrough (refused here); TalkBack reads the chart's description |
+| 7 | Low: `RECEIVE_BOOT_COMPLETED` only came from WorkManager's manifest | **Accepted, fixed** | 9fcfaef: declared by the app. `BootRearmTest` checks the permission and the unexported receiver, red first |
+| — | Ruled out by the reviewer: the 3 s cut is real (`Http.kt` cancels the OkHttp call on cancellation); `changedFields` compares data classes; the boot receiver is not exported | — | — |
+
+**What ran for these fixes (this session, on the Predator):**
+- `./gradlew testDebugUnitTest lint assembleRelease --rerun-tasks --max-workers=2 --offline`: **BUILD SUCCESSFUL**
+  at 5fe201b (final code): **464 tests in 39 classes, 0 failures, 0 skipped**. Lint: 0 errors, the same 5 warnings
+  as before (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore). `assembleRelease`: unsigned APK;
+  nothing signed or uploaded. `testDebugUnitTest --rerun-tasks` passed once more on its own.
+- One unexplained `BUILD FAILED` (a filtered `testDebugUnitTest` run after e0adf17 printed no compile error and no
+  failed test); the same command passed straight after with no change, and the three later full runs from scratch
+  passed. Recorded as a one-off, not diagnosed.
+- **Not run, refused by this session's permissions (not worked around):** `../pipeline/bin/loop gate android`
+  ("This command requires approval"), `zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk`
+  (requires approval), `adb devices` (requires approval), so **no emulator walkthrough and no reminder fired with
+  Done on the emulator**. Nothing talked to the homelab server and nothing signed up anywhere.
+
+### What ran (phase 5 session, on the Predator)
+- `./gradlew testDebugUnitTest lint assembleRelease --max-workers=2 --offline`: **BUILD SUCCESSFUL** at 7beab05
+  (the last code commit before the review): 441 tests in 36 classes, 0 failures, 0 skipped. Lint: 0 errors,
+  5 warnings, all from before this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore).
+  `assembleRelease`: unsigned APK; nothing signed or uploaded. `--offline` as in every phase (this Gradle can't
+  reach Maven). Baseline before any change (#15's branch merged): `testDebugUnitTest` green.
+- The shared contract vectors still pass (`ContractVectorsTest` 12, `ContractReviewTest` 10).
+- **Not run:** `loop gate android` (refused), `zipalign -c -P 16 -v 4` (not tried again: the gate and adb were
+  refused, and it was refused last phase; the release APK is `app/build/outputs/apk/release/app-release-unsigned.apk`),
+  any emulator or device run, anything against the snapshot, the Kan card and developer-site updates (no access).
+
+### Vendored web reference refreshed (3849bb1, then 2636c35)
+`git fetch https://github.com/onelifestack/onelifestack-app.git develop` worked this time, so the copy is now
+**e623dd99** (was b9715567), each file byte-copied with `git show`. Contract files: same blobs, unchanged. Real
+changes: the sync re-list rule (`sync/engine.ts`, already ported in #16). New in the copy: `reminders/engine.test.ts`,
+`labels.test.ts`, `presenceLoop.ts` (+test), `insights/`, `screentime/firing.ts`, `peers.ts`, `queries.ts`, the
+screen-time pages (`web-pages-screentime/`) and `ReminderHost` (`web-components-screentime/`). So the engine tests
+below **are mirrored** from the web's, case for case.
+
+### PR #18 review follow-ups (issue #17 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | be0d63f | Save recovery file: a `CancellationException` is rethrown; the note says "File written. Keep it somewhere safe." (no promise a cloud upload worked). The write moved into `RecoverySave` | `RecoverySaveTest` (4): a stream that throws on close, no stream, a cancel during the write. **Red before** (the old logic moved verbatim first: the cancel became the failure note; the copy said "Saved") |
+| 2 | 51c7ac4 | Open recovery file offers `text/plain`, `application/octet-stream` and `*/*`, on the confirm step and sign-in; the 16 KB parse refuses the rest | `PickerTypesTest` (2): the list and both pickers use it. **Red before** (text/plain only) |
+| 3 | 83ed060 | Copy clears the clipboard 60 s later if it still holds the code (a newer copy restarts the 60 s; something else copied is left alone; if Android hides the clipboard because the app is in the background, nothing is cleared). Below API 33 the note adds "Until then, other apps may be able to see it." | `ClipboardGuardTest` (3, virtual time). **Red before** (never cleared, old note) |
+| 4 | 6316930 | Traced every `LocalDb.get` caller: `SyncedReminders` (only from `AppController.io` on IO), `ScreenTimeService.store()` (refresh/sync from `io`, and the worker), `LocalDb.wipe` (only from `accountGone`, always inside `io`). None on the main thread. Debug builds also turn on StrictMode disk reads/writes with `penaltyLog`. The new phase 5 callers: receivers use `goAsync` + IO; the tabs read through `TabsController` on IO | `No-test:` Android glue (StrictMode); the JVM test from 9f86747 drives every onboarding and Home call. **Not proven on a device** (adb refused) |
+| 5 | (this file) | (a)–(d) below | `No-test:` docs |
+| 6 | (this file) | Checks | `loop gate android` and adb refused to this session; zipalign not run. Written here as asked, not worked around |
+
+**Follow-up 5, recorded:**
+- (a) Past 3 unknown senders in one round, a just-paired device's batch can still be skipped and acked, so this
+  device misses it until a full resync (the same trade-off as the web's #771).
+- (b) `appLabel`'s equal-stamp rule: a label is written with the lowest stamp `0000000000000-0000-<deviceId>`, the
+  same as the unlabelled made-up record, so a device that already took the unlabelled one ignores the label (equal
+  stamps are ignored) and keeps showing the package name until a real `app_meta` arrives.
+- (c) The `words_pending` → `recovery_code_pending` key rename has no migration: a homelab-only install from before
+  #15 with an unconfirmed new account loses the pending flag (acceptable: no released installs).
+- (d) CLAUDE.md "Where we left off" updated.
+
+### What is built
+- **Engine (`reminders/`, pure Kotlin):** `Schedule` (the web's `schedule.ts`; `zoned` keeps the web's own offset
+  arithmetic so a repeated autumn hour lands on the same instant everywhere), `Engine` (`engine.ts` rule for rule:
+  device in use, stretch, slots, snooze, late window, no burst, `nextAt`/`nextDue`), `Labels` (`labels.ts`).
+  - `Engine.due` is the web's, unchanged. **`Engine.dueOnPhone` is the phone's rule (spec 5.5, 5.11):** a web or
+    desktop device in use takes every reminder, even with the phone screen on (the web's rule would let the phone's
+    "input now" beat any peer); otherwise clock reminders show on the phone (the fallback when nobody is in use) and
+    screen-use ones only while the phone is in use. Sync off: clock reminders always show here, peers ignored.
+  - `selfSpans`: the phone's own per-app sessions (and the app in front now) chain into one stretch, so an app
+    switch doesn't reset a screen-use count.
+- **Host (`ReminderRunner`, pure; the web's `ReminderHost` + `firing.ts`):** reads the reminders, two days of
+  events, the account's `settings` (time zone, quiet hours), this phone's spans and others' sessions, opens others'
+  presence (`GET /api/relay/presence`) with the data key (kinds from `device_meta`; unknown or unopenable pings left
+  out). For each due slot: records `fired` (a synced `reminder_event`) **first** and shows it only if that stored,
+  so it never shows twice; announces it (`PUT /api/relay/presence`, state `idle`, `fired` = `<id>|<slot>`, so the
+  phone never claims to be "in use" for routing; 409 while paused ignored); then the notification. Then arms the
+  next check. Notifications blocked → nothing fires (a `fired` would close the slot everywhere unseen).
+- **Notifications:** the reminder's own words, never usage numbers; Done (only when the reminder counts it) ·
+  Snooze 10 min · Skip. Each action is a synced `reminder_event` (`Own.event`, id `<rid>|<slot>|<device>|<action>|<at>`)
+  and plans a sync round soon (a one-time WorkManager job). Receivers are not exported and work off the main thread.
+- **When it checks:** an inexact alarm (`setAndAllowWhileIdle`, **no SCHEDULE_EXACT_ALARM**) at the next due time;
+  the 15-minute job (read, sync, check); app open (after the sync round); a restart or an update of the app
+  (`ReminderBootReceiver`, re-arms at once; PR #19 review timing 4).
+- **Time zone:** slots use the account's `settings.timezone`, default "UTC" exactly as the web (so every device names
+  the same slot). A new account made on this phone writes the phone's zone at the starters step if the account has
+  none; Settings shows the zone and offers "Use this phone's time zone". **Note for the web:** the web's screen-time
+  onboarding never sets `settings.timezone`, so a web-made account's reminders follow UTC hours until someone sets it.
+- **Screens** (a bottom bar: Home, Screen time, Reminders, Devices, Settings; functional, following the web pages
+  since the canvas could not be read here):
+  - **Home:** greeting, date, every device's total with its split, "about the usual", notes for devices behind or
+    missing, the next reminder, today's done counts (the canvas's "water ×6" labels), top 5 apps; then this phone's
+    own list and the Usage Access warning as before.
+  - **Screen time:** Day/Week, earlier/later, bars stacked by device (one colour each), missing or paused devices
+    **hatched** at their 7-day average (never 0) with a legend, a device filter, pickups, longest stretch, apps with
+    their trend; tap an app → **app detail** (its week, vs last week, per day, busiest 90 minutes).
+  - **Reminders:** the web's trigger and today lines, an on switch, New reminder, starters not on the account (or
+    deleted) offered again. **Editor:** the web's fields and checks.
+  - **Devices:** status (this phone / up to date / behind / paused / missing), last seen, Rename, Pause/Resume sync
+    (this phone's reminders follow at once), Unlink with a confirm (`DELETE /api/devices/{id}`; for this phone,
+    "Remove this phone" also clears it here), Scan or type a code.
+  - **Settings:** profile (the synced display name), account and security (App lock, Sign out of this phone with a
+    confirm), **recovery code + file** (shown after the phone's screen lock, Copy clears after 60 s, Save recovery
+    file: no words anywhere), notifications and quiet hours (synced), the time zone, data and privacy (Export my data
+    as JSON, how to erase), about.
+  - **App lock ("biometric lock"):** asks for the phone's own screen lock (which includes its fingerprint or face
+    if set) through `KeyguardManager.createConfirmDeviceCredentialIntent`: **no androidx.biometric, no
+    USE_BIOMETRIC**. Asks on open and after a minute away.
+  - Theme: the sprout's greens on warm neutrals, light and dark. Every screen scrolls; buttons ≥ 48 dp.
+
+### Tests (phase 5)
+124 new JVM tests this phase. "Mirrored" = every case of the web's test at e623dd99, same inputs and expectations.
+- `EngineTest` (54): **mirrors `engine.test.ts`** (clock: once per slot, missed by >10 min, active hours with the
+  end inclusive (11 water slots), weekdays, quiet hours, no burst after waking, fired elsewhere, peer ping, done,
+  skip, snooze 10 min, devices list, off; DST gap and overlap, Friday-night window, account time zone; where it
+  shows; screen use: 50 min, desktop + self with a 3-min gap, a 6-min gap resets, phone sessions, count from the last
+  event, ping, Friday window, snoozed screen slot; `nextDue`). **Phone cases:** nobody in use → clock on the phone,
+  screen use nowhere; a desktop in use takes it with the phone screen on; a stale or idle desktop doesn't; screen use
+  fires while the phone is in use; sync off; fired event from any device; peer ping; snooze back at +10 min, skip
+  closes; quiet hours; woken 11 min late shows nothing and `nextDue` is the next slot; an app switch keeps the count;
+  `zoned` in a real zone (gap, repeated hour, Kolkata).
+- `LabelsTest` (6): mirrors `labels.test.ts`.
+- `ReminderRunnerTest` (15): fallback on the phone records `fired`, queues the `reminder_event` for sync, announces,
+  arms the next; no second show; Done/Snooze/Skip events and their outbox changes; snooze re-armed at +10 min and
+  shown again; desktop in use; foreign or wrong-key pings left out; fired synced from elsewhere; sync off; account
+  zone names the slot; quiet hours; a failing notification keeps the record; no device id; notifications blocked;
+  woken 11 min late.
+- `InsightsTest` (16): mirrors `insights.test.ts`. `TabModelsTest` (10), `TabsControllerTest` (8), `NavTest` (+3),
+  `AppLockTest` (2), `OnboardingTest` (+1, the starters' time zone), and the follow-ups' 9 above.
+- **Not mirrored:** the web's screen tests (`*Page.test.tsx`) are React; their rules (labels, done counts, editor
+  checks, statuses, hatching) are tested on the pure models instead. Compose drawing has no test (no emulator).
+
+### Review (PR #19 review, on origin/feat/issue-15..7beab05)
+The engine matches the web (`engine.ts`, `schedule.ts`, `labels.ts`, case for case). **No critical finding.**
+Important, both fixed with a test (see "PR #19 review fixes" above): (1) the receivers' time budget, the lock was held
+across the network → d79360b; (2) stale writes overwrote another device's edit → 1a8d9c6. Timing: (4) re-arm on
+boot and update → e67fca9; (5) written up above. Minors 6–9 → 33dcead, 59b4a56, e0adf17, 68acac5; 10 written up above.
+
+### Waiting for the owner (phase 5)
+- **No new permission and no new dependency.** No SCHEDULE_EXACT_ALARM: an inexact alarm can come late under Doze,
+  and a clock slot more than 10 minutes late is skipped (the engine's no-burst rule, tested) and the next one armed.
+  If you want reminders on the minute, SCHEDULE_EXACT_ALARM (or USE_EXACT_ALARM) is the permission to approve.
+- **No androidx.biometric / USE_BIOMETRIC:** App lock uses the screen-lock confirm screen instead. Say if you want
+  the biometric prompt itself (needs the dependency and the permission).
+- **My calls you can overrule:** the phone's routing rule above (`dueOnPhone`); the phone's presence ping is
+  `idle` with `fired` only (it never claims to be in use); a new account's starters take the phone's zone; nothing
+  fires while notifications are blocked; App lock asks again after 60 s away.
+- **For the web:** `settings.timezone` is never set by the web's onboarding (UTC slots).
+- **The look:** the canvas (claude.ai artifact) was not opened from this session; the screens follow the web pages.
+  Please check them against the canvas on the emulator.
+- **Device checks still to do (adb refused here):** the walkthrough of every screen at 360 dp, large font, light
+  and dark; one reminder firing on the emulator and its Done writing a `reminder_event`; Done showing in the
+  browser on your snapshot account.
+
+**Supersedes #13** (and through it #11 and #9). Branch feat/issue-14 = feat/issue-12 (PR #13, taken unchanged: the
+merge fast-forwarded to bdf9bd3), then the vendored web copy refreshed to onelifestack-app develop 28e651b3 (bc35641,
+b4e2899), then the #13 review follow-ups (issue #14 comment), then plan 4 phase 4. #9, #11 and #13 can be closed
+once this one merges.
+
+**Pipeline state: not done.** `loop gate android` has never run on this work (refused again this session: the
+command needs an approval this headless session can't give). There has been no device smoke pass and no emulator
+run: **not proven on the emulator.** The plan's "emulator + browser on the snapshot" check: **not proven against the
+snapshot (unowned).** Nothing talked to the homelab server and nothing signed up anywhere. Only the commands listed
+under "What ran" have run.
+
+## Plan 4, phase 4: sync (feat/issue-14, 2026-12-01)
+
+### What ran (this session, on the Predator)
+- `./gradlew testDebugUnitTest --offline --max-workers=2`: BUILD SUCCESSFUL at e7476af (the last code commit):
+  282 tests in 23 classes, 0 failures, 0 skipped.
+- `./gradlew testDebugUnitTest lint --offline --max-workers=2`: BUILD SUCCESSFUL at e7476af. Lint: 5 warnings, all from before
+  this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore), no errors. `--offline` as in every
+  earlier phase: this Gradle can't reach Maven (PKIX), so the issue's command without it can't resolve anything.
+- `./gradlew assembleRelease --offline --max-workers=2`: BUILD SUCCESSFUL at 88eba49, at 17f33c0, and at 5d917f9
+  (same code as e7476af, the last code commit). Unsigned APK; nothing signed or uploaded.
+- The shared contract vectors still pass (`ContractVectorsTest`, 10 tests; `ContractReviewTest`, 10).
+- **Not run:** `loop gate android` (needs approval), `zipalign -c -P 16 -v 4` (blocked by this session's
+  permissions, as was a Python check of the zip offsets), any emulator or device run, anything against the snapshot,
+  `loop similar` / `loop lesson list` (refused to the reviewer as well), the Kan card and developer-site updates (no
+  access from this session). No second review of the commits after 88eba49 (the fixes to the review's findings).
+
+### #13 review follow-ups (issue #14 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | 56090ef | Nullable `hlc` on `st_app`, `st_usage_hour`, `st_session`; `st_device` table; pure `RecordMerge` (the web's `merge.ts`, rule for rule) over a narrow `SyncDb` | `RecordMergeTest` (10): strictly greater wins, equal/older ignored, stamp kept and nothing queued, lowest-HLC `app_meta` loses to a real one and is stored when none exists, two made-up ones settle the same everywhere, an event kept once. Red before: did not compile (no `RecordMerge`) |
+| 2 | df49c68 | While Finishing, Back, "Use words instead", "Type a code", "Sign in" and "Show code" do nothing (they used to leave the screen) | `nothingLeavesFinishingEarlyAndTheRootIsStoredOnce`: the join's `/me` suspends; every way off the screen plus `clear()` happens mid-join; Finishing holds, one join, one registration. **Red before** (left for SignIn). **Red with `withContext(NonCancellable)` removed** (`clear()` cancels, `finishJoin` catches the cancellation and lands on Home before the join is stored); green with it |
+| 3 | (this file) | Release build check | `No-test:` see below |
+| 4 | 1b7e7a7 | `KeyedOpener`: the open database is compared with the stored `db_key` on every get; a key cleared by `joinedByPairing` (or replaced) closes it and deletes its file before a new one starts. `ScreenTimeStore`: a session already stored adds no hours; session and hours in one transaction | `KeyedOpenerTest` (3, red before: did not compile; the rule was in Android-only `LocalDb`). `aSessionSeenAgainDoesNotAddItsHoursAgain`: **red before** (2400 s for 1200, run on the previous commit in a scratch worktree) |
+| 5 | df48e5a | `refreshHome` takes a generation number; an older answer (or failure) is dropped | `aStaleReadNeverReplacesANewerOne`: **red before** (the older 600 s read that answered last won) |
+| 6 | 09902f8 | Usage step: "Sync comes in a later update"; Home: the 15-minute update may be delayed on OxygenOS, HyperOS and others. **Then 88eba49**, which ships sync, says what sync does on the Usage and Sync steps (no "coming soon" for sync any more) | `No-test:` copy |
+
+**Follow-up 3, release build:** `assembleRelease` passed (above). **16 KB alignment: not run** (zipalign blocked;
+the APK is `app/build/outputs/apk/release/app-release-unsigned.apk` if you want to run
+`zipalign -c -P 16 -v 4` on it). Merged release manifest, exported components:
+- `MainActivity` (launcher);
+- WorkManager's `SystemJobService` (exported, `BIND_JOB_SERVICE`);
+- WorkManager's `DiagnosticsReceiver` (exported, `android.permission.DUMP`);
+- ProfileInstaller's `ProfileInstallReceiver` (exported, `android.permission.DUMP`).
+Everything else is `exported="false"` (CameraX's metadata service, the startup provider, WorkManager's
+ForceStop and Reschedule receivers, Room's invalidation service).
+
+### What is built
+- **Merge (`sync/RecordMerge`)**: whole-record LWW by HLC as plain strings, strictly greater wins, for `usage_hour`,
+  `session`, `app_meta`, `device_meta`; `reminder_event` first-seen-kept; `reminder` and `settings` field by field
+  (a tie keeps the stored value). Malformed changes are ignored, never thrown. A received record is never
+  re-stamped and never queued.
+- **Own writes (`sync/Own`)**: every write of this phone stamps a fresh HLC (`st.hlc`, never backwards) and queues
+  its change in the same transaction: `usage_hour` (whole record), `session`, `device_meta`, reminders (only changed
+  fields, one stamp), `reminder_event` (API ready for phase 5).
+  - **Made-up `app_meta`** for an app this phone has no record of: category from the built-in map or Other, stamp
+    `0000000000000-0000-<deviceId>`, written only if still no row. A category the person picks gets a fresh HLC
+    (`Own.setCategory`; no screen for it until phase 5).
+  - **My call: a label for a made-up record** (the app was stored under its package name, the phone now shows a
+    label) stays in the made-up range: `0000000000000-<counter+1>-<deviceId>`, so it reaches devices holding the
+    made-up one but never beats a real record. A real record is never relabelled automatically.
+- **Engine (`sync/SyncEngine`, the web's `engine.ts`)**: list devices; not listed → unlinked; paused → no pull, no
+  push. Pull page by page (each batch opened with its sender's key from the list; unknown, revoked, spoofed or
+  tampered: skipped and acked), merge, follow received stamps up to a day ahead, ack. Push the outbox in batches of
+  at most 500 changes and 900 KiB sealed; the seq range is saved before sending (never reused); one change too big
+  alone is dropped with a logged reason. **Full resync:** a copy of every row held here (every device's) goes to
+  each live device that never had one from here; a device seen signed out is forgotten and gets a fresh copy, so a
+  device away longer than the relay's 30 days, or a new one, is caught up by whoever is online.
+- **Runner (`sync/SyncRunner`)**, run after each read: on app open (Home), by the 15-minute job (read, then sync),
+  and at the end of onboarding (starters saved). No FCM. Nothing at all until onboarding is over. Relay pages that
+  would pass the 1 MiB answer cap are fetched in smaller pages. Before each round:
+  - own `device_meta`: kind `android`, `tracking` `ok` or `no_access` (the wire value; the issue says "revoked", and
+    RECORDS.md and the web accept only `ok`, `no_access`, `none`), `usageUntil` = the watermark of the last fully
+    processed UsageStats read, pickups of the last 30 days; written only when something changed;
+  - reminder fields saved before this phone had a device id are stamped and queued;
+  - onboarding's sync choice is sent once as `PATCH /api/devices/{id}` `{sync}`.
+- **Unlink:** this device no longer in `GET /api/devices` (or a 404 on its own `PATCH` that the list confirms) →
+  the runner deletes the database and every Keystore-wrapped secret (`secrets.clear()` drops the wrapping key too),
+  and the app goes to Welcome ("This phone was removed from your account…"). If the job wiped while the app was
+  open, the next round finds no account and goes to Welcome too. **How I read Review Focus 4 ("next sync gets 401
+  → wipe"):** a bare 401 is not a wipe, because an expired sign-in answers 401 too. A 401 asks for the password
+  (root kept); signing in again then re-binds, and a device the account no longer lists is wiped there
+  (`ensureRegistered`). So an unlinked phone ends wiped either way.
+- **Pause/resume:** a paused device (`sync: false`) neither pulls nor sends; its outbox waits and goes on resume.
+  Onboarding's "Keep sync off" pauses this phone on the server; "Turn sync on" sends `sync: true`; skipping the step
+  leaves the server's default (on). There is no pause toggle on a screen yet (Devices is phase 5).
+- **Storage:** Room schema 1 is still unreleased, so no migration: `st_device`, `st_settings`,
+  `st_reminder_event`, `st_kv`, `st_outbox` added; `st_reminder` is now the web's field map (`{field: {v, h}}`).
+  Home counts only this phone's sessions (other devices' arrive in the same table).
+- **Transport:** `OlsApi` gained `setSync`, `sendBatch`, `fetchBatches` (`limit=200`), `ack`; `DeviceView` gained
+  `sync`. The relay only ever gets sealed envelopes (a test checks the fake relay never saw a reminder title or an
+  app id).
+
+### Tests (phase 4)
+- `SyncEngineTest` (21, on a Kotlin port of the web's `fakeRelay.ts`, pages of 3): every case of the web's
+  `engine.test.ts` but one. The web's "a second call gets the round in flight" is different here: a second call waits,
+  then runs its own round (so it also sends what changed meanwhile). That is tested on the runner the app and the job
+  share (`twoCallsAtOnceRunOneRoundAtATime`, red without the lock). Plus: two devices exchange usage, sessions, app and device meta, reminders and events both ways
+  (stamps kept); made-up `app_meta` vs a real one and a picked category; a re-delivered batch changes nothing; pause
+  stops both ways and resume sends what queued; a late round pulls 40 queued batches; reminder fields kept before a
+  device id are sent once it has one.
+- `SyncRunnerTest` (9, the real reader and store, a relay that answers 401 to a revoked token as the server does):
+  the phone's usage and `device_meta` reach the other device and Home counts only the phone; Usage Access revoked →
+  `no_access` with `usageUntil` at the last good read; an unlinked token is signed out, not wiped; a list without
+  this phone wipes data and secrets; 401 keeps everything; nothing leaves before onboarding is over; "Keep sync off" pauses and stops both ways until resumed; a job nine
+  hours late catches up from the system's history and the relay.
+- `OnboardingFlowTest` (+5): a words sign-in skips the starters and the sync step; **an unlinked phone (its token
+  401, as API.md line 99 says) is signed out by sync, then wiped to Welcome when the person signs in again**; an
+  unlinked round lands on Welcome with the account gone; a wipe by the job is noticed
+  on the next open; a 401 asks for the password and keeps the root.
+
+### Review (android-reviewer on origin/feat/issue-12..88eba49, without my reasoning)
+It read the code against the vendored API.md, RECORDS.md, engine.ts, merge.ts and the plan. It ran nothing (its
+`loop audit` and `loop lesson list` were refused). Each finding is labelled below, with its commit and test. "Red
+before" means run on 88eba49 in a scratch worktree.
+
+| Finding | Label | Commit | Test |
+|---|---|---|---|
+| H1: a relay page over Http's 1 MiB cap (two big envelopes, e.g. a full copy) was refused every round, so the cursor never moved | accepted | d849730: `fetchBatches` halves the page size until it fits (one batch is under 900 KiB) | `aRelayPageOverTheCapIsFetchedInSmallerPages`, red before (`bad_reply`) |
+| H2: a words sign-in went through the new-account path, and its starters step overwrote the account's edited starters by sync | accepted | 06dcfe7: a words sign-in onboards as a join (no starters, no sync step), like the web | `aWordsSignInSkipsTheStartersAndTheSyncStep`, red before |
+| M3: an unlinked device's token is 401 everywhere, so "not listed → wipe" never happens for real; the test's fake listed devices without auth | accepted (tests and docs) | fc37f00: the fake has a bearer mode; tests show 401 → SignedOut, nothing wiped; a list without this phone → wipe | 401 and "unlinked" can't be told apart, so the phone is wiped when someone signs in again on it (`ensureRegistered`), **not** on the next sync. A lost phone that nobody signs in on keeps its encrypted data. **Your call:** this matches API.md; Review Focus 4's "next sync gets 401 → wipe" would also wipe phones whose sign-in only expired |
+| M4: Home's read is followed by a sync, so a phone could send data before the person answered the sync step | accepted | fc37f00: no sync until onboarding is over | `nothingIsSentBeforeOnboardingIsOverAndKeepSyncOffSendsNothingEver` (red before: did not compile) |
+| M5: a device paused (or away) for more than the relay's 30 days stays in its peers' `st.peers`, so it never gets a new full copy and misses that period | **not fixed: for you and the web** | none | The web's engine does exactly the same. Fixing it only here would make the two disagree on when a full copy is due. Proposal: a device whose last pull is over 30 days old asks for one, or peers resend when they see `lastSeenAt` is over 30 days old. Needs a contract change |
+| L: Room schema changed while still at version 1 | accepted (note) | none | **Uninstall or clear the app's data** on any phone with an issue-12/13 build before the smoke pass, or Room refuses the old file |
+| L: one `usage_hour` change per session in an hour | accepted | 17f33c0 | `aReadQueuesOneUsageHourChangePerHour`, red before (4 for 1) |
+| L: a batch from a device registered after this round's device list is skipped and acked | not fixed (same as the web): **for you, with M5** | none | The relay counted it as delivered, so the sender never resends it. If it was the new device's full copy, this device misses that device's history until a contract-level resync exists (M5). The window is one round (seconds). A fix (don't ack a batch whose sender isn't listed yet) must land in the web too |
+| H1 (second part): a large page may outlast the 30 s call timeout on a slow connection | rejected for now | none | A timeout is a network error, so the round fails and the next one tries again from the same cursor. Nothing is lost, but a page that always times out would never pass. After the H1 fix a page is at most about 1 MiB; on a link too slow for that in 30 s, sync waits. To change if the device pass shows it |
+| L: the outbox grows without limit while paused | rejected (by design) | none | Paused means "keeps receiving, can't send" (API.md); the outbox is what goes on resume. With one change per hour per read (17f33c0) it grows by roughly the hours used plus one `device_meta` per read. No cap, like the web |
+| (from the final check, not the reviewer) the reader cached a database that `KeyedOpener` may close | accepted | e7476af | `No-test:` Android glue; the reader now looks the database up per call |
+| L: Home said "nothing is lost, it catches up" | accepted | 17f33c0 | `No-test:` copy: "catches up from the last few days the phone keeps when the app next runs" |
+
+Also ruled out by the reviewer: `KeyedOpener` can't wipe on a Keystore hiccup (`SecretsLost` is thrown, never a
+null). Merge, field changes, `maxStamp`, sealing and seq reservation match the web rule for rule.
+
+## Approved by the owner (2026-12-01)
+(Issue #14 comment.) Permissions: INTERNET, CAMERA, PACKAGE_USAGE_STATS, POST_NOTIFICATIONS, WAKE_LOCK,
+RECEIVE_BOOT_COMPLETED. Dependencies: OkHttp, kotlinx-coroutines, core-splashscreen, CameraX, ZXing,
+lifecycle-compose, BouncyCastle, Room (+KSP), SQLCipher, WorkManager. The snapshot hostname in the debug build's
+server URL.
 
 ## Waiting for the owner
-- **Plan 4 phase 2 is blocked on sources (branch feat/account-pairing, 2026-12-01).** This session could not read
-  onelifestack-app: `gh api` was refused, and nothing outside this worktree can be read. Please vendor these files
-  at `3f55c1d3` into `app/src/test/resources/` the way phase 1 vendored `contract/`, or allow `gh api` for the next
-  session:
-  - `docs/API.md` (Devices, Pairing, Relay, Account vault check, `/api/auth/register`, `/api/auth/token`)
-  - `apps/web/src/platform/pairing.ts`, `apps/web/src/platform/devices.ts`
-  - `apps/web/src/vault/accountCheck.ts`, plus whatever the web uses to turn the root into words (with
-    `@scure/bip39`'s English word list) and one web-generated root → words vector
-  - `docs/superpowers/plans/2026-11-30-p4-android.md`, and spec §5.2, §5.7 and §5.11 of
-    `docs/superpowers/specs/2026-11-30-screen-time-platform-design.md`
-  
-  Without them, the wire shapes (JSON field names, status values, QR and typed-code formats, the register and token
-  bodies) would be guesses. So the HTTP adapter, sign-up and sign-in, device registration and every screen that
-  calls the server are **not written**.
-- **BouncyCastle 1.81 (`org.bouncycastle:bcprov-jdk18on`) is a new dependency** and needs your OK. It supplies
-  X25519/Ed25519, which the platform only has from API 31/33 (minSdk 26). Only the lightweight API is used, and no JCA
-  provider is registered.
-- **Commit c055818** (allowlist) renames the allowlisted androidx.core receiver permission to the new applicationId.
-  The build has failed without it since d7f0088. It is not a new permission, but it edits the guarded list, so it
-  needs your yes. It is a separate commit you can drop.
+- **Phase 4 adds no permission and no dependency.** ACCESS_NETWORK_STATE stays removed: the sync runs inside the
+  existing 15-minute job with no network constraint (offline, the round fails and the next one tries again).
+- **Phase 4 calls you can overrule:** the made-up label rule, the reading of Review Focus 4 (review M3), "skipping
+  the sync step leaves sync on", no sync at all until onboarding is over, and a words sign-in onboarding as a join
+  (no starters, no sync step; all above).
+- **Phase 4, needs a decision with the web (review M5 and the last low):** a full resync for a device away more
+  than 30 days, and not acking a batch from a sender not yet listed. Both are the web's behaviour today.
+- **Before the device smoke pass:** uninstall or clear data on any phone with an issue-12/13 build (schema 1
+  changed while unreleased).
+- **Not named in the approval, so still waiting:** test-only org.json 20240303 and kotlinx-coroutines-test; the
+  lifted transitive versions in `constraints {}` (exifinterface, okio, kotlin-stdlib-jdk8, appcompat, fragment);
+  the `<queries>` element; commit c055818 (allowlist rename); docs/PLAN.md.
+- **Earlier notes, kept for the record** (the permissions and dependencies in them are approved above):
+- **Plan 4 phase 3 asked for these (now approved):**
+  - **New dependencies (c4917cf), from the local Gradle cache (`--offline`):**
+    - Room 2.8.3 (runtime, ktx, compiler) and the KSP plugin 2.2.20-2.0.3;
+    - SQLCipher for Android 4.20.0 (`net.zetetic:sqlcipher-android`, which pulls androidx.sqlite 2.7.0);
+    - WorkManager 2.11.2 (`work-runtime-ktx`).
+  - **New permissions, each in its own commit:**
+    - PACKAGE_USAGE_STATS (197d20b): Usage Access, asked for after a reason screen;
+    - POST_NOTIFICATIONS (c8ac269): reminders, Android 13+, asked for in onboarding, skippable;
+    - WAKE_LOCK (1656cc5) and RECEIVE_BOOT_COMPLETED (a247e0e): merged in by WorkManager, used at run time (a
+      wake lock while a job runs; the periodic job survives a restart).
+  - **Removed from the merged manifest:** WorkManager's FOREGROUND_SERVICE and its SystemForegroundService
+    (`tools:node="remove"`). No foreground service in the MVP; nothing calls `setForeground`.
+  - **Still removed: ACCESS_NETWORK_STATE.** WorkManager declares it, and phase 2's `tools:node="remove"` strips it.
+    The usage job has no network constraint, so it shouldn't need it, but that is unverified on a device. Phase 4's
+    sync jobs, if they use a network constraint, will need it back (your yes).
+  - **`<queries>`** for launcher and home-screen apps (not a permission, not QUERY_ALL_PACKAGES), so Home can
+    show app names and icons on Android 11+.
+- **Data at rest: SQLCipher (my call, as the plan allows).** The whole Room database is encrypted, with a random
+  32-byte key held only in SecretStore (Keystore-wrapped). With no key (new install, or the account left this
+  phone) the old file is deleted. App icons are kept in memory only, and WorkManager's own plain database gets no
+  input data. Field sealing was rejected: it would leave times and row counts readable and make day queries
+  awkward.
+- **My calls you can overrule:**
+  - **A phone added by QR** gets name → Usage Access → notifications, and no starters or sync step (spec 5.7: it
+    gets the account's reminders by sync). The issue lists every step for every new device; I followed the spec.
+  - **Skipping the sync step** records no choice (phase 4: sync stays as the server has it, on).
+  - **An install already signed in with no onboarding record** (only builds from before this phase) is onboarded
+    as a new account.
+  - **A pickup** is the screen turning on (SCREEN_INTERACTIVE), counted by local day. Below Android 9 the phone
+    doesn't report it, so pickups are unknown, not zero.
+  - **The first read** counts from the local midnight of the day it runs (no back-fill of earlier days).
+- **Copy:** the canvas page was not read (the Docs tool's read was refused by this session's permissions). The
+  onboarding and Home words are mine and plain; please check them against the canvas.
 
-## Plan 4, phase 2: account, pairing and registration (feat/account-pairing): partial, not done
-What is built covers only what the vendored contract README fully specifies. All of it is pure Kotlin with tests
-written first, plus one Android class. **Nothing is called from the app yet. There are no screens. The app makes no
-network calls (INTERNET stays removed), and no permission or dependency was added.**
-- `account/Account.kt`:
-  - `AccountCheck`: seal `ols-account-ok` (AAD `account-check`) and `acceptsRoot(root, ServerCheck)`. The check
-    takes `ServerCheck.None` or `ServerCheck.Blob` rather than a nullable string, so a failed GET cannot pass as
-    "no check".
-  - `Rebind.proof` and `Rebind.serverTimeMs` (from the HTTP `Date` header).
-  - `Bip39` index packing and checksum.
-  - `WordList`, which checks only the shape of a list: 2048 words, sorted, unique.
-  - `WordQuiz`, which checks three of the words.
-- `pairing/PairingFlow.kt`: `NewDevicePairing` and `ClaimerPairing` are state machines with no I/O. They take typed
-  views and enforce every one-shot rule:
-  - single commit, single ready, single reveal;
-  - the commit must match the revealed key;
-  - `newPub` is pinned to the QR and the claim;
-  - the nonce is pinned;
-  - the email is pinned; with no email there are no digits;
-  - the root is collected only after confirm;
-  - cancel forgets the keys.
+- **Plan 4 phase 2b/2c asked for these (permissions, dependencies and the debug URL now approved):**
+  - **Permissions, in their own commit (368c756):** INTERNET (the app now syncs with the account's server; the
+    owner's brief asked for it) and CAMERA (Devices → Scan a code, asked for only on that screen;
+    `uses-feature camera.any required=false`, so phones without a camera type the code). You can drop the commit.
+  - **Dependencies (e013736, changed in a541be5):** OkHttp 4.12.0, kotlinx-coroutines 1.10.2, core-splashscreen
+    1.0.1, CameraX 1.5.1, lifecycle-viewmodel/runtime-compose 2.9.4, ZXing core 3.5.3 (draws **and now reads**
+    the QR). **ML Kit is gone** (ruling 1, phase 2c). Test-only: coroutines-test, org.json 20240303.
+    - **Offline build:** the versions are the ones already in the local Gradle cache. This session's Gradle cannot
+      reach Maven (TLS handshake refused, PKIX), so `--offline` is used.
+    - **Lifted versions, all in `constraints {}`:**
+      - CameraX asks for exifinterface 1.3.2, which isn't cached: lifted to 1.4.1.
+      - OkHttp 4.12 asks for Kotlin 1.8/1.9 artifacts that aren't cached: okio lifted to 3.16.0 and
+        kotlin-stdlib-jdk8 to 2.2.10.
+      - **New in 2c:** with ML Kit gone, CameraX's camera-view asks for appcompat 1.1.0 and fragment 1.1.0, which
+        aren't cached. They are lifted to appcompat 1.6.1 and fragment 1.3.6, the versions ML Kit used to pull in,
+        so the runtime classpath is unchanged for them. No new library.
+  - **Debug server URL:** `https://homelab.tail38d2ad.ts.net:8445` is a `buildConfigField` for debug, as plan 4
+    says. Release has `""` and every call answers "This build has no server set". A reviewer flagged that a
+    personal hostname is now in the repo. Kept, because the plan names it.
+- **Phase 2c choice you can overrule: Collecting keeps polling when the app leaves the foreground.** The brief says
+  ON_STOP cancels pairing. The code cancels a showing code (claimed or not) but not the collect step, after "They
+  match":
+  - **Why:** collecting lasts seconds, and the token is minted once. Cancelling mid-answer could lose it and leave a
+    half-joined account.
+  - **Limit:** the 10-minute cap (counted again from "They match") still ends it, and a test pins that.
+  - **To overrule:** say so, and ON_STOP will cancel Collecting too.
+- **The vendored README is out of date on typed words.** The code follows ruling R-P3-6 as tightened in phase 2c
+  (`WordsRule`): typed words are kept only when they open the account check. With no check they are refused
+  ("Your words can't be checked yet. Use another device instead."), empty account or not.
   
-  `CodeRotation` sets the 30 s cadence.
-- `account/SecretStore.kt`:
-  - An AES-GCM Keystore key wraps the values, which are stored in private SharedPreferences.
-  - Writes are synchronous. `putAll` saves the root and the token in one write.
-  - The key is created under a process-wide lock.
-  - `ols_secrets.xml` is excluded from backup and device transfer.
-- **Contract question for the owner:** README line 114 says the claimer "ignores any later ready", but line 116
-  says any change to the nonce aborts. The code aborts (`nonce_changed`), the stricter reading. Please confirm,
-  and tell the web side.
+  `AccountCheck.acceptsRoot` is now `AccountCheck.opens` and takes only a blob, so "no check" can't be mistaken
+  for "accepted".
+- **Contract question, still open:** README line 114 says the claimer "ignores any later ready"; line 116 says any
+  nonce change aborts. The code aborts (`nonce_changed`), as the web's `claimPairing` does after the reveal.
+- **Still open from phase 2:**
+  - BouncyCastle 1.81: approved 2026-12-01.
+  - Commit c055818 (allowlist rename) needs your yes.
+  - docs/PLAN.md is still the empty template.
 
-**Not built (blocked on the sources above, or on your OK):**
-- HTTP adapter, register and token, device registration (`POST /api/devices`), re-bind call, vault-check GET/PUT:
-  wire shapes unknown, and INTERNET needs your OK (CLAUDE.md "No network ... without the owner").
-- The English word list asset and the web-generated words vector: neither is in the repo. A list typed from memory
-  could silently give a different root.
-- Screens (splash, Welcome, Create account, Sign in with email, show code / scan / type code, digits, words):
-  - Every screen past Welcome needs the adapter.
-  - Splash needs `androidx.core:core-splashscreen`.
-  - The scanner needs CameraX, ML Kit and the CAMERA permission.
-  - Showing a QR needs an encoder. The task names no encoder library.
+## Plan 4, phase 3: tracking and onboarding (feat/issue-12, 2026-12-01)
+Nothing talked to the homelab server: no sign-up anywhere. Everything is proven with unit tests and fakes.
+
+### PR #11 review follow-ups (issue #12 comment), one commit each
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | e71e08f | Scanner asks CameraX for 1280x720 analysis frames (`ResolutionSelector`, closest higher then lower); ZXing `TRY_HARDER` | `decodesAScreenSizedQrIn640x480And1280x720FramesAtAnyRotation`: the app's QR area-downscaled into 640x480 and 1280x720 frames, upright and rotated 90°, at 25% and 14% of the height. Red before (the rotated 14% frames need TRY_HARDER). Whether a real camera grants 1280x720 under the default 4:3 aspect strategy is **unchecked** (device only) |
+| 2 | 2e58693 | `analysis.clearAnalyzer()` before unbinding and `executor.shutdown()` | `No-test:` CameraX lifecycle, no camera on the JVM, no emulator |
+| 3 | 4cbf384 | At least 2 s between new pairings (`MIN_CREATE_GAP_MS`) | Virtual clock, constant 410: ≤ 30 creates a minute. Red before (the fake stopped the loop at 500) |
+| 4 | 918b67e | A claim restarts the 10-minute clock | Claim at 9:50, still waiting at 10:52, expired 10 min after the claim. Red before |
+| 5 | 7f29c37 | Everything after `run()` returns (Finishing, the join, the next screen) runs in `withContext(NonCancellable)` | `No-test:`. The guard test (Back / "use words instead" as the done poll arrives, with a suspending `me`) is green before **and** with the protection replaced by `coroutineScope`: `finishJoin`'s catch-all takes the CancellationException and the resume path then completes the join. It guards the outcome, not the mechanism |
+| 7 | 08f2707 | Collecting says "Keep this screen open until it's done." | `No-test:` copy |
+| 8 | 0818bff | An oversized **error** body is dropped and its status's code kept (401 unauthorized, 410 gone, 429 + Retry-After); an oversized success is still `bad_reply` | Red before (`bad_reply`). Plus a pin: `BuildConfig.SERVER_URL` and both `buildConfigField` lines are https or empty (green from the start) |
+
+Items 6 and 9 skipped, as the comment says.
+
+### What is built
+- **Engine (pure Kotlin, `usage/`):**
+  - `UsageSource` (UsageStatsManager on the phone) and `UsageStore` (Room on the phone, memory in tests).
+  - `Sessionizer`:
+    - RESUMED opens a session. A pause closes it, unless the same app resumes within 5 s (moving between its
+      screens). Another app, screen off or a shutdown closes it too.
+    - Screen on opens nothing: a lock-screen glance isn't app time.
+    - A late PAUSED/STOPPED of an app not in front is ignored.
+    - A restart since the last known moment ends an open session at that moment, never later.
+    - The launcher and the system UI count as nothing in front.
+  - `UsageReader`:
+    - **Watermark:** reads from just after the last processed event, so a late job catches up from the system's
+      history. It keeps `usageUntil` (the last read with access) separately.
+    - **Usage Access off,** before or after the read (an empty answer may be the revocation itself): no rows,
+      `tracking = no_access`, no watermark move.
+    - **Running session:** shown on Home only up to the last read with access, and stored only once it ends (never
+      double-counted).
+    - **Racing readers:** single-flight per process, and the store applies a read only over the version it started
+      from.
+  - **Records:**
+    - `usage_hour`: seconds per **UTC** hour, whole-second marks, so an hour never passes 3600.
+    - `session` ids are `deviceId|appId|start`.
+    - Days are **local**, from a zone log in the state. A session across midnight, or across a zone change, splits
+      where the person's day did. The zone change counts from the read that first sees it.
+    - Pickups are counted by local day.
+    - Sessions are kept 30 days.
+  - `Categories`: a built-in map of about 100 common packages; unknown apps are Other.
+- **Phone side:**
+  - `AndroidUsageSource` (AppOps for access; RESUMED/PAUSED/STOPPED, screen events from 28, shutdown from 29).
+  - `LocalDb`: Room, tables like the web's `st_*`, SQLCipher.
+  - `ScreenTimeService`: one reader shared by app open and `UsageWorker`, a unique 15-minute periodic job (KEEP).
+  - `AppInfo`: labels stored, icons in memory.
+- **Onboarding (`onboarding/`, spec 5.7):** name → Usage Access (reason, "Open settings", noticed on return) →
+  notifications (13+) → starters → sync on/off or "Turn sync on and add your other devices" (Devices).
+  - Every step but the name is skippable.
+  - The step is kept in Secrets after each one, so it resumes after process death.
+  - One router: every route to Home shows the unfinished step instead.
+  - The name goes to `PATCH /api/devices/{id}`, and is retried on start until there is a device id.
+  - Starters are copied from the web's `starters.ts`, and pinned to the vendored file by a test.
+- **Home:** today on this phone (total, pickups, longest stretch, apps with icon, name, category and minutes),
+  read on app open, plus a Usage Access warning when it is off ("missing, not zero").
+
+### Tests and red-first record
+- `UsageReaderTest` (22): every "Done when" case: app switch, screen off mid-app, midnight split (IST: local
+  midnight mid UTC hour), hour split, time-zone change mid-session (London → India: 25 + 5 min, not 30/0 or
+  10/20), open session not double-counted, revoked access (no rows; also revoked during the read), a late job
+  catching up. Plus: restart, shutdown, the merge window, a pause right at read time, two racing readers, no
+  device id yet, pickups below Android 9, first read from local midnight, the 30-day drop, hour arithmetic, the
+  stretch, categories.
+- `OnboardingTest` (7), `OnboardingFlowTest` (14).
+- `UsageReaderTest` is now 25, with three review regressions.
+- **Order:** these were written right after their code, in the same session, not before it. To show they bite,
+  protections were removed by temporary edits and reverted:
+  - **Engine** (`22 tests completed, 4 failed`): the after-read access check, the restart rule, the running session
+    capped at the last read, the zone log.
+  - **Controller** (`24 tests completed, 5 failed`): the onboarding router, the grant check on return.
+  - **Seen red before its fix:** `anUnfinishedOnboardingResumesAfterSignInAgain` (`10 tests completed, 1 failed`).
+- **Not unit-tested:** the Android glue (UsageStatsManager mapping, Room/SQLCipher store, WorkManager, AppInfo) and
+  the Compose screens. No Robolectric here, no emulator.
+- **Changed tests:**
+  - `onboardingResumesAfterTheProcessDies` (my own, this phase) now grants access after the restart. Review M2
+    made a grant given before the restart count at start; the test checks the same thing, resuming at the step.
+  - `MemoryUsageStore` (the fake) writes app rows as given, matching the Room store after L11.
+
+### Phase 3 review (android-reviewer on f778889..56515fe)
+Each accepted fix that could be tested on the JVM has a regression test seen red first.
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 a late ACTIVITY_STOPPED of an app's previous screen ended its session (Android 10+): ~10 s counted for 10 min | accepted (456d1ef, 2fee2ef) | The state keeps the front activity's class, so only its own pause counts. That still failed for two screens of the **same** class (the advisor found it), so STOPPED is no longer read at all: an activity leaving the front reports PAUSED first. The mapping is pure (`UsageEventCodes`) and pinned. Both tests red first |
+| M2 a grant made while the process was dead went unnoticed (onStart came while Loading) | accepted (a3f95ab) | `start()` checks access when it restores the USAGE step. Test red first |
+| M3 Home showed "0 min" and "0 pickups" under "missing, not zero" | accepted (cf9e59f) | With access off: no total when nothing was counted, earlier time labelled, pickups dropped. Test red first |
+| M4 reminders couldn't be saved for a second account in the same process (closed database kept) | accepted (e9978c2) | The store is looked up on each call. `No-test:` Room on a device |
+| M5 app icons loaded on the main thread | accepted (e9978c2) | `produceState` on IO. `No-test:` Compose |
+| L6 an app resumed just before screen-on never opened a session | accepted (456d1ef) | A resume ≤ 5 s before screen-on opens at screen-on. Test red first. Device ordering unverified |
+| L7 a QR join cut off mid-finish was onboarded as a new account | accepted (00f22f7) | The onboarding record is written with the root, in one `putAll`. Test red first |
+| L8 copy promised reminders and sync this build lacks; "nobody else can read it" was absolute | accepted (3afadc7) | Copy says what is true now. `No-test:` copy |
+| L9 granting access days after skipping pulls in usage from the first no-access day | **for the owner** | It reads the system's own history (kept several days). Keep, or count from the grant only? Unchanged |
+| L10 a wall clock set back loses events until it passes the stored position | rejected for now | Rare (manual clock change); the events since are lost, never doubled. Follow-up: detect `now < eventsFrom` and re-anchor |
+| L11 a package name stored for lack of a label stuck forever | accepted (6355219) | Re-sent when the phone shows the label; app rows written as given. Test red first |
+| L12 a failed read left Home spinning | accepted (cf9e59f) | Home says the read failed. Test red first |
+| L13 the worker logged its own cancellation as a failure | accepted (e9978c2) | CancellationException is rethrown. `No-test:` WorkManager |
+| (mine, 984786f) Sign in again during onboarding skipped to Home | accepted | The step resumes. Test red first |
+| Advisor: with access on but nothing read yet, Home showed "0 min" | accepted (56c4e1d) | See re-review 1 |
+
+### Re-review of the fixes (android-reviewer on 56515fe..45f05cb)
+The reviewer found that H1 (incl. trampoline, see-through and same-class screens) and L7 hold. Nothing high.
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| 1 (medium) with access on and no device id yet, Home showed "0 min · 0 pickups" | accepted (56c4e1d) | Until the first read (`usageUntil` null) Home shows no number: "Counting starts once this phone has finished joining your account." Test red first |
+| 2 a re-sorted Home list could leave a row with another app's icon | accepted (ce29bcd) | `key(appId)` per row. `No-test:` Compose |
+| 3 the read-failed note was hidden behind old numbers, and over-promised | accepted (56c4e1d) | Shown above old numbers too; says it tries again on the next open. The test was green before (the model already had the flag; the fix is on the screen) |
+| 4 the tracker table changed in 456d1ef without a schema version bump | accepted as a note | Schema 1 has never been installed anywhere (no device run). **Before the first install** this stays version 1. Any later change needs a version bump and a migration |
+| 5 a label for an app outside `<queries>` never arrives; a visible one only when it's used again | **for the owner** | Wider package visibility (QUERY_ALL_PACKAGES) is a Play policy question. Kept to launcher + home apps; the package name shows meanwhile |
+| 6 Usage Access copy still promised reminders and contradicted itself about sync | accepted (ce29bcd) | Copy says what is true. `No-test:` copy |
+| 7 the L6 rule might count a lock-screen glance if the top app resumes behind the lock screen and PAUSED comes late | open, device check | At most the seconds until the screen turns off (SCREEN_OFF closes it). The event order needs a phone with a secure lock screen. First device check for screen time |
+
+The reviewer could not run `loop audit` or `loop lesson list` (refused). It did not read the workspace lessons.
+
+### Checks (this session, after the last code commit ce29bcd)
+- **Passing:** `./gradlew --offline --max-workers=2 --continue testDebugUnitTest lint lintRelease assembleDebug
+  assembleRelease check assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
+  `BUILD SUCCESSFUL in 3m 14s` and no `FAILED` or `What went wrong` line in the log.
+  - **The run before it was cut off:** `Gradle build daemon has been stopped: stop command received`, from outside
+    this build. The rerun above passed.
+  - **JVM tests:** 229, 0 failures. New suites: UsageReaderTest (26), OnboardingTest (7), OnboardingFlowTest (16).
+    Changed: QrImageTest (6), PairingDriversTest (13), AppControllerTest (16), OlsApiTest (17).
+  - **Lint:** `lint-results-debug.txt` and `lint-results-release.txt` each report 0 errors and 5 warnings, all from
+    before this phase (OldTargetApi, DataExtractionRules, 3× UseKtx in SecretStore). Two new warnings were
+    answered in 984786f:
+    - InlinedApi: the notification request is guarded to Android 13+.
+    - StaticFieldLeak: suppressed with the reason, since it holds only the application context.
+  - **Merged manifests** (debug and release): 0 matches for `datatransport|mlkit|gms|firebase|FOREGROUND_SERVICE|
+    SystemForegroundService`. The release permissions are INTERNET, CAMERA, PACKAGE_USAGE_STATS,
+    POST_NOTIFICATIONS, WAKE_LOCK, RECEIVE_BOOT_COMPLETED and the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
+- **Not run:**
+  - `../pipeline/bin/loop gate android` (refused by this session's permissions), `loop similar`, `loop audit`,
+    `loop lesson list`.
+  - The emulator, `adb` and the device smoke pass: **not proven on the emulator.** No "Home shows today's minutes
+    after using two apps" check.
+  - Nothing ran against real UsageStatsManager events. Still unverified:
+    - the event order on real phones (H1 and L6 are reasoned from the docs and the reviewer);
+    - SQLCipher opening under R8 in a release build;
+    - the 1280x720 analysis frame;
+    - the Usage Access deep link per maker.
+  - The canvas copy (read refused). Not checked: 360 dp, large font, dark mode, TalkBack.
+  - The Kan card and the developer site were not updated.
+
+## Plan 4, phase 2c: PR #9 review fixes, ZXing decode, words rule (feat/issue-10, 2026-12-01)
+Commits on top of PR #9 (38a3b9d):
+- a541be5: ML Kit dropped; ZXing decode.
+- e95de55: AppModel's logic moved into `ui/AppController.kt`, with no behaviour change. It is pure Kotlin over
+  `ServerApi` and `Secrets`, so the screen glue is now JVM-tested. AppModel only builds it with Keystore, OkHttp and
+  the clock.
+- 9fee7a9: the fixes below.
+- 9b01728: STATUS.
+- 42e4fac: fixes from the independent review of this phase (table below).
+
+Nothing talked to the homelab server; everything is proven with unit tests and fakes.
+
+**Rulings (from the homelab session, on the owner's behalf):**
+1. **ZXing instead of ML Kit.**
+   - **Decode:** `pairing/QrImage.decode` feeds the CameraX Y plane (pixel stride 1, its row stride, a short last
+     row padded) to `MultiFormatReader` with `POSSIBLE_FORMATS = QR_CODE`. CameraX stays.
+   - **Draw:** `QrImage.render` now draws the screen's QR too. It uses ZXing `MARGIN 0` plus our own 4-module quiet
+     zone. Before, ZXing added its own border on top of ours.
+   - **Tests:** `QrImageTest` decodes the app's own rendered QR from a tight Y plane, from padded rows, and from a
+     plane whose last row is short. A blank frame gives null.
+   - **Merged manifest grep:** debug and release, both merge outputs, after `processDebugManifest
+     processReleaseManifest`:
+     ```
+     $ grep -c -E "datatransport|JobInfoSchedulerService|AlarmManagerSchedulerBroadcastReceiver|mlkit|gms" <4 files>
+     app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml:0
+     app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml:0
+     ```
+     The release manifest's only components are `androidx.camera.core.impl.MetadataHolderService`,
+     `androidx.startup.InitializationProvider` and `androidx.profileinstaller.ProfileInstallReceiver`. Its
+     permissions are INTERNET, CAMERA and the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION.
+     `:app:dependencies --configuration releaseRuntimeClasspath` has 0 lines matching
+     `mlkit|play-services|datatransport|firebase`.
+   - The phase 2b worry about `ACCESS_NETWORK_STATE` and an Android 14 JobScheduler crash went away with ML Kit.
+2. **Typed words are refused on any account with no check, empty accounts included** (web `rootTrust.ts`).
+   - **Rule:** `WordsRule.FirstDevice` and its typed path are deleted. `WordsRule.decide(root, check)` no longer
+     takes a device count. `acceptWords` keeps only words that open the check and never writes one.
+   - **Screen:** on an empty account, Enter words shows only "I don't have words yet: make new ones" (and Back).
+     `Screen.EnterWords.takesTypedWords` decides this, and `NavTest` tests it.
+   - **Tests changed because the brief ordered it:**
+     - `WordsRuleTest.anEmptyAccountTakesTheWordsAndWritesTheCheck` became `typedWordsAreRefusedOnAnEmptyAccountToo`.
+     - `AccountFlowsTest.anEmptyAccountTakesTypedWordsToo` became `anEmptyAccountRefusesTypedWordsAndStoresNothing`.
+     - `theFirstDeviceOfAnEmptyAccountKeepsTheWordsAndWritesTheCheck` was deleted.
+     - `firstDeviceWordsAreRefusedWhenAnotherRootWroteTheCheckMeanwhile` became
+       `wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile`, now expecting `no_account_check`.
+     - The device-count variants of the `WordsRule` unit tests were merged, because the count is no longer an input.
+     - The `finishFirst()` helper, used by four unrelated tests, now goes fresh words → finish instead of typing
+       words.
+
+**Review findings (PR #9 independent review):**
+1. **Pairing ran forever in the background.**
+   - **Leaving the foreground:** `MainActivity.onStop` calls `AppController.onStop(isChangingConfigurations)`. A
+     showing code (claimed or not) is cancelled and the screen goes back to Starting, so no stale code is left in
+     Recents. `onStart` then shows a fresh code. A rotation keeps the pairing.
+   - **Not stopped on ON_STOP:**
+     - comparing the digits (no calls are made then);
+     - collecting the root (seconds long, and the one-time token must not be lost mid-answer);
+     - Finishing.
+   - **Cap:** `NewDeviceDriver` caps a session at 10 minutes. The clock runs from the start until the digits show,
+     then again from "They match" until the root arrives. The cap is checked inside the network-retry loops too.
+     Past it the driver shows `State.Expired` ("Code expired" / "Show a new code") and `run()` returns null.
+   - **Tests:**
+     - On virtual time, 1 hour with no claim: `pairCreate` stops growing after the cap, and the state is `Expired`.
+     - The same with the server unreachable.
+     - Controller: ON_STOP, then an hour passes with 0 creates and 0 polls, and ON_START gives a new code.
+     - Controller: rotation keeps the code.
+     - Controller: 11 minutes leads to `ShowCode(Expired)`.
+2. **Cancel during the finishing step left an account behind Welcome.**
+   - **Finishing screen:** once the driver returns, the screen is `Screen.Finishing`, with no Cancel and Back as
+     Stay. The join runs under `NonCancellable`.
+   - **No wipe:** `showCode()` resumes instead of pairing when a root is stored (it routes through `start()`).
+     `joinedByPairing` refuses to `secrets.clear()` a stored root (`account_on_phone`).
+   - **Tests:**
+     - A pairing is held mid-`joinedByPairing` (`me` gated). Back and ON_STOP keep Finishing. Then the "process" is
+       cancelled. A new controller starts on Home and resumes, so the device is registered. Its `showCode()` wipes
+       nothing and creates no code.
+     - `showCode` with a stored account goes to Home with 0 creates.
+     - Flows: the join refuses to wipe a stored account.
+3. **Unconfirmed words survived a sign-in again.**
+   - **Back to the words:** after `signInAgain`, a pending account goes back to ShowWords. `signInAgain` registers
+     no device while words are pending; the quiz's `finish` does that.
+   - **Sharing blocked:** `AccountFlows.rootToShare()` refuses `words_pending`, and approve uses it. A claim is
+     refused before it starts, so the other device isn't left waiting.
+   - **Tests:**
+     - Create, then a 401 during the quiz, then Sign in again: the screen is ShowWords with the same words, and there
+       are 0 devices.
+     - A claim while pending makes 0 `pairClaim` calls.
+     - Flows: `rootToShare` is refused while pending and works after `finish`. Sign in again registers nothing.
+4. **Minors:**
+   - **`Api.register`:** the logout catches `ApiError` only. Test: a cancel during the logout is no longer swallowed.
+   - **`signedOut()`:** `secrets.remove` is wrapped in `runCatching`. Test: a failing remove still gives
+     Sign in again, with no crash.
+   - **`resume()` MISMATCH:** Home shows a plain note ("This phone's key doesn't match your account … remove this
+     phone in Devices, then add it again"). Test.
+   - **`Http`:** `followRedirects(false)` and `followSslRedirects(false)` are set on the client it actually uses
+     (`client.newBuilder()`). Reply bodies over 1 MB are `bad_reply`, read without buffering past the cap.
+     - Test: the redirect flags. FakeWire is an application interceptor, so a real 302 can't be shown.
+     - Test: a reply of 1 MB + 2 bytes is refused, and one of exactly 1 MB is read.
+   - **QR caption:** once claimed it says "Another device is using this code. Wait for the numbers." The state has
+     a `claimed` flag, set when the claim is seen. Driver test.
+   - **Progress indicators:** all of them are `Busy()`, with the content description "Working, please wait". Not
+     unit-tested (Compose).
+
+**Test order (red first):**
+- After the tests were written, and with only compile stubs in main (names, no behaviour),
+  `./gradlew --offline --max-workers=2 testDebugUnitTest` gave `166 tests completed, 22 failed`. The 22:
+  - **AccountFlowsTest:**
+    - `wordsTypedOnAnEmptySnapshotAreRefusedEvenIfACheckAppearedMeanwhile` (was `bad_words`);
+    - `anEmptyAccountRefusesTypedWordsAndStoresNothing`;
+    - `aPairingJoinRefusesToWipeAStoredAccount`;
+    - `noRootIsSharedWhileTheWordsArePending`;
+    - `signingInAgainWithPendingWordsRegistersNoDevice`.
+  - **WordsRuleTest:** `typedWordsAreRefusedOnAnEmptyAccountToo` (was `FirstDevice`).
+  - **OlsApiTest:**
+    - `redirectsAreNeverFollowed`;
+    - `aCancelDuringTheRegisterLogoutIsNotSwallowed`;
+    - `aReplyOverOneMegabyteIsRefused`.
+  - **PairingDriversTest:**
+    - `theShownCodeSaysWhenItWasClaimed`;
+    - `anUnreachableServerStillStopsAfterTenMinutes` (329 calls, then 2129);
+    - `aCodeNobodyClaimsExpiresAfterTenMinutesAndStopsCallingTheServer` (22 creates, then 142).
+  - **AppControllerTest:**
+    - `theFinishingStepCannotBeCancelledAndACutOffJoinResumesWithoutAWipe` (was `ShowCode(Collecting)`);
+    - `showCodeWithAnAccountStoredResumesInsteadOfPairing`;
+    - `noClaimOrApproveWhileTheWordsArePending`;
+    - `leavingTheForegroundStopsTheCodeAndComingBackShowsAFreshOne` (1 create, then 120);
+    - `pendingWordsSurviveASignInAgain` (went to Home);
+    - `aResumeThatFindsAnotherRootsCheckSaysSo`;
+    - `aFailedTokenRemovalOnSignOutDoesNotCrash`;
+    - `tenMinutesWithoutAClaimSaysTheCodeExpired`.
+  - **NavTest:**
+    - `anEmptyAccountTakesNoTypedWords`;
+    - `backStaysWhileAJoinIsFinishing`.
+- **Seen green before any fix:**
+  - `rotatingTheScreenKeepsThePairing` (a guard for the new ON_STOP code);
+  - `QrImageTest`'s three decode tests. The first run failed at compile, because `QrImage` didn't exist. Once it
+    existed they passed at once; the render test was red until the double quiet zone was fixed.
+- **One test of mine was wrong:** after the fixes, the Finishing test asserted `secrets.cleared == 0`. The join's
+  own first clear, of an empty store, counts too. It now asserts that `showCode()` adds no clear.
+- **Three claims no test pinned yet.** Tests were added for each, then each was seen red with its protection
+  removed by a temporary edit (`23 tests completed, 3 failed`), and the edits were reverted:
+  - `clearingTheModelMidFinishStillStoresTheJoin`: NonCancellable replaced by `coroutineScope`.
+  - `aJoinThatNeverArrivesStopsPollingTenMinutesAfterConfirm`: the deadline after confirm set to `Long.MAX_VALUE`.
+  - `approveIsRefusedWhileTheWordsArePending`: approve sent the stored root directly.
+
+### Phase 2c review (android-reviewer on 38a3b9d..9b01728)
+No high findings. Each accepted fix has a regression test that was seen red first (`173 tests completed, 5 failed`,
+then `174 tests completed, 1 failed` for the M1 side note).
+
+| Finding | Label | Why / fix |
+|---|---|---|
+| M1 a finishing step that fails after storing the root (e.g. 429 on `me`) showed a cancellable error, so Cancel led to Welcome with an account stored | accepted | Any failure after the root is kept now resumes: `start()` goes to Home and finishes in the background, and a 401 there asks for the password. Unlinked or account_changed still wipe and go to Welcome. A failure with nothing kept still shows "Start again". Test |
+| M1 side note: Sign in again with no user id yet (a join cut off before `me`) accepted any account | accepted | The stored email guards when there is no user id. Test |
+| M2 the key-mismatch note was lost after Devices → Back, set only if Home was showing, and never set by a pairing join | accepted | `homeNote` is kept and applied to every Home; a join that ends in MISMATCH sets it; it is cleared when the account leaves the phone. Two tests |
+| L1 a non-Reader ZXing exception, or the `require`, would throw on the camera thread | accepted | `decode` returns null for a bad shape and catches RuntimeException; the analyzer catches too. Fuzz test (200 random frames plus bad shapes) |
+| L2 "no stale code in Recents" overpromises | accepted (comment) | The comment now says the thumbnail may remain; it is harmless, because nothing answers for that code. ShowCode is not made FLAG_SECURE |
+| L3 the claiming side (TypeCode/Scan busy) still retries in the background, forever on network loss | rejected for now | Outside this brief, which covers the new device. The claimer is a signed-in device waiting on purpose, and Back stops it. Follow-up: give `ClaimerDriver` the same session cap |
+| L4 an account with devices but no check still showed a words field that can only fail | accepted | `EnterWords.takesTypedWords` is true only with a check. Otherwise the screen offers "Use another device instead", or fresh words on an empty account. Test |
+| Advisor: the KEY_MISMATCH copy named a Devices "remove" action the app doesn't have | accepted | The copy now says "Remove this phone from your account" without naming a screen |
+
+**Checks (this session, `--offline --max-workers=2`, after the last code commit 42e4fac):**
+- **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
+  assembleDebugAndroidTest processDebugManifest processReleaseManifest` ended with
+  `BUILD SUCCESSFUL in 4m 5s` (unfiltered tail).
+  - It runs 174 JVM tests, 0 failures. New suites: AppControllerTest (15), QrImageTest (5). Changed suites:
+    AccountFlowsTest (24), PairingDriversTest (11), OlsApiTest (15), NavTest (9), WordsRuleTest (3).
+  - `lint-results-debug.txt` has 0 errors and 5 warnings (OldTargetApi, DataExtractionRules, 3× UseKtx in
+    SecretStore), none in files this phase changed.
+  - The manifest grep above was re-run on these outputs: still 0 in all four files.
+- **An earlier full run printed "What went wrong", cause not seen:** the first full run, before the review fixes,
+  printed it and my filter cut the cause. The next run started a new daemon and passed. That fits a daemon that
+  died, but it is a guess. It has not recurred.
+- **Not run:**
+  - `../pipeline/bin/loop gate android` (refused by this session's permissions, tried again in this session).
+  - `loop similar`.
+  - The emulator, `adb` and the device smoke pass. Not expected in this run.
+  - The ZXing scanner has never read a real camera frame; only synthetic Y planes on the JVM.
+  - ON_STOP/ON_START has not been seen on a device.
+  - The plan's three walkthroughs.
+  - `loop audit`, `loop lesson list`, the Kan card and the developer site.
+- **Not unit-tested:**
+  - The Compose screens: the Finishing page, the Expired copy, the claimed caption, `Busy()` semantics and the
+    empty-account words page.
+  - `MainActivity`'s onStart/onStop wiring.
+  - The scanner's frame plumbing in `QrScanner.kt`.
+- **Housekeeping:** a stray `../mlkit-removal.patch` (a temporary diff, used while checking which appcompat ML Kit
+  pulled in) is in the parent folder of this worktree. Deleting it there was refused.
+
+## Plan 4, phase 2b: HTTP layer, screens and review fixes (feat/account-screens, 2026-12-01)
+**What is built (unit-tested on the JVM; no screen has been seen on a device):**
+- `net/Http.kt`, `net/Api.kt`: OkHttp, cancelled with the coroutine, off the main thread.
+  - **Bearer:** only on signed-in calls.
+  - **`X-Pair-Secret`:** only on `ready` and the poll. Pairing create, ready and poll have no bearer.
+  - **CSRF for `/register`:** `GET /auth/csrf`, then the header and the cookie. The browser-style session that
+    `/register` opens is logged out, best effort. **Untested against the real server.**
+  - **Errors:** problem details become `ApiError(status, code, message, retryAfter, fieldErrors)`. Bodyless 409/410
+    on claim become `already_claimed`/`expired`, like the web. A network failure, including a drop mid-body, is
+    status 0. A malformed reply is `bad_reply`.
+  - **Server time:** `ServerClock` takes it from `Date` and carries it on `elapsedRealtime`.
+  - **JSON:** org.json, lenient, so `User.settings` with floats is fine.
+- `account/AccountFlows.kt`:
+  - **Create account:** register → token → a fresh root, stored at once and marked `words_pending`. The quiz
+    checks three words; then the account is claimed and the device registered.
+    - **Claiming:** the check and devices are re-read; the check is written, or compared if present.
+    - **If another device set the account up meanwhile,** the phone's copy is wiped and the person is sent to
+      Welcome (`account_changed`).
+  - **Sign in with email + words** (R-P3-6). As built in 2b, an empty account could type words (first device) or
+    get fresh ones. **Since 2c, ruling 2:** it gets fresh words only.
+  - **Sign in again:** after a 401 the root and device are kept, and the device is re-bound. `at` comes from server
+    time, strictly above the last one sent, and is stored before the call.
+  - **Unlinked device:** everything is wiped and the app returns to Welcome.
+  - **`409 already_registered`:** adopted only when the current device's `boxPub` is ours.
+  - **Account check:** written only for trusted roots: pairing or a new account (2c dropped the typed first device).
+  - **Resume:** every signed-in start finishes registration and the check.
+- `pairing/PairingDrivers.kt`:
+  - **New device:**
+    - Shows a QR (`ols-pair:1:<id>:<code>:<b64url newPub>`) and an `XXXX-XXXX` code.
+    - Rotates every 30 s with `replaces` until claimed, and rotates at once on a 410 before any claim.
+    - Sends a single `ready` and resends the same nonce after a network blip.
+    - Shows the digits and "Joining <email>", and collects only after confirm.
+    - The token and root are stored before any other call (`me`) can fail.
+  - **Claimer:**
+    - Typed code, or scanned QR with `expectedNewPub` and `expectedId`.
+    - A single reveal (`already_revealed` counts as sent).
+    - The nonce is re-read after the reveal before the digits show.
+    - Approve resends the same sealed root.
+- **Screens** (`ui/`, Compose, functional; copy from the brief, because the canvas read was refused):
+  - Splash: SplashScreen API, sprout, held until the stored sign-in is read.
+  - Welcome: Create account · Sign in with another device · Sign in with email.
+  - Create account: optional invite code. Then 12 words, then check 3.
+  - Sign in with email, then the words.
+  - Sign in again: with "Use another account".
+  - Show code.
+  - Home: a stub.
+  - Devices: list, Scan a code (CameraX + ML Kit; ZXing since 2c), Type a code. Then Check the numbers, then add.
+  - Lost secrets: "sign in again".
   
-  Each of these is a dependency or permission for you to approve.
-- The R8 keep check for `contract/` (phase 1 note) is still not due: release code does not call it yet.
+  Throughout: FLAG_SECURE on the word screens, buttons ≥ 48 dp, every screen scrolls with IME padding, errors are
+  live regions, and the theme is light or dark.
+- **Review fixes for PR #6:**
+  - **(a)** `WordsRule` (R-P3-6). Tests: devices with no check are refused; an empty account is accepted; verified
+    words never write; bad words.
+  - **(b)** A garbage `sealedRoot` gives `Aborted(root_cannot_open)` and null, never a throw. The new test was
+    **green before any change**: `openRoot` already funnels every failure to `CannotOpen`, so the test pins the
+    behaviour. The comment says so.
+  - **(c)** `NewView.nonce` is the echo of `ready`. A different echo aborts with `nonce_changed`; an echo before
+    ours was sent aborts with `nonce_before_ready`. All three new tests were red first.
+  - **(d)** `SecretStore`:
+    - KDoc: the key lives in the TEE where there is one, in software otherwise; no StrongBox.
+    - A missing alias, or an unwrap failure (`GeneralSecurityException`), is `SecretsLost`. `get` never creates a
+      key, and `putAll` creates one only while nothing is stored.
+    - Keystore's `ProviderException` is not treated as lost: some are transient. Start shows "Try again" and
+      wipes nothing. Which errors each maker's Keystore treats as permanent has not been checked on devices.
+    - `Session.start` wipes the store and shows "Sign in again" (JVM test with an in-memory `Secrets`).
+    - The instrumented `aLostKeystoreKeyIsSecretsLostNotANewKey` compiles; **it has never run**.
+  - **(e)** `assets/bip39-english.txt` is copied from `onelifestack-app/apps/web/node_modules/@scure/bip39`
+    (local checkout).
+    - `WordList.english` pins it to the canonical SHA-256 `2f5eed53…dbda`, over the parsed words, so a CRLF
+      checkout passes.
+    - JVM tests: the web's own zero-root vector from `apps/web/src/vault/crypto.test.ts` ("abandon ×11 about"), and
+      four Trezor BIP-39 vectors (7f…, 80…, ff…, 9e885d95…).
 
 **Checks:**
-- **Passing:** `./gradlew --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
-  assembleDebugAndroidTest` passes. It runs 82 JVM tests, 41 of them new: 25 pairing, 6 account check, 7 BIP-39,
-  3 rebind. The instrumented `SecretStoreTest` compiles but has never run.
+- **Passing:** `./gradlew --offline --continue testDebugUnitTest lintDebug assembleDebug check assembleRelease
+  assembleDebugAndroidTest` passes on the last code commit. It runs 142 JVM tests, 0 failures:
+  - 29 pairing state machine;
+  - 7 pairing drivers on a fake server with virtual time;
+  - 21 account flows;
+  - 12 HTTP;
+  - 10 BIP-39;
+  - 6 Back rules and error copy;
+  - 4 words rule;
+  - 4 session start;
+  - 5 account check;
+  - 3 rebind;
+  - 40 contract;
+  - 1 template.
+  
+  The plan's "instrumented test for the pairing state machine with a fake server" is **JVM-only** here: it uses
+  the fake server and virtual time, not a device.
+- **Test order:**
+  - Only the (c) nonce tests were seen red before their fix.
+  - (b) was green from the start.
+  - The (a) words-rule tests and the review regression tests (H1, M1–M4, and the second review's H1 and M2) were
+    written alongside their fixes and first ran green. They were never seen failing against the old code.
 - **Not run:**
   - `../pipeline/bin/loop gate android` (approval refused).
-  - `adb` and the emulator (refused), and so the instrumented `SecretStoreTest`.
-  - The device smoke pass.
-  - The emulator walkthrough.
+  - `adb` and the emulator (refused), so none of the following ran:
+    - the instrumented `SecretStoreTest` (now 5 tests);
+    - the device contract vectors;
+    - the vectors on a minified build. `contract/` now has release callers, and `assembleRelease` with R8
+      succeeds, but nothing ran on it;
+    - the device smoke pass;
+    - the plan's walkthrough (create on the phone, pair a browser from the phone, pair the phone from a browser).
+  - Nothing has talked to the homelab server.
+  - Not checked: 360 dp, large font, dark mode and TalkBack.
+  - `loop audit` and `loop lesson list`.
   - The Kan card and the developer site were not updated.
+- **Not unit-tested:**
+  - `AppModel`'s glue (an AndroidViewModel), the Compose screens and the scanner. They only compile and pass lint.
+  - The Back rules and error copy were moved into `ui/Nav.kt` and are tested.
+  - Untested: the double-tap guard on "make new ones" (second review H2) and the scanner's stop after a failed
+    claim (M4).
+- ~~First device check to run: a QR scan watching logcat for a datatransport `SecurityException`.~~ Moot since
+  2c (no ML Kit). The first device check is now a real ZXing scan of a phone showing a code.
+
+### Second review (android-reviewer on c05539c..98bb809)
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 finish ignores a MISMATCH; a stale pending root is kept after another device set the account up | accepted | `finish` claims the account (re-reads devices and check) before registering; else wipe + `account_changed` → Welcome. Tests |
+| H2 double tap on "make new ones" can show one root and store another | accepted | Busy state; Back waits. Not tested (model glue) |
+| M1 any ProviderException wipes everything | accepted | No longer SecretsLost; start shows Try again and wipes nothing |
+| M2 first-device words use a stale device count | accepted | Device list re-read before the check is written. Test |
+| M3 "Use another account" wipes in one tap; copy over-promises | accepted | Confirm step; copy names the 12 words for an only device |
+| M4 a failed scan re-claims the same code in a loop | accepted | Scanner stops on an error until "Scan again". Not tested |
+| L1 Cancel during approve can't undo it | accepted | "Stop waiting" and copy that says it may join anyway |
+| L2 Back swallowed on screens the app starts on | accepted | `Nav.Back.Exit` for Welcome, Home, Sign in again, the pending words; tests |
+
+### Phase 2b review (android-reviewer on b092aba..c05539c)
+| Finding | Label | Why / fix |
+|---|---|---|
+| H1 leaving a new account before the quiz locks the person out | accepted | Root stored at once, marked `words_pending`, resumed on start; an empty account signed in by email gets fresh words; Back on the words stays. Tests |
+| M1 a failed check write is never retried | accepted | `resume` on every signed-in start. Test |
+| M2 MISMATCH ignored; first-device snapshot stale | accepted | First device writes/compares the check before keeping anything. Test |
+| M3 Back from Sign in again leaves the old account, the next one is called unlinked | accepted | `keep` wipes another account's leftovers; Back stays on Sign in again, which has "Use another account". Test |
+| M4 network drop mid-body / malformed reply / Keystore ProviderException crash | accepted | Body read inside the IOException catch; `bad_reply`; ProviderException → SecretsLost; a catch-all in the model. Tests for the first two |
+| M5 ML Kit telemetry; possible Android 14 crash without ACCESS_NETWORK_STATE | closed by ruling 1 (2c) | ML Kit removed; ZXing decodes |
+| M6 the scanner dies after a foreign QR | accepted | `onCode` returns false to keep scanning. Not tested (device only) |
+| M7 camera bound after leaving; no back camera crashes | accepted | Disposed flag before binding, front camera fallback, bind failures fall back to typing. Not tested |
+| M8 Back during a busy step | accepted | Back waits while a step is talking to the server |
+| M9 words in screenshots, Recents, keyboard learning | accepted | FLAG_SECURE on word screens; quiz fields are password type. Not checked on a device |
+| L1 Keystore reads on the main thread | accepted | Email cached at start; token reads moved into the IO steps |
+| L2 Back swallowed on Welcome | accepted | Back leaves the app on Welcome and Home |
+| L3 keyboard covers buttons | accepted | `imePadding()` on every page. Not checked on a device |
+| L4 copy: "other devices safe"; raw reason codes; 401 in pairing; no live region | accepted | Copy fixed; `PairingFailed.plain`; 401 → Sign in again; live-region errors |
+| L5 a network drop on rotation ends pairing; polling in background | first accepted, second rejected for now | Rotation retries. Background polling: fixed in 2c (ON_STOP cancels, 10-minute cap) |
+| L6 stale STATUS; hostname in repo | STATUS accepted, hostname rejected | This file; the hostname is plan 4's named setting |
+| No AppModel test | accepted as a gap | Logic is kept in AccountFlows/drivers (tested); AppModel is glue. Listed under Not unit-tested |
+
+## Plan 4, phase 2: account, pairing and registration (feat/account-pairing, merged as PR #6)
+Pure Kotlin with tests: `AccountCheck`, `Rebind`, `Bip39`, `WordList`, `WordQuiz` (`account/Account.kt`),
+`NewDevicePairing`, `ClaimerPairing` and `CodeRotation` (`pairing/PairingFlow.kt`), and `SecretStore`. Phase 2b
+above builds on them.
 
 ### Phase 2 review (android-reviewer on 09db93e..3a5279c)
 | Finding | Label | Why / fix |
 |---|---|---|
 | M1 `apply()` and separate root/token writes can lose the one-shot token | accepted | `commit()`, `putAll` in one edit; instrumented test reads the file (never run) |
-| M2 Keystore key creation races across instances | accepted | Process-wide `@Synchronized` key(); the instrumented test deletes a throwaway alias and races two threads (never run) |
+| M2 Keystore key creation races across instances | accepted | Process-wide lock on key creation; the instrumented test deletes a throwaway alias and races two threads (never run) |
 | M3 backup rules only exclude `root` | accepted | Explicit `sharedpref` exclude for `ols_secrets.xml` in both sections; not checked on a device |
 | L1 cancel overwrites Done/Approved/Aborted | accepted | Cancel changes state only while live; test |
 | L2 approve accepts a non-16-byte root | accepted | `require(16)`; test |
@@ -126,9 +972,8 @@ network calls (INTERNET stays removed), and no permission or dependency was adde
     seen, so BouncyCastle is not relocated.
   - `openOrFail` now maps any Throwable to cannot_open, except `VirtualMachineError` (OOM and stack overflow pass
     through).
-  - R8: nothing in release references `contract/` yet, so R8 strips it and no keep/dontwarn rules are needed.
-    `assembleRelease` passes. Check again when the first caller lands, and run the device vector test on a
-    minified build then.
+  - R8: at phase 1 nothing in release referenced `contract/`. Phase 2b now calls it from release code and
+    `assembleRelease` passes, but the device vector test has not run on a minified build.
 - **LOW:**
   - `Hlc.parse` accepts only ASCII digits plus the `-` separators; a malformed `prev` counts as no prev.
   - The JSON `\u` escape accepts only four ASCII hex digits. Before, fullwidth and Arabic-Indic digits passed.

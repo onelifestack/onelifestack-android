@@ -1,0 +1,57 @@
+package com.onelifestack.android.account
+
+import com.onelifestack.android.contract.DeviceKeys
+
+/** What this phone holds for its account. [token] is null after the server ended the sign-in (a 401). */
+class StoredAccount(
+    val root: ByteArray,
+    val token: String?,
+    val userId: String?,
+    val email: String?,
+    val deviceId: String?,
+    val keys: DeviceKeys?,
+) {
+    override fun toString() = "StoredAccount(user=$userId, device=$deviceId)"
+
+    companion object {
+        /** Null when there is no root. Throws [SecretsLost]. */
+        fun load(secrets: Secrets): StoredAccount? {
+            val root = secrets.get(Secrets.ROOT) ?: return null
+            val box = secrets.get(Secrets.BOX_SEED)
+            val sign = secrets.get(Secrets.SIGN_SEED)
+            return StoredAccount(
+                root = root,
+                token = secrets.getString(Secrets.TOKEN),
+                userId = secrets.getString(Secrets.USER_ID),
+                email = secrets.getString(Secrets.EMAIL),
+                deviceId = secrets.getString(Secrets.DEVICE_ID),
+                keys = if (box != null && sign != null) DeviceKeys.fromSeeds(box, sign) else null,
+            )
+        }
+    }
+}
+
+object Session {
+    sealed interface Start {
+        data object Welcome : Start
+        class SignedIn(val account: StoredAccount) : Start
+        /** The root and device are kept; only the sign-in ended. Sign in with the password, then re-bind. */
+        data class SignInAgain(val email: String?) : Start
+        /** The Keystore key was lost: everything stored was wiped. Show "sign in again", then Welcome. */
+        data object Lost : Start
+    }
+
+    /** Where the app starts. Off the main thread: it reads the Keystore. */
+    fun start(secrets: Secrets): Start =
+        try {
+            val account = StoredAccount.load(secrets)
+            when {
+                account == null -> Start.Welcome
+                account.token == null -> Start.SignInAgain(account.email)
+                else -> Start.SignedIn(account)
+            }
+        } catch (e: SecretsLost) {
+            secrets.clear()
+            Start.Lost
+        }
+}

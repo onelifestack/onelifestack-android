@@ -27,28 +27,70 @@ class AccountCheckTest {
         assertNotEquals(AccountCheck.seal(root), AccountCheck.seal(root))
     }
 
-    @Test fun wordsAreAcceptedWhenTheServerSaysNoCheckExists() {
-        assertTrue(AccountCheck.acceptsRoot(root, ServerCheck.None))
-    }
-
-    @Test fun wordsAreAcceptedOnlyWhenTheCheckOpensUnderTheirDataKey() {
+    @Test fun theCheckOpensOnlyUnderTheRootThatSealedIt() {
         val check = ServerCheck.Blob(AccountCheck.seal(root))
-        assertTrue(AccountCheck.acceptsRoot(root, check))
-        assertFalse(AccountCheck.acceptsRoot(other, check))
+        assertTrue(AccountCheck.opens(root, check))
+        assertFalse(AccountCheck.opens(other, check))
     }
 
     @Test fun aCheckThatOpensToOtherTextOrUnderOtherAadIsRefused() {
         val key = DataKey.derive(root).key
         val otherText = B64.encode(Sealed.seal(key, "ols-account-no".encodeToByteArray(), "account-check"))
         val otherAad = B64.encode(Sealed.seal(key, "ols-account-ok".encodeToByteArray(), "pair-root"))
-        assertFalse(AccountCheck.acceptsRoot(root, ServerCheck.Blob(otherText)))
-        assertFalse(AccountCheck.acceptsRoot(root, ServerCheck.Blob(otherAad)))
+        assertFalse(AccountCheck.opens(root, ServerCheck.Blob(otherText)))
+        assertFalse(AccountCheck.opens(root, ServerCheck.Blob(otherAad)))
     }
 
     @Test fun garbageFromTheServerIsRefusedNotThrown() {
         for (bad in listOf("", "!!!", "AAAA", B64.encode(ByteArray(40)))) {
-            assertFalse(bad, AccountCheck.acceptsRoot(root, ServerCheck.Blob(bad)))
+            assertFalse(bad, AccountCheck.opens(root, ServerCheck.Blob(bad)))
         }
+    }
+}
+
+/**
+ * Owner's ruling R-P3-6, tightened in phase 2c to match the web (`rootTrust.ts`: refused outright while the account
+ * has no check): a typed recovery code is kept only when it opens the account check. (Was WordsRuleTest; the code
+ * replaced the words on 2026-12-01, owner decision; contract/README.md names the refusal `bad_code`.)
+ */
+class CodeRuleTest {
+    private val root = ByteArray(16) { it.toByte() }
+    private val other = ByteArray(16) { (it + 1).toByte() }
+
+    // The device count left the rule in phase 2c: empty account or not, no check means no typed code.
+    // End to end (empty account and an account with devices) in AccountFlowsTest.
+    @Test fun aTypedCodeIsRefusedOnAnEmptyAccountToo() {
+        assertEquals(CodeRule.Decision.Refused("no_account_check"), CodeRule.decide(root, ServerCheck.None))
+    }
+
+    @Test fun aCodeThatOpensTheCheckIsVerified() {
+        assertEquals(CodeRule.Decision.Verified, CodeRule.decide(root, ServerCheck.Blob(AccountCheck.seal(root))))
+    }
+
+    @Test fun aCodeThatDoesNotOpenTheCheckIsBadCode() {
+        val check = ServerCheck.Blob(AccountCheck.seal(root))
+        assertEquals(CodeRule.Decision.Refused("bad_code"), CodeRule.decide(other, check))
+        assertEquals(CodeRule.Decision.Refused("bad_code"), CodeRule.decide(other, ServerCheck.Blob("!!")))
+    }
+}
+
+/** The confirm step after a new account's code is shown: its last group typed, or the recovery file picked. */
+class CodeConfirmTest {
+    private val code = "2JST-6A6B-VS9W-AFS6-KCP1-M84E-9X4X"
+    private val other = "4VRD-YEP5-17A7-ZNWZ-SCNR-Z8ZS-PHX2"
+
+    @Test fun theLastGroupIsReadLikeACode() {
+        for (ok in listOf("9X4X", "9x4x", " 9X-4X ", "9x 4x")) assertTrue(ok, CodeConfirm.lastGroupMatches(code, ok))
+        assertTrue(CodeConfirm.lastGroupMatches("0000-0000-0000-0000-0000-0000-006X", "oo6x")) // lookalikes
+        for (bad in listOf("", "9X4", "9X4XX", "M84E", "9X4Y", "PHX2")) assertFalse(bad, CodeConfirm.lastGroupMatches(code, bad))
+    }
+
+    @Test fun theFileMustHoldThisVeryCode() {
+        val today = java.time.LocalDate.of(2026, 12, 2)
+        assertTrue(CodeConfirm.fileMatches(code, com.onelifestack.android.contract.RecoveryFile.text(code, "a@b.c", today).encodeToByteArray()))
+        assertFalse("an older file", CodeConfirm.fileMatches(code, com.onelifestack.android.contract.RecoveryFile.text(other, "a@b.c", today).encodeToByteArray()))
+        assertFalse("no code in it", CodeConfirm.fileMatches(code, "milk, eggs".encodeToByteArray()))
+        assertFalse("a picture", CodeConfirm.fileMatches(code, byteArrayOf(0x89.toByte(), 0x50, 0, 0xff.toByte())))
     }
 }
 
@@ -71,59 +113,5 @@ class RebindTest {
         assertEquals(1_764_547_200_000, Rebind.serverTimeMs("Mon, 01 Dec 2025 00:00:00 GMT"))
         assertNull(Rebind.serverTimeMs(null))
         assertNull(Rebind.serverTimeMs("yesterday"))
-    }
-}
-
-class Bip39Test {
-    // BIP-39 reference vectors (index form, so no word list is needed here).
-    @Test fun zeroEntropyIsAbandonTimesElevenThenAbout() {
-        val idx = Bip39.toIndices(ByteArray(16))
-        assertArrayEquals(IntArray(11) + intArrayOf(3), idx)
-        assertArrayEquals(ByteArray(16), Bip39.fromIndices(idx))
-    }
-
-    @Test fun allOnesEntropyIsZooTimesElevenThenWrong() {
-        val idx = Bip39.toIndices(ByteArray(16) { -1 })
-        assertArrayEquals(IntArray(11) { 2047 } + intArrayOf(2037), idx)
-    }
-
-    @Test fun roundTripsRandomRoots() {
-        repeat(200) {
-            val root = java.security.SecureRandom().let { r -> ByteArray(16).also { r.nextBytes(it) } }
-            assertArrayEquals(root, Bip39.fromIndices(Bip39.toIndices(root)))
-        }
-    }
-
-    @Test fun aWrongChecksumOrShapeIsBadWords() {
-        val idx = Bip39.toIndices(ByteArray(16))
-        idx[11] = 4
-        assertThrows(BadWords::class.java) { Bip39.fromIndices(idx) }
-        assertThrows(BadWords::class.java) { Bip39.fromIndices(IntArray(11)) }
-        assertThrows(BadWords::class.java) { Bip39.fromIndices(IntArray(12) { 2048 }) }
-        assertThrows(IllegalArgumentException::class.java) { Bip39.toIndices(ByteArray(15)) }
-    }
-
-    @Test fun wordsMapThroughTheListAndAreNormalised() {
-        val list = WordList((0 until 2048).map { "w" + it.toString().padStart(4, '0') })
-        val root = ByteArray(16) { (it * 17).toByte() }
-        val words = list.toWords(root)
-        assertEquals(12, words.size)
-        assertArrayEquals(root, list.toRoot(words.joinToString("  ") { " ${it.uppercase()} " }))
-        assertThrows(BadWords::class.java) { list.toRoot("nope " + words.drop(1).joinToString(" ")) }
-    }
-
-    @Test fun aWordListMustBe2048SortedUniqueWords() {
-        assertThrows(IllegalArgumentException::class.java) { WordList(List(2047) { "a$it" }) }
-        assertThrows(IllegalArgumentException::class.java) { WordList(List(2048) { "same" }) }
-    }
-
-    @Test fun theQuizAsksThreeDistinctPositionsAndChecksAnswers() {
-        val words = List(12) { "w$it" }
-        val quiz = WordQuiz.pick(java.util.Random(1))
-        assertEquals(3, quiz.positions.toSet().size)
-        assertTrue(quiz.positions.all { it in 0..11 })
-        assertTrue(quiz.check(words, quiz.positions.map { " W$it " }))
-        assertFalse(quiz.check(words, quiz.positions.map { "w$it" }.reversed()))
-        assertFalse(quiz.check(words, listOf("x")))
     }
 }

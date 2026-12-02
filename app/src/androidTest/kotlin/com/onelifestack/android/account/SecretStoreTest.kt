@@ -67,6 +67,19 @@ class SecretStoreTest {
         store().put("a", byteArrayOf(1, 2, 3))
         val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
         prefs.edit().putString("b", prefs.getString("a", null)).commit()
-        assertThrows(Exception::class.java) { store().get("b") }
+        assertThrows(SecretsLost::class.java) { store().get("b") }
+    }
+
+    /** Review fix (d): a lost Keystore key is SecretsLost on read and write, and never a fresh key. */
+    @Test fun aLostKeystoreKeyIsSecretsLostNotANewKey() {
+        store().put("root", ByteArray(16) { 1 })
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        assertThrows(SecretsLost::class.java) { store().get("root") }
+        assertThrows(SecretsLost::class.java) { store().put("token", byteArrayOf(1)) }
+        assertTrue(!KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+        store().clear()
+        assertNull(store().get("root"))
+        store().put("root", byteArrayOf(2)) // after the wipe a new key is fine
+        assertArrayEquals(byteArrayOf(2), store().get("root"))
     }
 }
