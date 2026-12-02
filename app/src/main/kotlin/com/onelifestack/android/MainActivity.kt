@@ -3,6 +3,7 @@ package com.onelifestack.android
 import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,13 +38,27 @@ class MainActivity : ComponentActivity() {
     private val vm: AppModel by viewModels()
     private val model get() = vm.controller
 
-    /** Settings → App lock: the content stays hidden until this phone's screen lock is confirmed. */
-    private var locked by mutableStateOf(false)
+    /**
+     * Settings → App lock: the content stays hidden until this phone's screen lock is confirmed. It starts covered
+     * ([AppLock.Gate.CHECKING]) so nothing shows before the Keystore read says whether the lock is on.
+     */
+    private var gate by mutableStateOf(AppLock.Gate.FIRST)
 
     private val confirm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK) {
             vm.unlockedAt = SystemClock.elapsedRealtime()
-            locked = false
+            gate = AppLock.Gate.OPEN
+        }
+    }
+
+    private fun deviceSecure() = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
+    /** FLAG_SECURE while App lock is on: Recents shows no thumbnail of Home (screenshots are blocked too). */
+    private fun applySecure(on: Boolean) {
+        if (AppLock.secureWindow(on, deviceSecure())) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
@@ -59,19 +74,24 @@ class MainActivity : ComponentActivity() {
             )
         }
         enableEdgeToEdge()
+        // the last known setting at once (kept across rotation); the read in onStart and Settings keep it current
+        vm.appLockOn.value?.let(::applySecure)
+        lifecycleScope.launch {
+            vm.appLockOn.collect { on -> if (on != null) applySecure(on) }
+        }
         setContent {
             MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
                 Scaffold { inner ->
                     val screen by model.screen.collectAsStateWithLifecycle()
                     androidx.compose.foundation.layout.Box(Modifier.padding(inner)) {
-                        if (locked) {
-                            Page {
+                        when (gate) {
+                            AppLock.Gate.CHECKING -> Page {} // a blank cover for the moment the setting takes to read
+                            AppLock.Gate.LOCKED -> Page {
                                 Title("OneLifeStack is locked")
                                 Body("Unlock with this phone's screen lock.")
                                 Primary("Unlock", onClick = ::askToUnlock)
                             }
-                        } else {
-                            AppScreens(model, screen)
+                            AppLock.Gate.OPEN -> AppScreens(model, screen)
                         }
                     }
                 }
@@ -82,7 +102,7 @@ class MainActivity : ComponentActivity() {
     private fun askToUnlock() {
         val i = screenLockIntent(this, "Unlock OneLifeStack", "Confirm it's you")
         if (i == null) { // the screen lock was removed meanwhile: nothing to ask for
-            locked = false
+            gate = AppLock.Gate.OPEN
             return
         }
         confirm.launch(i)
@@ -92,15 +112,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.onStart()
+        gate = AppLock.onStart(gate, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
         lifecycleScope.launch {
-            val on = withContext(Dispatchers.IO) { runCatching { vm.appLock() }.getOrDefault(false) } // the Keystore
-            val secure = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
-            if (AppLock.needsUnlock(on, secure, vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())) {
-                if (!locked) {
-                    locked = true
-                    askToUnlock()
-                }
-            }
+            // the Keystore: off the main thread. A failed read keeps it locked if the lock could be on (never opens it)
+            val on = withContext(Dispatchers.IO) { runCatching { vm.appLock() }.getOrDefault(gate != AppLock.Gate.OPEN) }
+            vm.appLockOn.value = on
+            val was = gate
+            gate = AppLock.afterRead(was, on, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
+            if (gate == AppLock.Gate.LOCKED && was != AppLock.Gate.LOCKED) askToUnlock()
         }
     }
 

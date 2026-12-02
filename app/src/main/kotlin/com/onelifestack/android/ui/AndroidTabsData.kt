@@ -20,6 +20,8 @@ class AndroidTabsData(
     private val secrets: Secrets,
     private val service: ScreenTimeService,
     private val reminders: SyncedReminders,
+    /** App lock was just turned on or off here (the window's FLAG_SECURE follows at once). */
+    private val onAppLock: (Boolean) -> Unit = {},
 ) : TabsData {
     private val app = context.applicationContext
 
@@ -49,7 +51,10 @@ class AndroidTabsData(
     override fun syncOn() = service.syncOn()
     override fun setSyncOn(on: Boolean) = secrets.putAll(mapOf(Onboarding.SYNC_ON to byteArrayOf(if (on) 1 else 0)))
     override fun appLock() = secrets.get(AppLock.KEY)?.let { it.isNotEmpty() && it[0] == 1.toByte() } ?: false
-    override fun setAppLock(on: Boolean) = secrets.putAll(mapOf(AppLock.KEY to byteArrayOf(if (on) 1 else 0)))
+    override fun setAppLock(on: Boolean) {
+        secrets.putAll(mapOf(AppLock.KEY to byteArrayOf(if (on) 1 else 0)))
+        onAppLock(on)
+    }
     override fun deviceName() = secrets.getString(Onboarding.DEVICE_NAME)
     override fun setDeviceName(name: String) = secrets.putAll(mapOf(Onboarding.DEVICE_NAME to name.encodeToByteArray()))
     override fun newId() = UUID.randomUUID().toString()

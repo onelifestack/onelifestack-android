@@ -44,8 +44,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onboarding = Onboarding(secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         onAccountGone = { ScreenTimeService.reset(app) },
-        tabsData = AndroidTabsData(app, secrets, screenTime, reminders),
+        tabsData = AndroidTabsData(app, secrets, screenTime, reminders, onAppLock = { appLockOn.value = it }),
     )
+
+    /** App lock as last read or set (null: not read yet); MainActivity hides the window from Recents while it's on. */
+    val appLockOn = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
 
     /** App lock: the last unlock and the last time the app left (elapsed ms), kept across rotation. */
     @Volatile var unlockedAt: Long? = null

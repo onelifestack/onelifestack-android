@@ -16,4 +16,33 @@ object AppLock {
         if (unlockedAt == null) return true
         return stoppedAt != null && stoppedAt >= unlockedAt && now - stoppedAt >= AWAY_MS
     }
+
+    /**
+     * What the window shows: [CHECKING] a blank cover while the setting is read (the Keystore, off the main thread),
+     * [LOCKED] the locked page, [OPEN] the app. It starts covered, so the app never shows before the read says.
+     */
+    enum class Gate {
+        CHECKING, LOCKED, OPEN;
+
+        companion object {
+            val FIRST = CHECKING
+        }
+    }
+
+    /** On start, before the read: covered when the app would have to ask if the lock were on; locked stays locked. */
+    fun onStart(current: Gate, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
+        current == Gate.LOCKED -> Gate.LOCKED
+        needsUnlock(true, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.CHECKING
+        else -> Gate.OPEN
+    }
+
+    /** After the read: locked when it must ask now; otherwise open (a locked one stays locked until unlocked). */
+    fun afterRead(current: Gate, enabled: Boolean, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
+        needsUnlock(enabled, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.LOCKED
+        current == Gate.LOCKED && enabled && deviceSecure -> Gate.LOCKED
+        else -> Gate.OPEN
+    }
+
+    /** FLAG_SECURE while App lock is on (and can lock): Recents and screenshots show nothing of the app. */
+    fun secureWindow(enabled: Boolean, deviceSecure: Boolean) = enabled && deviceSecure
 }
