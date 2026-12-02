@@ -12,6 +12,8 @@ import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.LocalStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -87,17 +89,27 @@ class ReminderRunner(
             armNext(me, t, sync, peers)
             shown
         }
-        if (sync) {
-            for ((d, t) in shown) {
-                try {
-                    withTimeout(NET_TIMEOUT_MS) { announce(Presence("idle", null, t, Engine.firedKey(d.reminderId, d.slot))) }
-                } catch (e: TimeoutCancellationException) {
-                    log("reminder: fired not announced in time", e) // the synced event still tells them
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log("reminder: fired not announced", e) // paused, offline: the synced event still tells them
+        // side by side under one timeout (PR #21 review, minor 1): several due together never add up past the
+        // receiver's ~10 s goAsync budget
+        if (sync && shown.isNotEmpty()) {
+            try {
+                withTimeout(NET_TIMEOUT_MS) {
+                    coroutineScope {
+                        for ((d, t) in shown) {
+                            launch {
+                                try {
+                                    announce(Presence("idle", null, t, Engine.firedKey(d.reminderId, d.slot)))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    log("reminder: fired not announced", e) // paused, offline: the synced event still tells them
+                                }
+                            }
+                        }
+                    }
                 }
+            } catch (e: TimeoutCancellationException) {
+                log("reminder: fired not announced in time", e) // the synced event still tells them
             }
         }
         // last: inside the sync-soon job, planning a round replaces (cancels) that job, so the announce goes first

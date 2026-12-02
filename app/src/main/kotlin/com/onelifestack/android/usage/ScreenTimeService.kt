@@ -16,6 +16,7 @@ import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.net.Http
 import com.onelifestack.android.net.OlsApi
+import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.net.ServerClock
 import com.onelifestack.android.account.StoredAccount
 import com.onelifestack.android.contract.DataKey
@@ -37,14 +38,21 @@ import java.util.concurrent.TimeUnit
  * their reads and rounds never overlap ([UsageReader] and [SyncRunner] are single-flight; the store's version check
  * covers anything else).
  */
-class ScreenTimeService private constructor(context: Context, private val secrets: Secrets) : AppController.ScreenTime {
+class ScreenTimeService private constructor(
+    context: Context,
+    private val secrets: Secrets,
+    /** Null: the real server. A fake only in the instrumented tests ([installForTest]). */
+    server: ServerApi? = null,
+    /** Null: a local change plans the sync-soon job ([syncSoon]). The instrumented tests record it instead. */
+    private val planSync: (() -> Unit)? = null,
+) : AppController.ScreenTime {
     private val app = context.applicationContext
     private val source = AndroidUsageSource(app)
     private val info = AppInfo(app)
     @Volatile private var current: UsageReader? = null
 
     /** The server, for the app's screens too (one HTTP client per process). */
-    val api = OlsApi(
+    val api: ServerApi = server ?: OlsApi(
         Http(BuildConfig.SERVER_URL, OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build(), ServerClock(SystemClock::elapsedRealtime)),
     )
 
@@ -123,7 +131,7 @@ class ScreenTimeService private constructor(context: Context, private val secret
         dataKey = { StoredAccount.load(secrets)?.let { DataKey.derive(it.root) } },
         notify = { ReminderNotifier.show(app, it) },
         arm = { ReminderAlarm.arm(app, it) },
-        changed = { syncSoon(app) },
+        changed = { planSync?.invoke() ?: syncSoon(app) },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
     )
 
@@ -208,6 +216,22 @@ class ScreenTimeService private constructor(context: Context, private val secret
 
         fun get(context: Context): ScreenTimeService = instance ?: synchronized(this) {
             instance ?: ScreenTimeService(context, SecretStore(context.applicationContext)).also { instance = it }
+        }
+
+        /**
+         * Instrumented tests only: this process's service over test [secrets] and a fake [server] (no network), so the
+         * receivers ([com.onelifestack.android.reminders.ReminderActionReceiver]) reach it as they reach the real one.
+         * [planSync] stands in for the sync-soon job, so no background round runs into the next test.
+         */
+        @androidx.annotation.VisibleForTesting
+        fun installForTest(context: Context, secrets: Secrets, server: ServerApi, planSync: () -> Unit): ScreenTimeService =
+            synchronized(this) { ScreenTimeService(context, secrets, server, planSync).also { instance = it } }
+
+        /** Instrumented tests only: wipes the test's database and alarm, and drops the service installed for it. */
+        @androidx.annotation.VisibleForTesting
+        fun uninstallForTest(context: Context) = synchronized(this) {
+            reset(context)
+            instance = null
         }
 
         /** The account left: the next one gets a new reader over a new database, and no reminder check is armed. */

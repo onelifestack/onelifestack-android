@@ -44,7 +44,14 @@ class TabsControllerTest {
         override fun upcoming() = emptyMap<String, Long>()
         /** Each save as (what the screen started from, what it saves). */
         val saves = ArrayList<Pair<Reminder?, Reminder>>()
-        override fun saveReminder(before: Reminder?, after: Reminder) { saves += before to after; reminders[after.id] = after }
+        /** Ids another device deleted (merged here): an edit's save is refused, as `SyncedReminders.save`. */
+        val deletedElsewhere = HashSet<String>()
+        override fun saveReminder(before: Reminder?, after: Reminder): Boolean {
+            if (before != null && after.id in deletedElsewhere) return false
+            saves += before to after
+            reminders[after.id] = after
+            return true
+        }
         override fun deleteReminder(id: String) { reminders.remove(id) }
         override fun saveSettings(patch: Map<String, JsonValue>) { patches += patch }
         override fun syncOn() = sync
@@ -257,5 +264,19 @@ class TabsControllerTest {
         t.edit(null)
         t.saveReminder(screen as Screen.EditReminder, ReminderForm(title = "Stretch"))
         assertEquals(null, data.saves.last().first) // a new one: every field
+    }
+
+    /** PR #21 review, minor 3: as the web, the editor says the reminder went instead of "Saved.". */
+    @Test fun savingAReminderAnotherDeviceDeletedSaysSo() = runTest(UnconfinedTestDispatcher()) {
+        val t = tabs(backgroundScope)
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        data.reminders[water.id] = water
+        t.edit(water)
+        val s = screen as Screen.EditReminder
+        data.reminders.remove(water.id) // a sync round lands meanwhile with another device's delete
+        data.deletedElsewhere += water.id
+        t.saveReminder(s, s.form.copy(message = "A glass now"))
+        assertEquals("This reminder was deleted on another device.", (screen as Screen.Reminders).note)
+        assertTrue(data.saves.isEmpty())
     }
 }

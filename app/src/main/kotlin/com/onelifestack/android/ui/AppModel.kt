@@ -55,6 +55,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     @Volatile var unlockedAt: Long? = null
     @Volatile var stoppedAt: Long? = null
 
+    /**
+     * App lock: the activity's gate, kept here too so an activity recreated while the screen-lock confirm covers it
+     * (or during the read) starts from it ([AppLock.onStart] `held`), not from a fresh, openable one (PR #21 review,
+     * minor 2).
+     */
+    @Volatile var lockHeld: AppLock.Gate = AppLock.Gate.OPEN
+
     /** Settings → App lock, read off the main thread by MainActivity. */
     fun appLock(): Boolean = secrets.get(AppLock.KEY)?.let { it.isNotEmpty() && it[0] == 1.toByte() } ?: false
 

@@ -47,15 +47,24 @@ class SyncedReminders(
      * that edit. [before] null (a new reminder, or a starter added again) writes every field and `deleted: false`, so a
      * starter added again after a delete comes back (a newer `deleted` wins, RECORDS.md). A delete is
      * `deleted: true`, as the web's `deleteReminder`.
+     *
+     * False, with nothing written, when an edit ([before] set) reaches a reminder another device deleted since the
+     * screen was read: the editor then says so, as the web does, instead of "Saved.".
      */
-    fun save(before: Reminder?, after: Reminder) {
+    fun save(before: Reminder?, after: Reminder): Boolean {
         val next = changedFields(before, after)
-        if (next.isEmpty()) return
         val d = db()
         val me = self()
         val at = now()
-        d.tx { Own.reminder(d, me, after.id, next, at) }
-        changed()
+        val saved = d.tx {
+            if (before != null && (d.fields(FieldTable.REMINDER, after.id)?.get("deleted")?.v as? JsonBool)?.value == true) {
+                return@tx false
+            }
+            if (next.isNotEmpty()) Own.reminder(d, me, after.id, next, at)
+            true
+        }
+        if (saved && next.isNotEmpty()) changed()
+        return saved
     }
 
     fun delete(id: String) {

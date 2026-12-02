@@ -1,6 +1,82 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Reminder proof on the emulator (CI) + PR #21 review minors (feat/issue-1, 2026-12-02)
+Branched from `develop` (1aa7af5). One PR; the worker pushes and opens it. Nothing pushed, signed or uploaded from here.
+
+**Pipeline state: not done until CI's emulator job passes.** The new instrumented test was **compiled only, never
+run**: adb and the emulator are refused to the worker on the owner's PC, so CI (`.github/workflows/android.yml`,
+`emulator` job, API 34 google_apis x86_64) is its first run. When this was written CI had not run (nothing pushed).
+`loop gate android` was tried once and **refused by this session's permissions** (`../pipeline/bin/loop` and
+`python <pipeline>/bin/loop`). No device smoke pass.
+
+**The proof counts only as "ReminderProofTest: 5 run, 0 skipped, 0 failed"** in the emulator job's report, not just a
+green job: the test skips itself (assumeTrue) where the app holds an account, which a fresh CI emulator never does.
+
+### What ran where
+| Where | What | Result |
+|---|---|---|
+| Owner's PC (worker) | `./gradlew testDebugUnitTest lint assembleRelease assembleDebug assembleDebugAndroidTest --max-workers=2 --offline` (at 36f0604, the last code commit) | `BUILD SUCCESSFUL in 4m 7s`, no failing unit test; the debug and test APKs CI installs build and package |
+| Owner's PC (worker) | `connectedDebugAndroidTest`, zipalign, `loop gate`, emulator, phone | **not run** (refused / not available to the worker) |
+| CI (GitHub-hosted, on the PR) | build job + emulator job (`connectedDebugAndroidTest`, runs `ReminderProofTest` and the older `LaunchTest`, `SecretStoreTest`) | **pending**: read the PR's checks and the test report |
+
+### 1. `ReminderProofTest` (app/src/androidTest, new)
+A clock reminder due now (at the current UTC minute; the account zone is UTC with no settings record) goes through the
+real `ReminderRunner` inside `ScreenTimeService`; the real notification is posted (POST_NOTIFICATIONS granted through
+UiAutomation, no new dependency); its **Done** action's PendingIntent is sent, so the real `ReminderActionReceiver`
+records it; the encrypted Room store then holds a `reminder_event` `done` for that slot from this device, and the change
+is in the outbox (queued for sync); the notification goes and another check shows nothing. Also: **Skip** writes
+`skipped`; a slot already **fired elsewhere** posts nothing, both as a synced `fired` event from another device and as
+another device's presence ping (`fired` key) served by the fake server; an unknown action is ignored.
+- No network: `ScreenTimeService.installForTest(context, secrets, server, planSync)` (new, `@VisibleForTesting`)
+  installs the process's service over a fake `ServerApi` (presence from memory; anything else throws) and counts sync
+  rounds instead of enqueueing the sync-soon job; `setUp` cancels all WorkManager work so no job ticks meanwhile.
+- Secrets are a throwaway prefs file and Keystore alias. The local database, alarm and jobs are the app's own, so the
+  test **skips itself (assumeTrue) when the app's real secrets hold an account** (a signed-in debug build run from the
+  IDE); `tearDown` wipes the test's database and alarm.
+- Its engine inputs are pinned on the JVM too (`ReminderRunnerTest`: the at-list clock reminder is due with Done; the
+  peer's `fired` ping keeps it off the phone).
+
+### 2. PR #21 review minors
+| # | Fix | Test, red first? |
+|---|---|---|
+| 1 | `ReminderRunner.tick`: the `fired` announces run side by side in one `coroutineScope` under one 3 s `withTimeout`; `changed()` still after them | `ReminderRunnerTest.threeDueSlotsWithAHangingAnnounceFinishInAboutThreeSeconds` (3 due, announce hangs 60 s: done in 3.0–3.5 s virtual, all 3 started before `changed()`, which runs once). **Red before: "took 9000 ms"** |
+| 2 | App lock: `AppModel.lockHeld` keeps the activity's gate; `AppLock.onStart`/`afterRead` take it as `held`. Held locked stays locked (the confirm's result comes back to the new activity, no second prompt); held covered (recreated during the Keystore read) stays covered, then locks **and asks**; a setting read off still opens. Scope: the ViewModel outlives the activity only on a config change (rotation, theme, font) — that is the bypass (onStop had stamped `stoppedAt` when the confirm came up); a full recreate drops the ViewModel and with it `unlockedAt`, which asks anyway | `AppLockTest` +2: recreated under the confirm stays locked without a second prompt (and the old path opened); recreated during the read locks and asks; lock off opens. Red first: compile (no `held`). Activity glue not device-tested |
+| 3 | Editor (and the list's switch) saved after another device deleted the reminder: `SyncedReminders.save` returns false and writes nothing when an edit (`before` set) reaches a `deleted` record; the list says "This reminder was deleted on another device." instead of "Saved." A starter added again (no `before`) still restores it. The wording is the task's quote of the web; **not compared with the web's source** (no vendored copy reachable from this worktree); the full stop matches the list's other notes | `SyncedRemindersTest` +1, `TabsControllerTest` +1. Red first: compile (`save` returned Unit) |
+
+### Review (android-reviewer on develop..2b0c030, without my reasoning)
+Nothing found that should fail or flake on CI's emulator. Labelled:
+- Medium, **accepted, fixed**: the test replaces the app's real database/alarm/jobs while its comment said otherwise → comment corrected, `assumeTrue` guard when the app holds an account.
+- Low, **accepted, fixed**: a recreate during the read (the first version of fix 2) showed the locked page without the prompt → the held-gate design above; test asserts the prompt.
+- Low, **accepted, fixed**: the unknown-action test could end while the receiver still ran → waits for the notification to go.
+- Nit, **accepted, fixed**: `AppModel` comment said "not a config change"; it is exactly the config-change case.
+- Nit, **note only**: with several due together, peers see whichever `fired` ping lands last (presence keeps one per device; before, the last sent). Not a regression.
+
+### Re-review (android-reviewer on 2b0c030..36f0604, without my reasoning)
+No bug in the new commits. It traced the gate through fresh start, confirm OK, confirm cancelled, rotation under the
+confirm, rotation during the read and setting off, and each ended correctly. Labelled:
+- Medium, **pre-existing, not fixed here (follow-up)**: `vm.stoppedAt` is never cleared on return. So unlock, leave for
+  5 s, come back, and then rotate (or a theme, font or window change) more than a minute after that short trip: the
+  recreated activity covers, locks and asks while the app is in use. Failing case: `onStart`/`afterRead` with held OPEN,
+  unlockedAt 0, stoppedAt 100 000, now 200 000 gives LOCKED. Likely fix: clear `stoppedAt` once the gate is open, with that
+  test first. It is outside this issue's scope, so it is left for its own issue.
+- Low, **pre-existing, owner decision**: turning App lock on leaves `unlockedAt` null, so the next start (a rotation or a
+  2 s trip home) asks at once. Is that intended?
+- Low, **accepted, already covered**: CI would be green even if every proof test skipped. The pass criterion above is
+  "5 run, 0 skipped" in the report.
+
+**Scope note, minor 2:** the issue says "recreated (not a config change)". A ViewModel flag can only help where the
+ViewModel survives, which is a config change (rotation, theme, font) while the confirm covers the activity; that is the
+case fixed. A recreate that drops the ViewModel (process death, "Don't keep activities") also drops `unlockedAt`, so it
+asks anyway.
+
+### Waiting for the owner (this PR)
+- **Public repo, outside this diff:** `app/build.gradle.kts` line 42 puts the homelab's tailnet hostname in the debug
+  `SERVER_URL`, and older STATUS.md sections name the dev PC. Both are on `develop` (so in public history) and against
+  CLAUDE.md. Not changed here: replacing the debug URL (for example from `local.properties`) and whether to rewrite
+  history are the owner's calls.
+- Read CI's emulator job on the PR: it is the only run of `ReminderProofTest`.
+
 ## Plan 4, phase 5: reminders and the app screens (feat/issue-17, 2026-12-02)
 
 **Stacks on #15's branch (PR #18, `origin/feat/issue-15`), merged at the start; supersedes #18 and through it the

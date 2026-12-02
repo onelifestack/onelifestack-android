@@ -33,18 +33,33 @@ object AppLock {
      * On start, before the read: [known] is the setting as last read or set in this process (null: not yet). Known
      * off never covers (the screens stay, with their unsaved fields); otherwise covered when the app would have to ask
      * if the lock were on. Locked stays locked.
+     *
+     * [held]: the gate the ViewModel kept from the activity before this one (PR #21 review, minor 2). An activity
+     * recreated while the screen-lock confirm covered it, or during the read, has a `stoppedAt` only seconds old, so
+     * the "away for a minute" rule alone would open it. Held locked stays locked (the confirm already asked; its result
+     * comes back here); held covered stays covered until the read, which then locks and asks if the setting is on.
      */
-    fun onStart(current: Gate, known: Boolean?, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
-        current == Gate.LOCKED -> Gate.LOCKED
+    fun onStart(
+        current: Gate, known: Boolean?, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long,
+        held: Gate = Gate.OPEN,
+    ): Gate = when {
+        current == Gate.LOCKED || held == Gate.LOCKED -> Gate.LOCKED
         known == false -> Gate.OPEN
+        held == Gate.CHECKING -> Gate.CHECKING
         needsUnlock(true, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.CHECKING
         else -> Gate.OPEN
     }
 
-    /** After the read: locked when it must ask now; otherwise open (a locked one stays locked until unlocked). */
-    fun afterRead(current: Gate, enabled: Boolean, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
+    /**
+     * After the read: locked when it must ask now; otherwise open (a locked one stays locked until unlocked). A gate
+     * [held] from a recreated activity (locked or covered) locks too while the setting is on.
+     */
+    fun afterRead(
+        current: Gate, enabled: Boolean, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long,
+        held: Gate = Gate.OPEN,
+    ): Gate = when {
         needsUnlock(enabled, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.LOCKED
-        current == Gate.LOCKED && enabled && deviceSecure -> Gate.LOCKED
+        (current == Gate.LOCKED || held != Gate.OPEN) && enabled && deviceSecure -> Gate.LOCKED
         else -> Gate.OPEN
     }
 

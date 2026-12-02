@@ -55,6 +55,21 @@ class SyncedRemindersTest {
         assertEquals("A glass now", now.message)
     }
 
+    /** PR #21 review, minor 3: the editor was open while another device deleted it; the save says so, writes nothing. */
+    @Test fun anEditSavedAfterAnotherDeviceDeletedItWritesNothingAndSaysSo() {
+        reminders.save(null, water)
+        val opened = reminders.all().single()
+        peerEdit(water.id, "deleted", JsonBool(true))
+        t += 60_000
+        val queued = db.outboxRows.size
+        assertEquals(false, reminders.save(opened, opened.copy(message = "A glass now")))
+        assertEquals(queued, db.outboxRows.size)
+        assertEquals(emptyList<Reminder>(), reminders.all())
+        // a starter added again (no "before") still comes back
+        assertEquals(true, reminders.save(null, water))
+        assertEquals(1, reminders.all().size)
+    }
+
     @Test fun aNewReminderOrARestoredStarterWritesEveryFieldAndUndeletes() {
         reminders.save(null, water)
         reminders.delete(water.id)
