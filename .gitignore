@@ -23,3 +23,7 @@ keystore.properties
 # Logs / dumps
 *.log
 *.hprof
+
+# Reference copies of the private onelifestack-app (web rules, screens, plans): local only, never committed.
+# This repository is public.
+docs/vendor/

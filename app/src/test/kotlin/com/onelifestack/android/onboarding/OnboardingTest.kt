@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class MemoryReminders : ReminderStore {
@@ -81,9 +82,14 @@ class OnboardingTest {
         assertEquals(Step.NAME, o.step())
     }
 
-    /** The starters are the web's (vendored `reminders/starters.ts`), field for field. */
+    /**
+     * The starters are the web's (`reminders/starters.ts` in the private onelifestack-app), field for field. It reads
+     * the local, git-ignored copy in docs/vendor/ (CLAUDE.md); where there is none (CI, a fresh clone) it is skipped.
+     */
     @Test fun theStartersMatchTheWebs() {
-        val ts = java.io.File("../docs/vendor/onelifestack-app/web-platform/reminders/starters.ts").readText()
+        val file = java.io.File("../docs/vendor/onelifestack-app/web-platform/reminders/starters.ts")
+        assumeTrue("no local copy of the web's starters.ts (docs/vendor/ is git-ignored)", file.exists())
+        val ts = file.readText()
         for (r in Starters.ALL) {
             val block = ts.substringAfter("id: \"${r.id}\"").substringBefore("},\n  {").substringBefore("].map")
             assertTrue(r.id, block.contains("title: \"${r.title}\""))
