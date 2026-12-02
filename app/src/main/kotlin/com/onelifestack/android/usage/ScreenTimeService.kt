@@ -163,7 +163,19 @@ class ScreenTimeService private constructor(context: Context, private val secret
     /** One sync round (after a read: app open, the job). */
     override suspend fun sync(): SyncRunner.Outcome {
         if (secrets.get(Secrets.ROOT) == null) return SyncRunner.Outcome.NotReady
-        return sync.round()
+        return round()
+    }
+
+    /**
+     * A round that merged something (the app's or the job's): the open screens read again ([AppController.syncedChanges]).
+     * Dropped while nobody listens; one pending is enough.
+     */
+    val syncedChanges = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+
+    private suspend fun round(): SyncRunner.Outcome = sync.round().also { o ->
+        if (o is SyncRunner.Outcome.Done && o.result.changed) syncedChanges.tryEmit(Unit)
     }
 
     /** One read, one sync round (others' events and edits arrive), then one reminder check, for the job. */
@@ -177,7 +189,7 @@ class ScreenTimeService private constructor(context: Context, private val secret
             Log.w(TAG, "usage read failed", e)
         }
         try {
-            sync.round()
+            round()
         } finally {
             // offline or signed out, reminders still show (clock reminders need no network)
             if (secrets.get(Secrets.ROOT) != null) runCatching { remindersNow(read = false) }.onFailure {

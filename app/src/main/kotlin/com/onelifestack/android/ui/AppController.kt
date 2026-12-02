@@ -776,6 +776,11 @@ class AppController(
         if (_screen.value is Screen.ShowCode) showCode()
     }
 
+    /** A sync round (the app's or the job's) merged records: the Reminders list, if showing, reads again. */
+    fun syncedChanges() {
+        tabs?.syncedChanges()
+    }
+
     fun clear() = cancelJobs()
 
     private fun cancelJobs() {

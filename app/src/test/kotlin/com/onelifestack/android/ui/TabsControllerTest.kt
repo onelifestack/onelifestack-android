@@ -205,6 +205,30 @@ class TabsControllerTest {
         assertEquals(listOf("Pixel", "Laptop"), s.split.map { it.name })
     }
 
+    // ---- PR #19 review, minor 9: the list follows a sync round that changed reminders ----
+
+    @Test fun theRemindersListReloadsAfterASyncRoundChangedThings() = runTest(UnconfinedTestDispatcher()) {
+        val t = tabs(backgroundScope)
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        data.reminders[water.id] = water
+        t.goReminders("Saved.")
+        data.reminders[water.id] = water.copy(title = "Water, from the web") // a sync round merged an edit
+        t.syncedChanges()
+        val s = screen as Screen.Reminders
+        assertEquals(listOf("Water, from the web"), s.rows!!.map { it.reminder.title })
+        assertEquals("Saved.", s.note) // the note stays
+
+        screen = Screen.Settings()
+        data.reminders[water.id] = water.copy(title = "Again")
+        t.syncedChanges()
+        assertTrue(screen is Screen.Settings) // another screen is left alone
+
+        val editing = Screen.EditReminder(water.id, ReminderForm.of(water))
+        screen = editing
+        t.syncedChanges()
+        assertEquals(editing, screen) // never under the person's typing
+    }
+
     // ---- PR #19 review, important 2: a save is diffed against what the screen started from ----
 
     @Test fun theSwitchSavesFromTheRowItFlippedAndTheEditorFromTheFormItOpened() = runTest(UnconfinedTestDispatcher()) {

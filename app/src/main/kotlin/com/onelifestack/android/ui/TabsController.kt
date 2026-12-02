@@ -156,6 +156,20 @@ class TabsController(
     }
 
     /**
+     * A sync round (the app's or the job's) changed records here: the Reminders list, if it is showing, reads again
+     * (its note kept). The editor is never reloaded under the person's typing; its save sends only what they changed.
+     */
+    fun syncedChanges() {
+        val s = current() as? Screen.Reminders ?: return
+        if (s.rows == null) return // still loading: that read sees the new records
+        io({ log("reminders not reloaded: $it", null) }) {
+            val snap = data.snapshot()
+            val rows = RemindersModel.rows(snap.reminders, snap.events, data.upcoming(), data.now(), snap.settings.timezone)
+            (current() as? Screen.Reminders)?.let { show(it.copy(rows = rows, addable = RemindersModel.addable(snap.reminders))) }
+        }
+    }
+
+    /**
      * Opens the editor for [r] (null: a new one; a starter not on the account, [new]: pre-filled, saved under its own
      * id with every field, so it is restored). An existing one keeps the form it opened with: Save sends only the
      * fields changed since.

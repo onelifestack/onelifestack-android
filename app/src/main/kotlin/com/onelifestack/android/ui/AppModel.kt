@@ -14,6 +14,7 @@ import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.ScreenTimeService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Builds [AppController] with the Android pieces and keeps it across rotation. All behaviour lives there. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -60,6 +61,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         controller.retryStart()
         ScreenTimeService.schedule(app)
+        // a round that merged others' edits (the job's included) reloads the Reminders list while it shows
+        viewModelScope.launch { screenTime.syncedChanges.collect { controller.syncedChanges() } }
     }
 
     override fun onCleared() = controller.clear()
