@@ -7,14 +7,18 @@ Branched from `develop` (1aa7af5). One PR; the worker pushes and opens it. Nothi
 **Pipeline state: not done until CI's emulator job passes.** The new instrumented test was **compiled only, never
 run**: adb and the emulator are refused to the worker on the owner's PC, so CI (`.github/workflows/android.yml`,
 `emulator` job, API 34 google_apis x86_64) is its first run. When this was written CI had not run (nothing pushed).
-`loop gate` was not run (refused in earlier sessions; not tried). No device smoke pass.
+`loop gate android` was tried once and **refused by this session's permissions** (`../pipeline/bin/loop` and
+`python <pipeline>/bin/loop`). No device smoke pass.
+
+**The proof counts only as "ReminderProofTest: 5 run, 0 skipped, 0 failed"** in the emulator job's report, not just a
+green job: the test skips itself (assumeTrue) where the app holds an account, which a fresh CI emulator never does.
 
 ### What ran where
 | Where | What | Result |
 |---|---|---|
-| Owner's PC (worker) | `./gradlew testDebugUnitTest lint assembleRelease compileDebugAndroidTestKotlin --max-workers=2 --offline` (after the last code change) | `BUILD SUCCESSFUL in 3m 51s`, no failing test (ReminderRunnerTest 23, SyncedRemindersTest 5, AppLockTest 8, TabsControllerTest 11, all pass) |
+| Owner's PC (worker) | `./gradlew testDebugUnitTest lint assembleRelease assembleDebug assembleDebugAndroidTest --max-workers=2 --offline` (at 36f0604, the last code commit) | `BUILD SUCCESSFUL in 4m 7s`, no failing unit test; the debug and test APKs CI installs build and package |
 | Owner's PC (worker) | `connectedDebugAndroidTest`, zipalign, `loop gate`, emulator, phone | **not run** (refused / not available to the worker) |
-| CI (GitHub-hosted, on the PR) | build job + emulator job (`connectedDebugAndroidTest`, runs `ReminderProofTest` and the older `LaunchTest`, `SecretStoreTest`) | **pending**: read the PR's checks |
+| CI (GitHub-hosted, on the PR) | build job + emulator job (`connectedDebugAndroidTest`, runs `ReminderProofTest` and the older `LaunchTest`, `SecretStoreTest`) | **pending**: read the PR's checks and the test report |
 
 ### 1. `ReminderProofTest` (app/src/androidTest, new)
 A clock reminder due now (at the current UTC minute; the account zone is UTC with no settings record) goes through the
@@ -38,7 +42,7 @@ another device's presence ping (`fired` key) served by the fake server; an unkno
 |---|---|---|
 | 1 | `ReminderRunner.tick`: the `fired` announces run side by side in one `coroutineScope` under one 3 s `withTimeout`; `changed()` still after them | `ReminderRunnerTest.threeDueSlotsWithAHangingAnnounceFinishInAboutThreeSeconds` (3 due, announce hangs 60 s: done in 3.0–3.5 s virtual, all 3 started before `changed()`, which runs once). **Red before: "took 9000 ms"** |
 | 2 | App lock: `AppModel.lockHeld` keeps the activity's gate; `AppLock.onStart`/`afterRead` take it as `held`. Held locked stays locked (the confirm's result comes back to the new activity, no second prompt); held covered (recreated during the Keystore read) stays covered, then locks **and asks**; a setting read off still opens. Scope: the ViewModel outlives the activity only on a config change (rotation, theme, font) — that is the bypass (onStop had stamped `stoppedAt` when the confirm came up); a full recreate drops the ViewModel and with it `unlockedAt`, which asks anyway | `AppLockTest` +2: recreated under the confirm stays locked without a second prompt (and the old path opened); recreated during the read locks and asks; lock off opens. Red first: compile (no `held`). Activity glue not device-tested |
-| 3 | Editor (and the list's switch) saved after another device deleted the reminder: `SyncedReminders.save` returns false and writes nothing when an edit (`before` set) reaches a `deleted` record; the list says "This reminder was deleted on another device." instead of "Saved." A starter added again (no `before`) still restores it | `SyncedRemindersTest` +1, `TabsControllerTest` +1. Red first: compile (`save` returned Unit) |
+| 3 | Editor (and the list's switch) saved after another device deleted the reminder: `SyncedReminders.save` returns false and writes nothing when an edit (`before` set) reaches a `deleted` record; the list says "This reminder was deleted on another device." instead of "Saved." A starter added again (no `before`) still restores it. The wording is the task's quote of the web; **not compared with the web's source** (no vendored copy reachable from this worktree); the full stop matches the list's other notes | `SyncedRemindersTest` +1, `TabsControllerTest` +1. Red first: compile (`save` returned Unit) |
 
 ### Review (android-reviewer on develop..2b0c030, without my reasoning)
 Nothing found that should fail or flake on CI's emulator. Labelled:
@@ -47,6 +51,11 @@ Nothing found that should fail or flake on CI's emulator. Labelled:
 - Low, **accepted, fixed**: the unknown-action test could end while the receiver still ran → waits for the notification to go.
 - Nit, **accepted, fixed**: `AppModel` comment said "not a config change"; it is exactly the config-change case.
 - Nit, **note only**: with several due together, peers see whichever `fired` ping lands last (presence keeps one per device; before, the last sent). Not a regression.
+
+**Scope note, minor 2:** the issue says "recreated (not a config change)". A ViewModel flag can only help where the
+ViewModel survives, which is a config change (rotation, theme, font) while the confirm covers the activity; that is the
+case fixed. A recreate that drops the ViewModel (process death, "Don't keep activities") also drops `unlockedAt`, so it
+asks anyway.
 
 ### Waiting for the owner (this PR)
 - **Public repo, outside this diff:** `app/build.gradle.kts` line 42 puts the homelab's tailnet hostname in the debug
