@@ -50,5 +50,13 @@
              Snooze and Skip buttons of a reminder notification. Only this app's own PendingIntents reach them. -->
         <receiver android:name=".reminders.ReminderAlarmReceiver" android:exported="false" />
         <receiver android:name=".reminders.ReminderActionReceiver" android:exported="false" />
+        <!-- After a restart or an update of this app: one reminder check re-arms the next alarm. Not exported: only
+             the system delivers these two (both exempt from the implicit-broadcast limits); others are ignored. -->
+        <receiver android:name=".reminders.ReminderBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

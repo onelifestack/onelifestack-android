@@ -94,7 +94,8 @@ object ReminderNotifier {
 /**
  * The next reminder check as an inexact alarm (`setAndAllowWhileIdle`, no exact-alarm permission): usually on time,
  * but Doze may deliver it later; a clock slot more than 10 minutes late is then skipped (the engine's no-burst rule)
- * and the next one is armed. The 15-minute job checks too, and re-arms after a restart.
+ * and the next one is armed. The 15-minute job checks too; a restart or an update re-arms it at once
+ * ([ReminderBootReceiver]).
  */
 object ReminderAlarm {
     private fun intent(context: Context) = PendingIntent.getBroadcast(
