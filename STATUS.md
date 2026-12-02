@@ -6,12 +6,60 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 **Stacks on #15's branch (PR #18, `origin/feat/issue-15`), merged at the start; supersedes #18 and through it the
 rest of the stack (#16, #13, #11, #9).** The worker opens the PR.
 
-**Pipeline state: not done.** `../pipeline/bin/loop gate android` was refused by this session's permissions.
+**Pipeline state: not done.** The PR #19 review fixes are in (next section); the gate, zipalign, adb and the
+emulator were refused again in that session. `../pipeline/bin/loop gate android` was refused by this session's permissions.
 `adb` and `emulator` were refused too, and `winemu` is not on PATH, so **there is no emulator walkthrough, no
 screenshots, and no reminder fired on the emulator**. Nothing was worked around. "Done shows in the browser": **not
 proven against the snapshot (owner's account).** Nothing talked to the homelab server and nothing signed up anywhere.
 
-### What ran (this session, on the Predator)
+### PR #19 review fixes (2026-12-02, one commit each, on top of 716c59f)
+Made on the worker's branch `feat/issue-20`, which starts at `origin/feat/issue-17` (PR #19's head, d79360b), so the
+commits fast-forward PR #19. Nothing pushed from here.
+
+| # | Commit | Fix | Test, red first? |
+|---|---|---|---|
+| 1 | d79360b | No network under the reminder lock: presence fetched before the lock, cut at 3 s (none in time = no peers); the notification right after its `fired` record; the announce after the lock, best effort, cut at 3 s; `act()` holds the lock only for its write | `ReminderRunnerTest` +4 (virtual time): Done doesn't wait on a 30 s presence fetch or a 30 s announce; shown before the announce returns; a presence timeout falls back and fires once. (Earlier session's commit; already on PR #19) |
+| 2 | 1a8d9c6 | A save sends only the fields the person changed, diffed against what the list or editor started from (the web's rule): the switch changes only `on`; the editor keeps its opening form (`EditReminder.start`). A new reminder or a starter added again writes every field and `deleted: false` | `SyncedRemindersTest` (4, new): a web title merged between the read and the switch survives, only `on` is queued; same for an editor save; a restored starter; nothing changed sends nothing. `TabsControllerTest` +1: the switch and editor pass what they started from. **Red before** (compile: `save(before, after)` didn't exist; the old `save(r)` wrote the stale title back) |
+| 3 | (this file) | The review result below, in place of the placeholder | `No-test:` docs |
+| 4 | e67fca9 | `ReminderBootReceiver` (not exported; `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` only, any other intent ignored) runs one check, which re-arms the alarm, and keeps the periodic job. `RECEIVE_BOOT_COMPLETED` was already allowed; its allowlist comment now names this use. Not `LOCKED_BOOT_COMPLETED` (the database is in credential-protected storage) | `BootRearmTest` (4, new): boot and update re-arm and keep the job; other intents (incl. locked boot, null) do nothing; a failed check still keeps the job. **Red before** (compile: no `BootRearm`) |
+| 5 | (this file) | Timing limits written down (below) | `No-test:` docs |
+| 6 | 33dcead | Tab bar and chart labels: `labelSmall` (11 sp) → `labelMedium` (12 sp); chart labels `Ellipsis`, centred, not `Clip` | `TextSizeTest` (new): no `typography.labelSmall`, no `TextOverflow.Clip` in the screens. **Red before** |
+| 7 | 59b4a56 | App lock starts covered (`AppLock.Gate.CHECKING`, a blank page) whenever it could have to ask, and opens or locks after the Keystore read (a failed read never opens it); `FLAG_SECURE` while App lock is on and the phone has a screen lock, applied at once from Settings' switch | `AppLockTest` +3: opens covered until the read; no cover when it could never lock or after seconds away; the FLAG_SECURE rule. **Red before** (compile: no `Gate`). The Activity glue is not device-tested (adb refused) |
+| 8 | e0adf17 | Settings remembers `hasScreenLock(context)` per Settings load instead of building a confirm intent on every recomposition | `TextSizeTest.settingsRemembersWhetherThePhoneHasAScreenLock`. **Red before** |
+| 9 | 68acac5 | A sync round that merged something (the app's or the 15-minute job's) emits `ScreenTimeService.syncedChanges`; the Reminders list re-reads if it is showing (note kept); the editor is never reloaded under typing | `TabsControllerTest` +1: the list shows the merged title; another screen and the editor are left alone. **Red before** (compile: no `syncedChanges`) |
+| 10 | (this file) | One-liners below | `No-test:` docs |
+
+**Timing limits (review timing 5), kept as they are in the MVP:**
+- **A clock slot that becomes due while the app couldn't run is skipped after 10 minutes, with no trace.** This is
+  the web's LATE rule (`engine.ts`), kept so a phone waking late never bursts old reminders. Reasons it can't run: the
+  phone off, Doze holding the inexact alarm, the OEM's battery manager. The next slot is armed as usual.
+- **Screen-use reminders depend on the phone being in use at a check** (the alarm, the 15-minute job, app open).
+  There is no screen-on trigger in the MVP (no foreground service, no `SCREEN_ON` receiver, which Android only
+  delivers to a running process), so a stretch can be noticed up to one check late, or not at all if no check runs
+  while the screen is on.
+- **OEM battery managers can drop alarms and work:** OxygenOS, HyperOS/MIUI and others (and swiping the app from
+  Recents on some of them) may cancel the alarm and stop WorkManager jobs until the app is opened again. The boot
+  receiver covers restarts and updates only. The fix, if wanted, is a "don't optimise" hint in onboarding (no
+  permission needed for the Settings link) or `SCHEDULE_EXACT_ALARM` (needs the owner).
+
+**One-liners (review minor 10):**
+- A notification that fails after `fired` is recorded is only logged (swallowed): the slot is closed everywhere with
+  nobody having seen it. The same trade-off as the web (`firing.ts` records first so it never shows twice).
+- A peer's presence is dropped until its `device_meta` has synced here (its kind is unknown), so a clock reminder
+  can show twice (on the peer and on this phone) until the peer's `fired` event arrives.
+- Insights' `localToUtc` uses `atZone` (the earlier offset in an overlap, shifted forward in a gap); the web guesses
+  the offset, so at a DST-gap edge the two can differ by an hour for that one hour boundary.
+
+**What ran for these fixes (this session, on the Predator):**
+- `./gradlew testDebugUnitTest lint assembleRelease --max-workers=2 --offline`: **BUILD SUCCESSFUL** at 68acac5:
+  **461 tests in 39 classes, 0 failures, 0 skipped**. Lint: 0 errors, the same 5 warnings as before (OldTargetApi,
+  DataExtractionRules, three UseKtx in SecretStore). `assembleRelease`: unsigned APK; nothing signed or uploaded.
+- **Not run, refused by this session's permissions (not worked around):** `../pipeline/bin/loop gate android`
+  ("This command requires approval"), `zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk`
+  (requires approval), `adb devices` (requires approval), so **no emulator walkthrough and no reminder fired with
+  Done on the emulator**. Nothing talked to the homelab server and nothing signed up anywhere.
+
+### What ran (phase 5 session, on the Predator)
 - `./gradlew testDebugUnitTest lint assembleRelease --max-workers=2 --offline`: **BUILD SUCCESSFUL** at 7beab05
   (the last code commit before the review): 441 tests in 36 classes, 0 failures, 0 skipped. Lint: 0 errors,
   5 warnings, all from before this phase (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore).
@@ -71,7 +119,8 @@ below **are mirrored** from the web's, case for case.
   Snooze 10 min · Skip. Each action is a synced `reminder_event` (`Own.event`, id `<rid>|<slot>|<device>|<action>|<at>`)
   and plans a sync round soon (a one-time WorkManager job). Receivers are not exported and work off the main thread.
 - **When it checks:** an inexact alarm (`setAndAllowWhileIdle`, **no SCHEDULE_EXACT_ALARM**) at the next due time;
-  the 15-minute job (read, sync, check; it re-arms after a reboot); app open (after the sync round).
+  the 15-minute job (read, sync, check); app open (after the sync round); a restart or an update of the app
+  (`ReminderBootReceiver`, re-arms at once; PR #19 review timing 4).
 - **Time zone:** slots use the account's `settings.timezone`, default "UTC" exactly as the web (so every device names
   the same slot). A new account made on this phone writes the phone's zone at the starters step if the account has
   none; Settings shows the zone and offers "Use this phone's time zone". **Note for the web:** the web's screen-time
@@ -120,8 +169,11 @@ below **are mirrored** from the web's, case for case.
 - **Not mirrored:** the web's screen tests (`*Page.test.tsx`) are React; their rules (labels, done counts, editor
   checks, statuses, hatching) are tested on the pure models instead. Compose drawing has no test (no emulator).
 
-### Review (android-reviewer on origin/feat/issue-15..7beab05, without my reasoning)
-REVIEW_PLACEHOLDER
+### Review (PR #19 review, on origin/feat/issue-15..7beab05)
+The engine matches the web (`engine.ts`, `schedule.ts`, `labels.ts`, case for case). **No critical finding.**
+Important, both fixed with a test (see "PR #19 review fixes" above): (1) the receivers' time budget, the lock was held
+across the network → d79360b; (2) stale writes overwrote another device's edit → 1a8d9c6. Timing: (4) re-arm on
+boot and update → e67fca9; (5) written up above. Minors 6–9 → 33dcead, 59b4a56, e0adf17, 68acac5; 10 written up above.
 
 ### Waiting for the owner (phase 5)
 - **No new permission and no new dependency.** No SCHEDULE_EXACT_ALARM: an inexact alarm can come late under Doze,
