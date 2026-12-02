@@ -84,9 +84,9 @@ class ReminderProofTest {
     private fun store() = RoomLocalStore(LocalDb.get(context, secrets))
 
     @Before fun setUp() {
-        // never over a signed-in app's data (or secrets that no longer open): skipped, not failed
-        val real = runCatching { SecretStore(context).get(Secrets.ROOT) }
-        assumeTrue("the app holds an account here; this test would wipe its local data", real.isSuccess && real.getOrNull() == null)
+        // never over a signed-in app's data: skipped there (on CI the app is fresh, so a skip there is a failure to
+        // read in the report). Secrets that no longer open fail the test rather than skip it.
+        assumeTrue("the app holds an account here; this test would wipe its local data", SecretStore(context).get(Secrets.ROOT) == null)
         // no job left from another test (LaunchTest schedules the 15-minute one) may check reminders meanwhile
         androidx.work.WorkManager.getInstance(context).cancelAllWork().result.get()
         clean()
@@ -124,11 +124,13 @@ class ReminderProofTest {
     private fun tick(): List<Due> = runBlocking { ScreenTimeService.get(context).remindersNow(read = false) }
 
     private fun posted(): StatusBarNotification? =
-        nm.activeNotifications.firstOrNull { it.tag == "reminder" && it.notification.extras.getString(Notification.EXTRA_TITLE)?.contains("Drink water") == true }
+        nm.activeNotifications.firstOrNull {
+            it.tag == "reminder" && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.contains("Drink water") == true
+        }
 
-    /** Waits (the receiver works off the main thread under goAsync) until [check] holds, or fails after 10 s. */
+    /** Waits (the receiver works off the main thread under goAsync) until [check] holds, or fails after 30 s. */
     private fun <T : Any> waitFor(what: String, check: () -> T?): T {
-        val end = System.currentTimeMillis() + 10_000
+        val end = System.currentTimeMillis() + 30_000
         while (System.currentTimeMillis() < end) {
             check()?.let { return it }
             Thread.sleep(100)

@@ -342,7 +342,10 @@ class TabsController(
     }
 
     companion object {
-        /** The web's words when an edit reaches a reminder another device deleted (PR #21 review, minor 3). */
+        /**
+         * When an edit reaches a reminder another device deleted (PR #21 review, minor 3, which quotes the web's words;
+         * not compared with the web's source here). The full stop matches the list's other notes.
+         */
         const val DELETED_ELSEWHERE = "This reminder was deleted on another device."
     }
 }

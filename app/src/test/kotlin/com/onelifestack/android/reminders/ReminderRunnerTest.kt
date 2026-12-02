@@ -88,6 +88,7 @@ class ReminderRunnerTest {
         val e = events("done").single()
         assertEquals("starter-water|2026-12-01@10:00|$me|done|${at(10, 2)}", e.id)
         assertEquals(2, queued("reminder_event").size)
+        assertEquals("the queued change carries the event's id (ReminderProofTest looks it up so)", e.id, queued("reminder_event").last().id)
         val body = queued("reminder_event").last().body as JsonObject
         assertEquals(JsonString("done"), body["action"])
     }
