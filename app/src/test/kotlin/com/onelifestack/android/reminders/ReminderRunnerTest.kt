@@ -11,6 +11,10 @@ import com.onelifestack.android.sync.DeviceRec
 import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.MemoryLocalStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,10 +41,13 @@ class ReminderRunnerTest {
     private var deviceId: String? = me
     private var notifyFails = false
     private var canShow = true
+    /** The network, swappable: a test makes it slow or dead. */
+    private var fetch: suspend () -> List<PresenceItem> = { presence }
+    private var send: suspend (Presence) -> Unit = { announced += it }
 
     private val runner = ReminderRunner(
         store = { db }, self = { deviceId }, now = { t }, screenInUse = { screen }, syncOn = { sync }, canShow = { canShow },
-        fetchPresence = { presence }, announce = { announced += it }, dataKey = { key },
+        fetchPresence = { fetch() }, announce = { send(it) }, dataKey = { key },
         notify = { if (notifyFails) throw IllegalStateException("no channel"); shown += it },
         arm = { armed += it }, changed = { changes++ },
     )
@@ -168,5 +175,52 @@ class ReminderRunnerTest {
         t = at(10, 11)
         assertEquals(emptyList<Due>(), runner.tick())
         assertEquals(at(11, 0), armed.last())
+    }
+
+    // ---- the receivers' time budget: no network under the lock (PR #19 review, important 1) ----
+
+    @Test fun doneDoesNotWaitForASlowPresenceFetch() = runTest {
+        fetch = { delay(30_000); presence }
+        val tick = launch { runner.tick() }
+        runCurrent() // the tick is now waiting on the network
+        val start = currentTime
+        assertTrue(runner.act("starter-water", "2026-12-01@10:00", "done"))
+        assertEquals("Done waited on the tick's network call", start, currentTime)
+        tick.join()
+    }
+
+    @Test fun theNotificationShowsBeforeTheAnnounceWaitsOnTheNetwork() = runTest {
+        send = { delay(30_000); announced += it }
+        val tick = launch { runner.tick() }
+        runCurrent()
+        assertEquals(1, events("fired").size)
+        assertEquals("shown before the announce returned", 1, shown.size)
+        tick.join()
+    }
+
+    @Test fun aSlowAnnounceNeitherHoldsTheLockNorTheReceiverForLong() = runTest {
+        send = { delay(30_000); announced += it }
+        val tick = launch { runner.tick() }
+        runCurrent()
+        val start = currentTime
+        assertTrue(runner.act("starter-water", "2026-12-01@10:00", "done"))
+        assertEquals("Done waited on the tick's announce", start, currentTime)
+        tick.join()
+        assertTrue("the announce is cut short", currentTime < 30_000)
+    }
+
+    @Test fun aPresenceFetchThatTimesOutFallsBackToNoPeersAndFiresOnce() = runTest {
+        db.putDevice(DeviceRec("desk-1", "Laptop", "desktop", null, "ok", null, "h"))
+        // a desktop in use would take it, but its ping arrives far too late to count
+        presence = listOf(PresenceItem("desk-1", Presence.seal(key, "desk-1", Presence("active", at(9, 0), at(10, 0), null)), null))
+        fetch = { delay(30_000); presence }
+        assertEquals(1, runner.tick().size)
+        assertTrue("gave up on presence after the short timeout", currentTime < 30_000)
+        assertEquals(1, events("fired").size)
+        assertEquals(1, shown.size)
+        t = at(10, 1)
+        fetch = { presence }
+        assertEquals(emptyList<Due>(), runner.tick())
+        assertEquals(1, events("fired").size)
     }
 }

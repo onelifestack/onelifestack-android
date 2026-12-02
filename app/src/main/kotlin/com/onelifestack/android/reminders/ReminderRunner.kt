@@ -11,15 +11,18 @@ import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.LocalStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The phone's reminder host (the web's `ReminderHost` + `firing.ts`), pure over its pieces so the JVM tests drive it:
  * [tick] reads the reminders, recent events, the account's settings, this phone's own use and others' sessions,
- * asks [Engine.dueOnPhone], and for each due slot records `fired` (a synced `reminder_event`), tells the others
- * (a presence ping with `fired`, best effort), then shows the notification. Then it arms the next check at
- * [Engine.nextDue]. [act] records Done, Snooze or Skip from a notification action.
+ * asks [Engine.dueOnPhone], and for each due slot records `fired` (a synced `reminder_event`) and shows the
+ * notification, arms the next check at [Engine.nextDue], and then tells the others (a presence ping with `fired`,
+ * best effort, outside the lock). [act] records Done, Snooze or Skip from a notification action.
  */
 class ReminderRunner(
     private val store: () -> LocalStore,
@@ -48,45 +51,63 @@ class ReminderRunner(
 ) {
     private val mutex = Mutex()
 
-    /** Shows what is due now on this phone; returns it. Nothing without a device id (events need one). */
-    suspend fun tick(): List<Due> = mutex.withLock {
-        val me = self() ?: return@withLock emptyList()
-        val t = now()
+    /**
+     * Shows what is due now on this phone; returns it. Nothing without a device id (events need one).
+     *
+     * Runs inside `goAsync()` receivers, so the lock is never held across the network: others' presence is fetched
+     * first with a short timeout (none in time = no peers), the lock covers only the local decide, record and show
+     * (the notification goes up right after its `fired` record), and the announce runs after the lock, best effort
+     * and as short.
+     */
+    suspend fun tick(): List<Due> {
+        val me = self() ?: return emptyList()
         val sync = syncOn()
         val peers = if (sync) peers(me) else emptyList()
-        val input = input(me, t, sync, peers)
-        val due = if (canShow()) Engine.dueOnPhone(input) else emptyList()
-        val shown = ArrayList<Due>()
-        for (d in due) {
-            // recorded first: once `fired` is stored the slot is closed here, so a second tick never shows it twice
-            val recorded = try {
-                store().let { db -> db.tx { Own.event(db, me, d.reminderId, d.slot, "fired", t, t) } }
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log("reminder: fired not recorded", e)
-                false
+        val shown = mutex.withLock {
+            val t = now()
+            val input = input(me, t, sync, peers)
+            val due = if (canShow()) Engine.dueOnPhone(input) else emptyList()
+            val shown = ArrayList<Pair<Due, Long>>()
+            for (d in due) {
+                // recorded first: once `fired` is stored the slot is closed here, so a second tick never shows it twice
+                val recorded = try {
+                    store().let { db -> db.tx { Own.event(db, me, d.reminderId, d.slot, "fired", t, t) } }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("reminder: fired not recorded", e)
+                    false
+                }
+                if (!recorded) continue // never shown without its record: it would come back on every tick
+                // shown at once: nothing between the record and the notification can wait on the network
+                runCatching { notify(d) }.onFailure { log("reminder: not shown", it) }
+                shown += d to t
             }
-            if (!recorded) continue // never shown without its record: it would come back on every tick
-            try {
-                if (sync) announce(Presence("idle", null, t, Engine.firedKey(d.reminderId, d.slot)))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log("reminder: fired not announced", e) // sync off, paused, offline: the synced event still tells them
-            }
-            runCatching { notify(d) }.onFailure { log("reminder: not shown", it) }
-            shown += d
+            if (shown.isNotEmpty()) changed()
+            armNext(me, t, sync, peers)
+            shown
         }
-        if (shown.isNotEmpty()) changed()
-        armNext(me, t, sync, peers)
-        shown
+        if (sync) {
+            for ((d, t) in shown) {
+                try {
+                    withTimeout(NET_TIMEOUT_MS) { announce(Presence("idle", null, t, Engine.firedKey(d.reminderId, d.slot))) }
+                } catch (e: TimeoutCancellationException) {
+                    log("reminder: fired not announced in time", e) // the synced event still tells them
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("reminder: fired not announced", e) // paused, offline: the synced event still tells them
+                }
+            }
+        }
+        return shown.map { it.first }
     }
 
     /**
      * Done, Snooze (10 min) or Skip from a notification: a synced `reminder_event` at now, then the next check is
-     * armed (a snooze comes back 10 minutes later). False when it couldn't be recorded.
+     * armed (a snooze comes back 10 minutes later). False when it couldn't be recorded. No network: the lock is only
+     * ever held for local work, so this never waits on a tick's network call.
      */
     suspend fun act(reminderId: String, slot: String, action: String): Boolean = mutex.withLock {
         require(action == "done" || action == "snoozed" || action == "skipped") { "unknown action" }
@@ -169,7 +190,10 @@ class ReminderRunner(
     private suspend fun peers(me: String): List<PeerPresence> {
         val key = dataKey() ?: return emptyList()
         val items = try {
-            fetchPresence()
+            withTimeoutOrNull(NET_TIMEOUT_MS) { fetchPresence() } ?: run {
+                log("reminder: presence not fetched in time, no peers", null)
+                return emptyList()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -185,6 +209,9 @@ class ReminderRunner(
         const val EVENTS_MS = 2 * 86_400_000L
         const val SESSIONS_MS = 12 * 3_600_000L
         const val MIN_GAP_MS = 60_000L
+
+        /** How long a reminder check waits on the server (presence in, the announce out) before going on without it. */
+        const val NET_TIMEOUT_MS = 3_000L
 
         fun openPeers(items: List<PresenceItem>, key: DataKey, kinds: Map<String, String>, me: String): List<PeerPresence> =
             items.mapNotNull { it ->
