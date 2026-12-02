@@ -84,7 +84,6 @@ class ReminderRunner(
                 runCatching { notify(d) }.onFailure { log("reminder: not shown", it) }
                 shown += d to t
             }
-            if (shown.isNotEmpty()) changed()
             armNext(me, t, sync, peers)
             shown
         }
@@ -101,6 +100,8 @@ class ReminderRunner(
                 }
             }
         }
+        // last: inside the sync-soon job, planning a round replaces (cancels) that job, so the announce goes first
+        if (shown.isNotEmpty()) changed()
         return shown.map { it.first }
     }
 

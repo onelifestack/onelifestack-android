@@ -49,8 +49,9 @@ class ReminderRunnerTest {
         store = { db }, self = { deviceId }, now = { t }, screenInUse = { screen }, syncOn = { sync }, canShow = { canShow },
         fetchPresence = { fetch() }, announce = { send(it) }, dataKey = { key },
         notify = { if (notifyFails) throw IllegalStateException("no channel"); shown += it },
-        arm = { armed += it }, changed = { changes++ },
+        arm = { armed += it }, changed = { onChanged() },
     )
+    private var onChanged: () -> Unit = { changes++ }
 
     init {
         val water = Starters.ALL.first { it.id == "starter-water" }
@@ -222,5 +223,20 @@ class ReminderRunnerTest {
         fetch = { presence }
         assertEquals(emptyList<Due>(), runner.tick())
         assertEquals(1, events("fired").size)
+    }
+
+    /**
+     * Review of the PR #19 fixes, minor 3: the check inside the sync-soon job plans a sync round, which REPLACEs (so
+     * cancels) that very job; the announce must already be out by then.
+     */
+    @Test fun theSyncRoundACheckPlansDoesNotCancelItsOwnAnnounce() = runTest {
+        var job: kotlinx.coroutines.Job? = null
+        onChanged = { changes++; job?.cancel() } // WorkManager's REPLACE stops the running worker
+        send = { delay(10); announced += it }
+        job = launch { runner.tick() }
+        job.join()
+        assertEquals(1, shown.size)
+        assertEquals(listOf("starter-water|2026-12-01@10:00"), announced.map { it.fired })
+        assertEquals(1, changes)
     }
 }
