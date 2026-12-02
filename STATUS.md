@@ -52,6 +52,19 @@ Nothing found that should fail or flake on CI's emulator. Labelled:
 - Nit, **accepted, fixed**: `AppModel` comment said "not a config change"; it is exactly the config-change case.
 - Nit, **note only**: with several due together, peers see whichever `fired` ping lands last (presence keeps one per device; before, the last sent). Not a regression.
 
+### Re-review (android-reviewer on 2b0c030..36f0604, without my reasoning)
+No bug in the new commits. It traced the gate through fresh start, confirm OK, confirm cancelled, rotation under the
+confirm, rotation during the read and setting off, and each ended correctly. Labelled:
+- Medium, **pre-existing, not fixed here (follow-up)**: `vm.stoppedAt` is never cleared on return. So unlock, leave for
+  5 s, come back, and then rotate (or a theme, font or window change) more than a minute after that short trip: the
+  recreated activity covers, locks and asks while the app is in use. Failing case: `onStart`/`afterRead` with held OPEN,
+  unlockedAt 0, stoppedAt 100 000, now 200 000 gives LOCKED. Likely fix: clear `stoppedAt` once the gate is open, with that
+  test first. It is outside this issue's scope, so it is left for its own issue.
+- Low, **pre-existing, owner decision**: turning App lock on leaves `unlockedAt` null, so the next start (a rotation or a
+  2 s trip home) asks at once. Is that intended?
+- Low, **accepted, already covered**: CI would be green even if every proof test skipped. The pass criterion above is
+  "5 run, 0 skipped" in the report.
+
 **Scope note, minor 2:** the issue says "recreated (not a config change)". A ViewModel flag can only help where the
 ViewModel survives, which is a config change (rotation, theme, font) while the confirm covers the activity; that is the
 case fixed. A recreate that drops the ViewModel (process death, "Don't keep activities") also drops `unlockedAt`, so it
