@@ -17,6 +17,13 @@ class TextSizeTest {
         assertEquals(emptyList<String>(), found)
     }
 
+    /** PR #19 review, minor 8: Settings asks the system for the screen lock once, not on every recomposition. */
+    @Test fun settingsRemembersWhetherThePhoneHasAScreenLock() {
+        val tabs = File("src/main/kotlin/com/onelifestack/android/ui/TabScreens.kt").readText()
+        assertEquals(0, Regex("""if \(screenLockIntent\(""").findAll(tabs).count())
+        assertEquals(1, Regex("""remember\([^)]*\) \{ hasScreenLock\(context\) \}""").findAll(tabs).count())
+    }
+
     @Test fun noTextIsClipped() {
         val found = screens.filter { it.readText().contains("TextOverflow.Clip") }.map { it.name }
         assertEquals(emptyList<String>(), found)

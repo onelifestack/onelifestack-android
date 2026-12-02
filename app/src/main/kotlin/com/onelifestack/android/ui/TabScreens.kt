@@ -581,6 +581,9 @@ internal fun screenLockIntent(context: Context, title: String, text: String): In
     return km.createConfirmDeviceCredentialIntent(title, text)
 }
 
+/** Has this phone a screen lock (PIN, pattern, password)? */
+internal fun hasScreenLock(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
 private fun openNotificationSettings(context: Context) {
     val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     try {
@@ -618,7 +621,9 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
     Section("Account and security") {
         Body(v.email)
         SwitchRow("App lock: ask for this phone's screen lock when OneLifeStack opens", v.appLock) { tabs.setAppLock(it) }
-        if (screenLockIntent(context, "", "") == null) Small("This phone has no screen lock, so App lock can't ask for one.")
+        // asked once per Settings load (v), not on every recomposition
+        val hasLock = remember(v) { hasScreenLock(context) }
+        if (!hasLock) Small("This phone has no screen lock, so App lock can't ask for one.")
         var sure by rememberSaveable { mutableStateOf(false) }
         if (!sure) {
             Secondary("Sign out of this phone") { sure = true }
