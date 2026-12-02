@@ -24,7 +24,7 @@ commits fast-forward PR #19. Nothing pushed from here.
 | 4 | e67fca9 | `ReminderBootReceiver` (not exported; `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` only, any other intent ignored) runs one check, which re-arms the alarm, and keeps the periodic job. `RECEIVE_BOOT_COMPLETED` was already allowed; its allowlist comment now names this use. Not `LOCKED_BOOT_COMPLETED` (the database is in credential-protected storage) | `BootRearmTest` (4, new): boot and update re-arm and keep the job; other intents (incl. locked boot, null) do nothing; a failed check still keeps the job. **Red before** (compile: no `BootRearm`) |
 | 5 | (this file) | Timing limits written down (below) | `No-test:` docs |
 | 6 | 33dcead | Tab bar and chart labels: `labelSmall` (11 sp) → `labelMedium` (12 sp); chart labels `Ellipsis`, centred, not `Clip` | `TextSizeTest` (new): no `typography.labelSmall`, no `TextOverflow.Clip` in the screens. **Red before** |
-| 7 | 59b4a56 | App lock starts covered (`AppLock.Gate.CHECKING`, a blank page) whenever it could have to ask, and opens or locks after the Keystore read (a failed read never opens it); `FLAG_SECURE` while App lock is on and the phone has a screen lock, applied at once from Settings' switch | `AppLockTest` +3: opens covered until the read; no cover when it could never lock or after seconds away; the FLAG_SECURE rule. **Red before** (compile: no `Gate`). The Activity glue is not device-tested (adb refused) |
+| 7 | 59b4a56 | App lock starts covered (`AppLock.Gate.CHECKING`, a blank page) whenever it could have to ask, and opens or locks after the Keystore read (a failed read never opens it); `FLAG_SECURE` while App lock is on and the phone has a screen lock, applied at once from Settings' switch | `AppLockTest` +3: opens covered until the read; no cover when it could never lock or after seconds away; the FLAG_SECURE rule. **Red before** (compile: no `Gate`). The Activity glue is not device-tested (adb refused). A regression here (lock off still covered) was found in review and fixed in 48a4d87 (below) |
 | 8 | e0adf17 | Settings remembers `hasScreenLock(context)` per Settings load instead of building a confirm intent on every recomposition | `TextSizeTest.settingsRemembersWhetherThePhoneHasAScreenLock`. **Red before** |
 | 9 | 68acac5 | A sync round that merged something (the app's or the 15-minute job's) emits `ScreenTimeService.syncedChanges`; the Reminders list re-reads if it is showing (note kept); the editor is never reloaded under typing | `TabsControllerTest` +1: the list shows the merged title; another screen and the editor are left alone. **Red before** (compile: no `syncedChanges`) |
 | 10 | (this file) | One-liners below | `No-test:` docs |
@@ -39,7 +39,8 @@ commits fast-forward PR #19. Nothing pushed from here.
   while the screen is on.
 - **OEM battery managers can drop alarms and work:** OxygenOS, HyperOS/MIUI and others (and swiping the app from
   Recents on some of them) may cancel the alarm and stop WorkManager jobs until the app is opened again. The boot
-  receiver covers restarts and updates only. The fix, if wanted, is a "don't optimise" hint in onboarding (no
+  receiver covers restarts and updates only, and some of them (HyperOS without Autostart, OxygenOS with auto-launch
+  off) may not deliver `BOOT_COMPLETED` at all; not checked on a device. The fix, if wanted, is a "don't optimise" hint in onboarding (no
   permission needed for the Settings link) or `SCHEDULE_EXACT_ALARM` (needs the owner).
 
 **One-liners (review minor 10):**
@@ -50,10 +51,30 @@ commits fast-forward PR #19. Nothing pushed from here.
 - Insights' `localToUtc` uses `atZone` (the earlier offset in an overlap, shifted forward in a gap); the web guesses
   the offset, so at a DST-gap edge the two can differ by an hour for that one hour boundary.
 
+- An editor save on a reminder another device deleted meanwhile keeps it deleted (only the changed fields are sent,
+  not `deleted: false`), yet the phone says "Saved." and the reminder stays gone. The web's `saveReminder` does the
+  same (it sends the fields, never `deleted`); kept for parity, flagged here. Before 1a8d9c6 the save brought it back.
+
+**Review of these fixes (android-reviewer on 716c59f..68acac5, without my reasoning), labelled:**
+| # | Finding | Label | Commit / reason |
+|---|---|---|---|
+| 1 | Important: App lock off still covered the app on every return (`unlockedAt` stays null), dropping the editor's and Settings' typed fields and possibly the recovery-file write's scope | **Accepted, fixed** | 48a4d87: `onStart` takes the last known setting; known off never covers. `AppLockTest.lockKnownOffNeverCoversTheAppOnReturn`, red first |
+| 2 | Minor: editing a reminder deleted elsewhere says "Saved." but stays deleted | **Accepted as a note** | Web parity (one-liner above); the owner can choose "an edit brings it back" |
+| 3 | Minor: inside the sync-soon job, `changed()` (REPLACE) cancelled the job before its announce | **Accepted, fixed** | 8208555: `changed()` runs last. `ReminderRunnerTest.theSyncRoundACheckPlansDoesNotCancelItsOwnAnnounce`, red first |
+| 4 | Minor: a list reload racing a switch flip can briefly show the old switch | **Rejected (for now)** | The same race already existed between two `goReminders` reads; the reload after the save corrects it; it can't be forced in the JVM tests without a suspension point. A generation counter (as Home's) is the fix if it shows on a device |
+| 5 | Minor: FLAG_SECURE blocks screenshots and the copy didn't say so | **Accepted, fixed** | 5fe201b: the switch's note and the confirmation say it. `TabsControllerTest` asserts the confirmation, red first |
+| 6 | Low: day-chart labels ellipsize to "10…" or "…" at 360 dp and large font | **Accepted as a device check** | Needs the emulator walkthrough (refused here); TalkBack reads the chart's description |
+| 7 | Low: `RECEIVE_BOOT_COMPLETED` only came from WorkManager's manifest | **Accepted, fixed** | 9fcfaef: declared by the app. `BootRearmTest` checks the permission and the unexported receiver, red first |
+| — | Ruled out by the reviewer: the 3 s cut is real (`Http.kt` cancels the OkHttp call on cancellation); `changedFields` compares data classes; the boot receiver is not exported | — | — |
+
 **What ran for these fixes (this session, on the Predator):**
-- `./gradlew testDebugUnitTest lint assembleRelease --max-workers=2 --offline`: **BUILD SUCCESSFUL** at 68acac5:
-  **461 tests in 39 classes, 0 failures, 0 skipped**. Lint: 0 errors, the same 5 warnings as before (OldTargetApi,
-  DataExtractionRules, three UseKtx in SecretStore). `assembleRelease`: unsigned APK; nothing signed or uploaded.
+- `./gradlew testDebugUnitTest lint assembleRelease --rerun-tasks --max-workers=2 --offline`: **BUILD SUCCESSFUL**
+  at 5fe201b (final code): **464 tests in 39 classes, 0 failures, 0 skipped**. Lint: 0 errors, the same 5 warnings
+  as before (OldTargetApi, DataExtractionRules, three UseKtx in SecretStore). `assembleRelease`: unsigned APK;
+  nothing signed or uploaded. `testDebugUnitTest --rerun-tasks` passed once more on its own.
+- One unexplained `BUILD FAILED` (a filtered `testDebugUnitTest` run after e0adf17 printed no compile error and no
+  failed test); the same command passed straight after with no change, and the three later full runs from scratch
+  passed. Recorded as a one-off, not diagnosed.
 - **Not run, refused by this session's permissions (not worked around):** `../pipeline/bin/loop gate android`
   ("This command requires approval"), `zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk`
   (requires approval), `adb devices` (requires approval), so **no emulator walkthrough and no reminder fired with
