@@ -29,9 +29,14 @@ object AppLock {
         }
     }
 
-    /** On start, before the read: covered when the app would have to ask if the lock were on; locked stays locked. */
-    fun onStart(current: Gate, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
+    /**
+     * On start, before the read: [known] is the setting as last read or set in this process (null: not yet). Known
+     * off never covers (the screens stay, with their unsaved fields); otherwise covered when the app would have to ask
+     * if the lock were on. Locked stays locked.
+     */
+    fun onStart(current: Gate, known: Boolean?, deviceSecure: Boolean, unlockedAt: Long?, stoppedAt: Long?, now: Long): Gate = when {
         current == Gate.LOCKED -> Gate.LOCKED
+        known == false -> Gate.OPEN
         needsUnlock(true, deviceSecure, unlockedAt, stoppedAt, now) -> Gate.CHECKING
         else -> Gate.OPEN
     }

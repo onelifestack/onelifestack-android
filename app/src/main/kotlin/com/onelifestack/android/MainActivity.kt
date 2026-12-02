@@ -112,7 +112,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.onStart()
-        gate = AppLock.onStart(gate, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
+        // known off (read or set earlier in this process): never covered, so the screens keep their unsaved fields
+        gate = AppLock.onStart(gate, vm.appLockOn.value, deviceSecure(), vm.unlockedAt, vm.stoppedAt, SystemClock.elapsedRealtime())
         lifecycleScope.launch {
             // the Keystore: off the main thread. A failed read keeps it locked if the lock could be on (never opens it)
             val on = withContext(Dispatchers.IO) { runCatching { vm.appLock() }.getOrDefault(gate != AppLock.Gate.OPEN) }
