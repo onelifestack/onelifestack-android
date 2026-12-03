@@ -1,6 +1,22 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Time zone guess loses to a zone synced in later (feat/issue-4, 2026-12-03)
+Branched from `develop` (76fbbf5). As web onelifestack-app#776. Nothing pushed, signed or uploaded from here.
+- **Bug:** `SyncedReminders.zoneIfUnset` (onboarding's guess of this phone's zone) stamped a real, current HLC. Run
+  before the first sync round on an account where another device set a zone earlier, the guess's newer stamp won the
+  field merge everywhere and overwrote the account's zone.
+- **Fix:** `Own.settings(..., madeUp = true)` stamps the lowest HLC `0000000000000-0000-<deviceId>` (`Own.madeUpHlc`,
+  the stamp already used for made-up `app_meta`). `zoneIfUnset` uses it; Settings' "Use this phone's time zone"
+  (`AndroidTabsData`) keeps a real stamp. The guess still fills an empty account and is still sent.
+- **Tests first** (`SyncedRemindersTest`, failed before the fix: `expected Asia/Kolkata but was Europe/Berlin`, and
+  stamp `1764…` instead of `0000…`): a guess at a 2025 clock, then phone2's `1700000000000-0000-phone2` Asia/Kolkata
+  merged in → Asia/Kolkata; a guess on an empty account → set, queued with the lowest stamp.
+- **Similar pattern** (by hand; `loop similar` refused to the worker): the only other automatic settings/reminder write
+  is the onboarding starters (`put`), a choice the person made, so left real-stamped.
+- **Ran here:** `testDebugUnitTest` (all pass, 0 failures), `lintDebug` (pass). **Not run:** `loop gate` and `loop
+  similar` (refused to the worker), any emulator or phone run. CI `android.yml` is the gate.
+
 ## Reminder proof on the emulator (CI) + PR #21 review minors (feat/issue-1, 2026-12-02)
 Branched from `develop` (1aa7af5). One PR; the worker pushes and opens it. Nothing pushed, signed or uploaded from here.
 

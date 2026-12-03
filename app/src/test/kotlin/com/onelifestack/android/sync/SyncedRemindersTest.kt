@@ -80,6 +80,38 @@ class SyncedRemindersTest {
         assertEquals(JsonBool(false), db.fields(FieldTable.REMINDER, water.id)!!["deleted"]!!.v)
     }
 
+    /**
+     * Issue #4 (as web #776): the phone's zone guessed before the first sync round must not beat a zone another device
+     * set earlier. The guess carries the lowest stamp, so any real stamp wins whenever it arrives.
+     */
+    @Test fun aGuessedZoneLosesToAnOlderRealZoneSyncedInLater() {
+        val today = SyncedReminders({ db }, { me }, { 1_764_000_000_000L }) // a real clock, newer than phone2's stamp
+        today.zoneIfUnset("Europe/Berlin")
+        val h = "1700000000000-0000-phone2"
+        RecordMerge.apply(
+            db,
+            listOf(
+                com.onelifestack.android.contract.Change(
+                    "settings", Own.SETTINGS_ID, h,
+                    com.onelifestack.android.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), h)),
+                ),
+            ),
+        )
+        assertEquals("Asia/Kolkata", AccountSettings.read(db).timezone)
+    }
+
+    @Test fun aGuessedZoneStillFillsAnEmptyAccountAndIsSentWithTheLowestStamp() {
+        val today = SyncedReminders({ db }, { me }, { 1_764_000_000_000L })
+        today.zoneIfUnset("Europe/Berlin")
+        val s = AccountSettings.read(db)
+        assertEquals("Europe/Berlin", s.timezone)
+        assertEquals(true, s.timezoneSet)
+        val sent = db.outboxRows.values.single()
+        assertEquals("settings", sent.t)
+        assertEquals(Own.madeUpHlc(me), sent.hlc)
+        assertEquals(Own.madeUpHlc(me), db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)!!["timezone"]!!.h)
+    }
+
     @Test fun nothingChangedSendsNothing() {
         reminders.save(null, water)
         val queued = db.outboxRows.size

@@ -29,13 +29,18 @@ class SyncedReminders(
         changed()
     }
 
-    /** Needs this phone's device id (a settings change is stamped at once); without one, Settings offers it later. */
+    /**
+     * Needs this phone's device id (a settings change is stamped at once); without one, Settings offers it later.
+     * The guess may run before the first sync round brings in a zone another device set: it carries the lowest stamp
+     * (as the web's `zoneIfUnset`, #776), so that real zone wins whenever it arrives. Settings' "Use this phone's time
+     * zone" is the person's choice and keeps a real stamp.
+     */
     override fun zoneIfUnset(zone: String) {
         val me = self() ?: return
         val d = db()
         val wrote = d.tx {
             if (AccountSettings.read(d).timezoneSet) return@tx false
-            Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now())
+            Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now(), madeUp = true)
             true
         }
         if (wrote) changed()
