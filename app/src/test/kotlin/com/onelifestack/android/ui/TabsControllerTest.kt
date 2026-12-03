@@ -266,6 +266,20 @@ class TabsControllerTest {
         assertEquals(null, data.saves.last().first) // a new one: every field
     }
 
+    /** app#775 mirror: an old set-times reminder with narrow hours, opened and saved, sends exactly from/until. */
+    @Test fun savingAnOldSetTimesReminderWidensItsHours() = runTest(UnconfinedTestDispatcher()) {
+        val t = tabs(backgroundScope)
+        val old = Reminder("r1", "Pill", "", "💊", Reminder.Trigger.Clock(null, listOf("21:50")), List(7) { true }, "09:00", "18:00", null, true, true)
+        data.reminders[old.id] = old
+        t.edit(old)
+        val s = screen as Screen.EditReminder
+        t.saveReminder(s, s.form)
+        val (before, after) = data.saves.last()
+        assertEquals(old, before)
+        assertEquals(setOf("from", "until"), com.onelifestack.android.sync.SyncedReminders.changedFields(before, after).keys)
+        assertEquals("00:00" to "00:00", after.from to after.until)
+    }
+
     /** PR #21 review, minor 3: as the web, the editor says the reminder went instead of "Saved.". */
     @Test fun savingAReminderAnotherDeviceDeletedSaysSo() = runTest(UnconfinedTestDispatcher()) {
         val t = tabs(backgroundScope)

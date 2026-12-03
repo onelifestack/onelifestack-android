@@ -7,7 +7,10 @@ import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
 import com.onelifestack.android.sync.AccountSettings
+import com.onelifestack.android.contract.JsonString
+import com.onelifestack.android.contract.JsonValue
 import com.onelifestack.android.sync.AppRec
+import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.sync.DeviceRec
 import com.onelifestack.android.sync.EventRec
 import com.onelifestack.android.sync.UsageHourRec
@@ -46,6 +49,41 @@ class TabModelsTest {
         assertEquals(water, ReminderForm.of(water).toReminder(water.id)) // opening and saving changes nothing
         val walk = Starters.ALL.first { it.id == "starter-walk" }
         assertEquals(walk, ReminderForm.of(walk).toReminder(walk.id))
+    }
+
+    // ---- app#775 mirror: set times are their own hours (From/Until hidden, saved all day) ----
+
+    @Test fun setTimesOutsideTheDefaultHoursSaveAllDay() {
+        val f = ReminderForm(title = "Night pill", every = null, at = listOf("21:50")) // new: From/Until 09:00–18:00
+        assertEquals(emptyMap<String, String>(), f.validate())
+        val body = SyncedReminders.changedFields(null, f.toReminder("r1"))
+        assertEquals(JsonString("00:00"), body["from"])
+        assertEquals(JsonString("00:00"), body["until"])
+    }
+
+    @Test fun hiddenFromAndUntilAreNotChecked() {
+        val f = ReminderForm(title = "t", every = null, at = listOf("21:50"), from = "", until = "9")
+        assertEquals(emptyMap<String, String>(), f.validate())
+        assertEquals("Use a time like 09:00", ReminderForm(title = "t", every = 60, from = "").validate()["from"])
+        assertEquals("Use a time like 09:00", ReminderForm(title = "t", screen = true, from = "").validate()["from"])
+    }
+
+    @Test fun anOldSetTimesReminderWithNarrowHoursIsWidenedOnSave() {
+        val old = Reminder("r1", "Pill", "", "💊", Reminder.Trigger.Clock(null, listOf("21:50")), List(7) { true }, "09:00", "18:00", null, true, true)
+        val start = ReminderForm.of(old)
+        assertEquals(old, start.saved(old.id)) // the diff runs against the saved values, not the all-day form
+        val sent = SyncedReminders.changedFields(start.saved(old.id), start.toReminder(old.id))
+        assertEquals(mapOf("from" to JsonString("00:00"), "until" to JsonString("00:00")), sent)
+    }
+
+    @Test fun everyNMinutesAndScreenUseKeepTheirHours() {
+        val r = ReminderForm(title = "Water", every = 60, from = "09:00", until = "18:00").toReminder("r1")
+        assertEquals("09:00" to "18:00", r.from to r.until)
+        val s = ReminderForm(title = "Stretch", screen = true, every = null, from = "10:00", until = "17:00").toReminder("r2")
+        assertEquals("10:00" to "17:00", s.from to s.until)
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        val f = ReminderForm.of(water)
+        assertEquals(emptyMap<String, JsonValue>(), SyncedReminders.changedFields(f.saved(water.id), f.toReminder(water.id)))
     }
 
     @Test fun devicesWithoutAnUntickedOneAndAllTickedIsEveryDevice() {
