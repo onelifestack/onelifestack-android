@@ -280,6 +280,18 @@ class TabsControllerTest {
         assertEquals("00:00" to "00:00", after.from to after.until)
     }
 
+    /** Review minor 1: every 60 min with 10:00–17:00 switched to set times in one edit sends trigger, from and until. */
+    @Test fun switchingToSetTimesSendsTheTriggerAndAllDayHours() = runTest(UnconfinedTestDispatcher()) {
+        val t = tabs(backgroundScope)
+        val old = Reminder("r2", "Water", "", "💧", Reminder.Trigger.Clock(60, emptyList()), List(7) { true }, "10:00", "17:00", null, true, true)
+        data.reminders[old.id] = old
+        t.edit(old)
+        val s = screen as Screen.EditReminder
+        t.saveReminder(s, s.form.copy(every = null, at = listOf("21:50")))
+        val (before, after) = data.saves.last()
+        assertEquals(setOf("trigger", "from", "until"), com.onelifestack.android.sync.SyncedReminders.changedFields(before, after).keys)
+    }
+
     /** PR #21 review, minor 3: as the web, the editor says the reminder went instead of "Saved.". */
     @Test fun savingAReminderAnotherDeviceDeletedSaysSo() = runTest(UnconfinedTestDispatcher()) {
         val t = tabs(backgroundScope)
