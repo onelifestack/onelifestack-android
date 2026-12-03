@@ -112,6 +112,36 @@ class SyncedRemindersTest {
         assertEquals(Own.madeUpHlc(me), db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)!!["timezone"]!!.h)
     }
 
+    /** Issue #4 review, finding 1: a stored zone this phone can't read is still a real value the guess must not replace. */
+    @Test fun aGuessNeverReplacesAStoredZoneEvenOneThisPhoneCantRead() {
+        val h = "1700000000000-0000-phone2"
+        db.putFields(FieldTable.SETTINGS, Own.SETTINGS_ID, mapOf("timezone" to Field(JsonString("Not/AZone"), h)))
+        val today = SyncedReminders({ db }, { me }, { 1_764_000_000_000L })
+        today.zoneIfUnset("Europe/Berlin")
+        assertEquals(Field(JsonString("Not/AZone"), h), db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)!!["timezone"])
+        assertEquals(0, db.outboxRows.size)
+    }
+
+    /** Issue #4 review, finding 4: the person's own choice after a guess keeps a real stamp and beats an older real one. */
+    @Test fun aChosenZoneAfterAGuessIsRealStamped() {
+        val at = 1_764_000_000_000L
+        SyncedReminders({ db }, { me }, { at }).zoneIfUnset("Europe/Berlin")
+        db.tx { Own.settings(db, me, mapOf("timezone" to JsonString("Asia/Tokyo")), at + 60_000) }
+        val stored = db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)!!["timezone"]!!
+        assertEquals(false, stored.h.startsWith("0000000000000-"))
+        val old = "1700000000000-0000-phone2"
+        RecordMerge.apply(
+            db,
+            listOf(
+                com.onelifestack.android.contract.Change(
+                    "settings", Own.SETTINGS_ID, old,
+                    com.onelifestack.android.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), old)),
+                ),
+            ),
+        )
+        assertEquals("Asia/Tokyo", AccountSettings.read(db).timezone)
+    }
+
     @Test fun nothingChangedSendsNothing() {
         reminders.save(null, water)
         val queued = db.outboxRows.size

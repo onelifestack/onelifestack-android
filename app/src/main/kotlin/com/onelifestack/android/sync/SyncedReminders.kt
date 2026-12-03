@@ -39,7 +39,7 @@ class SyncedReminders(
         val me = self() ?: return
         val d = db()
         val wrote = d.tx {
-            if (AccountSettings.read(d).timezoneSet) return@tx false
+            if (d.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.containsKey("timezone") == true) return@tx false
             Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now(), madeUp = true)
             true
         }

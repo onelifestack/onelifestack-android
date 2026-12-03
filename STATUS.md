@@ -14,8 +14,15 @@ Branched from `develop` (76fbbf5). As web onelifestack-app#776. Nothing pushed, 
   merged in → Asia/Kolkata; a guess on an empty account → set, queued with the lowest stamp.
 - **Similar pattern** (by hand; `loop similar` refused to the worker): the only other automatic settings/reminder write
   is the onboarding starters (`put`), a choice the person made, so left real-stamped.
-- **Ran here:** `testDebugUnitTest` (all pass, 0 failures), `lintDebug` (pass). **Not run:** `loop gate` and `loop
-  similar` (refused to the worker), any emulator or phone run. CI `android.yml` is the gate.
+- **Review** (android-reviewer on 76fbbf5..b0fbe39, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 A stored zone this phone can't read (`timezoneSet` false) was replaced by the guess on this phone only, phones then disagree | accepted | test first (failed), then a guess only fills an absent field (`Own.settings` `madeUp`, `zoneIfUnset` checks the stored field) |
+  | 2 Two guesses are settled by device id (both lowest stamp), not by time | rejected | same as the web's made-up stamp; not a regression |
+  | 3 A guess can't be turned into a choice when it equals the phone's zone; Settings no longer says "(not chosen yet)" | owner | UX, left for the owner (web wording not compared) |
+  | 4 "Settings keeps a real stamp" untested | accepted | `aChosenZoneAfterAGuessIsRealStamped` (via `Own.settings` as `AndroidTabsData` calls it) |
+- **Ran here:** `testDebugUnitTest` (all pass, 0 failures; SyncedRemindersTest 9/9), `lintDebug` (pass). **Not run:**
+  `loop gate` and `loop similar` (refused to the worker), any emulator or phone run. CI `android.yml` is the gate.
 
 ## Reminder proof on the emulator (CI) + PR #21 review minors (feat/issue-1, 2026-12-02)
 Branched from `develop` (1aa7af5). One PR; the worker pushes and opens it. Nothing pushed, signed or uploaded from here.

@@ -156,10 +156,11 @@ object Own {
      * only changed fields are stamped and queued. Needs this phone's device id (Settings is reached after joining).
      * [madeUp]: a guess, not the person's choice (the phone's zone when the account has none): stamped with the lowest
      * stamp [madeUpHlc], as the web's `zoneIfUnset` (#776), so a real value from any device wins whenever it arrives.
+     * A guess only fills a field with no stored value: one already there (even one this phone can't read) is kept.
      */
     fun settings(db: SyncDb, self: String, next: Map<String, JsonValue>, now: Long, madeUp: Boolean = false) {
         val cur = LinkedHashMap(db.fields(FieldTable.SETTINGS, SETTINGS_ID).orEmpty())
-        val changed = next.filter { (k, v) -> k in RecordMerge.SETTINGS_FIELDS && cur[k]?.v != v }
+        val changed = next.filter { (k, v) -> k in RecordMerge.SETTINGS_FIELDS && cur[k]?.v != v && !(madeUp && k in cur) }
         if (changed.isEmpty()) return
         val h = if (madeUp) madeUpHlc(self) else nextHlc(db, self, now)
         for ((k, v) in changed) cur[k] = Field(v, h)
