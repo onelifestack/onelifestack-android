@@ -452,12 +452,15 @@ internal fun EditReminderScreen(model: AppController, s: Screen.EditReminder) = 
                 s.errors["at"]?.let { Error(it) }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(f.from, { f = f.copy(from = it.take(5)) }, Modifier.weight(1f), label = { Text("From") }, singleLine = true, isError = "from" in s.errors)
-            OutlinedTextField(f.until, { f = f.copy(until = it.take(5)) }, Modifier.weight(1f), label = { Text("Until") }, singleLine = true, isError = "until" in s.errors)
+        // set times are their own hours (saved all day), so From/Until only show for the other triggers (app#775)
+        if (!f.setTimes) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(f.from, { f = f.copy(from = it.take(5)) }, Modifier.weight(1f), label = { Text("From") }, singleLine = true, isError = "from" in s.errors)
+                OutlinedTextField(f.until, { f = f.copy(until = it.take(5)) }, Modifier.weight(1f), label = { Text("Until") }, singleLine = true, isError = "until" in s.errors)
+            }
+            (s.errors["from"] ?: s.errors["until"])?.let { Error(it) }
+            Small("From the same time to the same time means all day.")
         }
-        (s.errors["from"] ?: s.errors["until"])?.let { Error(it) }
-        Small("From the same time to the same time means all day.")
         val names = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             names.forEachIndexed { k, day ->

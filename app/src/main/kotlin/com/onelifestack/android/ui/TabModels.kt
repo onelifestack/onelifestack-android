@@ -265,11 +265,17 @@ data class ReminderForm(
     val markDone: Boolean = true,
     val on: Boolean = true,
 ) {
+    /**
+     * "At set times": the times are their own hours (the web's fix for app#775). From/Until are hidden, not checked,
+     * and saved as all day, so a time outside the old 09:00–18:00 default still fires.
+     */
+    val setTimes get() = !screen && every == null
+
     fun validate(): Map<String, String> {
         val bad = LinkedHashMap<String, String>()
         if (title.isBlank()) bad["title"] = "Give it a title"
-        if (!AccountSettings.isTime(from)) bad["from"] = "Use a time like 09:00"
-        if (!AccountSettings.isTime(until)) bad["until"] = "Use a time like 18:00"
+        if (!setTimes && !AccountSettings.isTime(from)) bad["from"] = "Use a time like 09:00"
+        if (!setTimes && !AccountSettings.isTime(until)) bad["until"] = "Use a time like 18:00"
         if (!screen && every == null) {
             when {
                 at.isEmpty() -> bad["at"] = "Add at least one time"
@@ -282,7 +288,15 @@ data class ReminderForm(
         return bad
     }
 
-    fun toReminder(id: String) = Reminder(
+    /** What Save writes: set times are all day (`00:00`–`00:00`), whatever From/Until held. */
+    fun toReminder(id: String) = saved(id).let { if (setTimes) it.copy(from = ALL_DAY, until = ALL_DAY) else it }
+
+    /**
+     * The reminder exactly as this form holds it, From/Until included even when hidden. The editor diffs a save
+     * against `start.saved(id)` (the values on the account), so a set-times reminder saved with narrow hours sends
+     * `from`/`until` and is widened.
+     */
+    fun saved(id: String) = Reminder(
         id, title.trim(), message, icon,
         if (screen) Reminder.Trigger.Screen(after, pause) else Reminder.Trigger.Clock(every, if (every == null) at else emptyList()),
         days, from, until, devices, markDone, on,
@@ -296,6 +310,8 @@ data class ReminderForm(
     }
 
     companion object {
+        /** From the same time to the same time: all day. */
+        const val ALL_DAY = "00:00"
         val ICONS = listOf("🔔", "💧", "🧘", "🚶", "👀", "🍎", "💊", "📖", "🌿", "😴")
         val AFTER = listOf(20, 30, 50, 60, 90)
         val PAUSE = listOf(3, 5, 10)

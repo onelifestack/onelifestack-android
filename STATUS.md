@@ -1,6 +1,33 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Reminder editor: set times aren't cut by active hours (mirror of app#775, feat/issue-3, 2026-12-03)
+Branched from `develop` (76fbbf5). Found in the real-device E2E on 2026-12-03: a new reminder's hours default to
+09:00–18:00, so "At set times" at 21:50 saved without a warning and never fired ("Nothing more today").
+
+**Fix (as the web's app#776):** "At set times" hides From/Until, doesn't check them, and saves `from = until = "00:00"`
+(all day) (`ReminderForm.setTimes`, `toReminder`). The editor's save is diffed against `ReminderForm.saved(id)` (the
+values on the account, not the all-day form), so an old set-times reminder with narrow hours, opened and saved, sends
+exactly `from`/`until` and is widened; still changed fields only. Every N minutes and screen use keep their hours. No
+engine change (`Schedule.inActive` already treats from == until as all day).
+
+Tests first (failed to compile without `saved`, then pass): `TabModelsTest` set times 21:50 → body `00:00`/`00:00`;
+hidden fields unchecked; an old 09:00–18:00 set-times reminder sends exactly `from`/`until`; every 60 / screen use keep
+their hours. `TabsControllerTest`: the editor's save of that old reminder; switching every-60 10:00–17:00 to set times
+sends `trigger`, `from`, `until` (review minor 1).
+
+| Where | What | Result |
+|---|---|---|
+| Owner's PC (worker) | `./gradlew testDebugUnitTest lint --max-workers=2` | `BUILD SUCCESSFUL in 42s`, 0 failures (TabsControllerTest 13 run, 0 skipped) |
+| Owner's PC (worker) | `loop gate`, emulator, phone, Compose screen at 360 dp / large font / dark | **not run** |
+| CI (`android.yml`) on the PR | build + emulator jobs | **pending** (if the `pull_request` run doesn't start: `gh workflow run android.yml --ref feat/issue-3`) |
+
+Review (`android-reviewer`, diff only): no bugs. Minor 1 (switch-to-set-times test) **accepted**, added. Minor 3 (a
+reminder saved as set times then switched to Every N reopens at 00:00–00:00, all day, visible with its hint)
+**rejected**: the fields and hint show it, as the web. Minor 4 (`remember`, not `rememberSaveable`, for the form) is
+older than this diff. **For the owner (minor 2):** existing set-times reminders saved with narrow hours stay narrow
+(times outside still don't fire, the list still shows the hours) until each is opened and saved; no migration was asked.
+
 ## Reminder proof on the emulator (CI) + PR #21 review minors (feat/issue-1, 2026-12-02)
 Branched from `develop` (1aa7af5). One PR; the worker pushes and opens it. Nothing pushed, signed or uploaded from here.
 
