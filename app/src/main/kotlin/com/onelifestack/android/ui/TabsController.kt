@@ -140,7 +140,8 @@ class TabsController(
             val w = TimeModel.window(date, tz)
             val rows = data.usage(w.start, w.end)
             val devices = statuses(views(), rows.devices, data.selfId(), now)
-            val week = Insights.appWeek(rows.hourList, rows.sessions, row.appId, date, tz, devices, now)
+            // every id with the row's name: the desktop's programs of one product, the phone's id and the PC's
+            val week = Insights.appWeek(rows.hourList, rows.sessions, Insights.sameApp(row.appId, rows.appMap), date, tz, devices, now)
             if ((current() as? Screen.AppDetail)?.appId == row.appId) show(d.copy(week = week))
         }
     }

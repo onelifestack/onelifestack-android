@@ -22,4 +22,20 @@ class OwnTest {
         assertEquals("0000000000000-0000-$a", r.hlc)
         assertEquals("0000000000000-0000-$a", db.outboxRows.values.last().hlc)
     }
+
+    /** One app, one row (web fix/st-small-three): a category picked for it goes to every id with the same name. */
+    @Test fun aPickedCategoryGoesToEveryIdOfTheSameApp() {
+        val db = MemoryLocalStore()
+        db.putApp(AppRec("ols.exe", "OneLifeStack", "Other", null))
+        db.putApp(AppRec("ols-setup.exe", " onelifestack ", "Other", null))
+        db.putApp(AppRec("com.onelifestack.app", "OneLifeStack", "Other", null))
+        db.putApp(AppRec("yt", "YouTube", "Video", null))
+        db.tx { Own.setCategory(db, a, "ols.exe", "Work", 1_000) }
+        assertEquals(mapOf("com.onelifestack.app" to "Work", "ols-setup.exe" to "Work", "ols.exe" to "Work", "yt" to "Video"), db.allApps().associate { it.appId to it.category })
+        assertEquals(" onelifestack ", db.app("ols-setup.exe")!!.name) // each keeps its own name
+        assertEquals(setOf("ols.exe", "ols-setup.exe", "com.onelifestack.app"), db.outboxRows.values.map { it.id }.toSet())
+        // an app this phone has no record of: just that id
+        db.tx { Own.setCategory(db, a, "new.app", "Games", 2_000) }
+        assertEquals("Games", db.app("new.app")!!.category)
+    }
 }

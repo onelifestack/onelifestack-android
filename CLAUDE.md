@@ -9,6 +9,8 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+feat/issue-7 (from develop): Screen time lists one row per app name (`Insights.appKey`/`sameApp`, web
+fix/st-small-three); the app's page and a category change cover every id of the app. JVM-tested; CI is the gate.
 feat/issue-4 (from develop): the onboarding zone guess (`zoneIfUnset`) now carries the lowest HLC, so a real zone
 synced in later wins (as web #776); JVM-tested, CI is the gate. Earlier:
 feat/issue-1 (from develop): `ReminderProofTest` (androidTest: a reminder fires, Done/Skip through the real receiver write synced reminder_events; fired elsewhere posts nothing) runs only on CI's emulator job, never locally (adb/emulator refused to the worker); plus the PR #21 review minors (parallel announces, App lock held gate across a recreate, "deleted on another device" on save). Local: unit tests, lint, assembleRelease pass. Still never run here: `loop gate` (refused), zipalign, any emulator or phone run; phase 5's screens are JVM-tested only. Next: read the PR's CI emulator report (ReminderProofTest 5 run, 0 skipped); owner items (debug SERVER_URL hostname in the public repo) in STATUS.md. Resume from STATUS.md.

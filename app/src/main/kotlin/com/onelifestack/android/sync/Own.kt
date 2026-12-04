@@ -7,6 +7,7 @@ import com.onelifestack.android.contract.JsonNumber
 import com.onelifestack.android.contract.JsonObject
 import com.onelifestack.android.contract.JsonString
 import com.onelifestack.android.contract.JsonValue
+import com.onelifestack.android.insights.Insights
 import com.onelifestack.android.usage.Categories
 
 /**
@@ -104,12 +105,18 @@ object Own {
         db.queue(appChange(r, r.hlc!!))
     }
 
-    /** The person picked a category: a real change, freshly stamped (it beats every made-up one). */
+    /**
+     * The person picked a category: a real change, freshly stamped (it beats every made-up one). It goes to every id
+     * of the same app ([Insights.sameApp], web fix/st-small-three), each keeping its own name.
+     */
     fun setCategory(db: SyncDb, self: String, appId: String, category: String, now: Long) {
         require(category in Categories.ALL) { "unknown category" }
-        val r = AppRec(appId, db.app(appId)?.name ?: appId, category, nextHlc(db, self, now))
-        db.putApp(r)
-        db.queue(appChange(r, r.hlc!!))
+        val apps = db.allApps().associateBy { it.appId }
+        for (id in Insights.sameApp(appId, apps)) {
+            val r = AppRec(id, apps[id]?.name ?: id, category, nextHlc(db, self, now))
+            db.putApp(r)
+            db.queue(appChange(r, r.hlc!!))
+        }
     }
 
     /**

@@ -162,6 +162,96 @@ class InsightsTest {
         assertNull(Insights.appWeek(emptyList(), emptyList(), "yt", "2026-03-10", "UTC").peak)
     }
 
+    // ---- one row per app name (web insights.test.ts "one row per app name", onelifestack-app fix/st-small-three) ----
+
+    // the desktop records one product's programs apart, and the phone has its own id for the same app
+    private val ols = listOf(
+        AppRec("ols.exe", "OneLifeStack", "Work", null),
+        AppRec("ols-setup.exe", " onelifestack ", "Other", null),
+        AppRec("com.onelifestack.app", "OneLifeStack", "Work", null),
+        AppRec("yt", "YouTube", "Video", null),
+        AppRec("blank", "  ", "Other", null),
+    ).associateBy { it.appId }
+
+    @Test fun appKeyIsTheTrimmedLowercasedNameOrTheId() {
+        assertEquals("onelifestack", Insights.appKey("ols-setup.exe", ols["ols-setup.exe"]))
+        assertEquals("no.meta", Insights.appKey("no.meta", null))
+        assertEquals("blank", Insights.appKey("blank", ols["blank"]))
+        assertEquals(setOf("ols.exe", "ols-setup.exe", "com.onelifestack.app"), Insights.sameApp("ols.exe", ols))
+        assertEquals(setOf("yt"), Insights.sameApp("yt", ols))
+        assertEquals(setOf("no.meta"), Insights.sameApp("no.meta", ols))
+    }
+
+    @Test fun oneRowPerAppNameSummingEveryIdAndDevice() {
+        val day = Ranges.dayRange("2026-03-10", "UTC")
+        val hours = listOf(
+            hr("pc", "ols.exe", "2026-03-10T09:00:00Z", 30.0),
+            hr("pc", "ols-setup.exe", "2026-03-10T10:00:00Z", 5.0),
+            hr("pixel", "com.onelifestack.app", "2026-03-10T11:00:00Z", 20.0),
+            hr("pixel", "yt", "2026-03-10T12:00:00Z", 40.0),
+            hr("pixel", "no.meta", "2026-03-10T12:00:00Z", 10.0),
+            // the days before: the trend sums the same ids
+            hr("pc", "ols-setup.exe", "2026-03-09T09:00:00Z", 35.0),
+            hr("pixel", "com.onelifestack.app", "2026-03-08T09:00:00Z", 35.0),
+        )
+        val rows = Insights.appRows(hours, ols, day, Filter(), Insights.Prev.AVG7, "UTC")
+        assertEquals(listOf("ols.exe", "yt", "no.meta"), rows.map { it.appId }) // the id with the most minutes
+        val o = rows[0]
+        assertEquals(55.0, o.minutes, 0.0)
+        assertEquals("OneLifeStack", o.name)
+        assertEquals("Work", o.category)
+        assertEquals(listOf("pc", "pixel"), o.devices)
+        assertEquals(55.0 - 70.0 / 7, o.trend, 1e-9)
+        assertEquals("no.meta", rows[2].name)
+    }
+
+    @Test fun aTieGoesToTheSmallestId() {
+        val day = Ranges.dayRange("2026-03-10", "UTC")
+        val hours = listOf(hr("pc", "ols.exe", "2026-03-10T09:00:00Z", 20.0), hr("pixel", "com.onelifestack.app", "2026-03-10T11:00:00Z", 20.0))
+        val rows = Insights.appRows(hours, ols, day, Filter(), Insights.Prev.AVG7, "UTC")
+        assertEquals(listOf("com.onelifestack.app"), rows.map { it.appId })
+        assertEquals(40.0, rows[0].minutes, 0.0)
+    }
+
+    @Test fun theDeviceAndCategoryFiltersApplyPerHourBeforeGrouping() {
+        val day = Ranges.dayRange("2026-03-10", "UTC")
+        val hours = listOf(
+            hr("pc", "ols.exe", "2026-03-10T09:00:00Z", 30.0),
+            hr("pc", "ols-setup.exe", "2026-03-10T10:00:00Z", 45.0),
+            hr("pixel", "com.onelifestack.app", "2026-03-10T11:00:00Z", 20.0),
+        )
+        val phone = Insights.appRows(hours, ols, day, Filter(device = "pixel"), Insights.Prev.AVG7, "UTC")
+        assertEquals(listOf("com.onelifestack.app"), phone.map { it.appId })
+        assertEquals(20.0, phone[0].minutes, 0.0)
+        assertEquals(listOf("pixel"), phone[0].devices)
+        // the setup's hour is "Other": left out before grouping, so it neither adds minutes nor becomes the row's id
+        val work = Insights.appRows(hours, ols, day, Filter(category = "Work"), Insights.Prev.AVG7, "UTC")
+        assertEquals(listOf("ols.exe"), work.map { it.appId })
+        assertEquals(50.0, work[0].minutes, 0.0)
+        assertEquals("ols-setup.exe", Insights.appRows(hours, ols, day, Filter(), Insights.Prev.AVG7, "UTC")[0].appId)
+    }
+
+    @Test fun theAppsPageCoversEveryIdOfTheSameName() {
+        val ids = Insights.sameApp("ols.exe", ols)
+        val hours = listOf(
+            hr("pc", "ols.exe", "2026-03-09T22:00:00Z", 30.0),
+            hr("pixel", "com.onelifestack.app", "2026-03-10T09:00:00Z", 20.0),
+            hr("pixel", "yt", "2026-03-10T10:00:00Z", 50.0),
+            hr("pc", "ols-setup.exe", "2026-03-02T09:00:00Z", 10.0),
+        )
+        val sessions = listOf(
+            SessionRec("a", "pc", "ols.exe", utc("2026-03-09T22:00:00Z"), utc("2026-03-09T22:30:00Z"), null),
+            SessionRec("b", "pixel", "com.onelifestack.app", utc("2026-03-10T22:30:00Z"), utc("2026-03-10T23:30:00Z"), null),
+            SessionRec("c", "pixel", "yt", utc("2026-03-11T08:00:00Z"), utc("2026-03-11T12:00:00Z"), null),
+        )
+        val w = Insights.appWeek(hours, sessions, ids, "2026-03-10", "UTC")
+        assertEquals(50.0, w.total, 0.0)
+        assertEquals(40.0, w.vsLastWeek, 0.0)
+        assertEquals(Insights.Peak("22:00", "23:30"), w.peak) // both ids' sessions, not YouTube's
+        assertEquals(listOf("pc"), w.bars[0].segments.map { it.deviceId })
+        assertEquals(listOf("pixel"), w.bars[1].segments.map { it.deviceId })
+    }
+
     @Test fun deviceStatusGivesEachOfTheFiveStates() {
         val now = utc("2026-03-10T12:00:00Z")
         fun meta(usageUntil: Long? = now - 10 * M, tracking: String = "ok") = DeviceRec("d", "D", "android", usageUntil, tracking, null, "h")
