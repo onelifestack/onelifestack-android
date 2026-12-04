@@ -1,6 +1,29 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Time zone guess loses to a zone synced in later (feat/issue-4, 2026-12-03)
+Branched from `develop` (76fbbf5). As web onelifestack-app#776. Nothing pushed, signed or uploaded from here.
+- **Bug:** `SyncedReminders.zoneIfUnset` (onboarding's guess of this phone's zone) stamped a real, current HLC. Run
+  before the first sync round on an account where another device set a zone earlier, the guess's newer stamp won the
+  field merge everywhere and overwrote the account's zone.
+- **Fix:** `Own.settings(..., madeUp = true)` stamps the lowest HLC `0000000000000-0000-<deviceId>` (`Own.madeUpHlc`,
+  the stamp already used for made-up `app_meta`). `zoneIfUnset` uses it; Settings' "Use this phone's time zone"
+  (`AndroidTabsData`) keeps a real stamp. The guess still fills an empty account and is still sent.
+- **Tests first** (`SyncedRemindersTest`, failed before the fix: `expected Asia/Kolkata but was Europe/Berlin`, and
+  stamp `1764…` instead of `0000…`): a guess at a 2025 clock, then phone2's `1700000000000-0000-phone2` Asia/Kolkata
+  merged in → Asia/Kolkata; a guess on an empty account → set, queued with the lowest stamp.
+- **Similar pattern** (by hand; `loop similar` refused to the worker): the only other automatic settings/reminder write
+  is the onboarding starters (`put`), a choice the person made, so left real-stamped.
+- **Review** (android-reviewer on 76fbbf5..b0fbe39, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 A stored zone this phone can't read (`timezoneSet` false) was replaced by the guess on this phone only, phones then disagree | accepted | test first (failed), then a guess only fills an absent field (`Own.settings` `madeUp`, `zoneIfUnset` checks the stored field) |
+  | 2 Two guesses are settled by device id (both lowest stamp), not by time | rejected | same as the web's made-up stamp; not a regression |
+  | 3 A guess can't be turned into a choice when it equals the phone's zone; Settings no longer says "(not chosen yet)" | owner | UX, left for the owner (web wording not compared) |
+  | 4 "Settings keeps a real stamp" untested | accepted | `aChosenZoneAfterAGuessIsRealStamped` (via `Own.settings` as `AndroidTabsData` calls it) |
+- **Ran here:** `testDebugUnitTest` (all pass, 0 failures; SyncedRemindersTest 9/9), `lintDebug` (pass). **Not run:**
+  `loop gate` and `loop similar` (refused to the worker), any emulator or phone run. CI `android.yml` is the gate.
+
 ## Reminder editor: set times aren't cut by active hours (mirror of app#775, feat/issue-3, 2026-12-03)
 Branched from `develop` (76fbbf5). Found in the real-device E2E on 2026-12-03: a new reminder's hours default to
 09:00–18:00, so "At set times" at 21:50 saved without a warning and never fired ("Nothing more today").
