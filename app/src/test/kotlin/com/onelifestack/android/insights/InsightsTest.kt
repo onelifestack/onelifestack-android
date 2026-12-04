@@ -162,7 +162,8 @@ class InsightsTest {
         assertNull(Insights.appWeek(emptyList(), emptyList(), "yt", "2026-03-10", "UTC").peak)
     }
 
-    // ---- one row per app name (web insights.test.ts "one row per app name", onelifestack-app fix/st-small-three) ----
+    // ---- one row per app name: the rules of onelifestack-app fix/st-small-three, as its insights.test.ts "one row per
+    // app name" is described in the issue (the web's source not compared here) ----
 
     // the desktop records one product's programs apart, and the phone has its own id for the same app
     private val ols = listOf(
@@ -250,6 +251,29 @@ class InsightsTest {
         assertEquals(Insights.Peak("22:00", "23:30"), w.peak) // both ids' sessions, not YouTube's
         assertEquals(listOf("pc"), w.bars[0].segments.map { it.deviceId })
         assertEquals(listOf("pixel"), w.bars[1].segments.map { it.deviceId })
+    }
+
+    /** Review 1: an id with hours but no app_meta (key: its id) still belongs to the page of the row it is summed in. */
+    @Test fun theRowsPageFindsAnIdWithNoMetaUnderTheSameKey() {
+        val apps = mapOf("bar" to AppRec("bar", "Foo", "Work", null))
+        val hours = listOf(hr("pc", "foo", "2026-03-10T09:00:00Z", 10.0), hr("pixel", "bar", "2026-03-10T10:00:00Z", 20.0))
+        val row = Insights.appRows(hours, apps, Ranges.dayRange("2026-03-10", "UTC"), Filter(), Insights.Prev.AVG7, "UTC").single()
+        assertEquals("bar", row.appId)
+        val ids = Insights.sameApp(row.appId, apps, hours.map { it.appId })
+        assertEquals(setOf("bar", "foo"), ids)
+        assertEquals(row.minutes, Insights.appWeek(hours, emptyList(), ids, "2026-03-10", "UTC").total, 0.0)
+    }
+
+    /** The week view's trend (against last week) sums every id of the app too. */
+    @Test fun theLastWeekTrendSumsEveryIdOfTheApp() {
+        val week = Ranges.weekRange("2026-03-10", "UTC")
+        val hours = listOf(
+            hr("pc", "ols.exe", "2026-03-10T09:00:00Z", 30.0),
+            hr("pc", "ols-setup.exe", "2026-03-03T09:00:00Z", 5.0),
+            hr("pixel", "com.onelifestack.app", "2026-03-04T09:00:00Z", 10.0),
+        )
+        val rows = Insights.appRows(hours, ols, week, Filter(), Insights.Prev.LAST_WEEK, "UTC")
+        assertEquals(15.0, rows.single().trend, 0.0)
     }
 
     @Test fun deviceStatusGivesEachOfTheFiveStates() {

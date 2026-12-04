@@ -221,7 +221,7 @@ class TabsControllerTest {
         assertEquals(setOf("lap", "me"), d.week!!.bars.flatMap { b -> b.segments.map { it.deviceId } }.toSet())
     }
 
-    @Test fun exportWritesEveryRowAndNoSecrets()= runTest(UnconfinedTestDispatcher()) {
+    @Test fun exportWritesEveryRowAndNoSecrets() = runTest(UnconfinedTestDispatcher()) {
         val t = tabs(backgroundScope)
         t.goSettings()
         var written = ""

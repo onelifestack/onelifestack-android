@@ -141,7 +141,8 @@ class TabsController(
             val rows = data.usage(w.start, w.end)
             val devices = statuses(views(), rows.devices, data.selfId(), now)
             // every id with the row's name: the desktop's programs of one product, the phone's id and the PC's
-            val week = Insights.appWeek(rows.hourList, rows.sessions, Insights.sameApp(row.appId, rows.appMap), date, tz, devices, now)
+            val ids = Insights.sameApp(row.appId, rows.appMap, rows.hours.map { it.appId } + rows.sessions.map { it.appId })
+            val week = Insights.appWeek(rows.hourList, rows.sessions, ids, date, tz, devices, now)
             if ((current() as? Screen.AppDetail)?.appId == row.appId) show(d.copy(week = week))
         }
     }

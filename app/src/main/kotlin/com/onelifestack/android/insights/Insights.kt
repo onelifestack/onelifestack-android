@@ -93,10 +93,13 @@ object Insights {
      */
     fun appKey(appId: String, meta: AppRec?): String = meta?.name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: appId
 
-    /** Every id of the app [appId] belongs to (itself included): what the app's page covers. */
-    fun sameApp(appId: String, apps: Map<String, AppRec>): Set<String> {
+    /**
+     * Every id of the app [appId] belongs to (itself included): what the app's page covers. [seen] are the ids of the
+     * hours and sessions read: one with no `app_meta` (its key is its id) is found there, not in [apps].
+     */
+    fun sameApp(appId: String, apps: Map<String, AppRec>, seen: Iterable<String> = emptyList()): Set<String> {
         val key = appKey(appId, apps[appId])
-        return sortedSetOf(appId).apply { apps.forEach { (id, m) -> if (appKey(id, m) == key) add(id) } }
+        return sortedSetOf(appId).apply { (apps.keys + seen).forEach { id -> if (appKey(id, apps[id]) == key) add(id) } }
     }
 
     private fun matcher(apps: Map<String, AppRec>, filter: Filter, appIds: Set<String>? = null): (Hour) -> Boolean = { h ->

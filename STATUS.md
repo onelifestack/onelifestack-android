@@ -17,8 +17,17 @@ compared with the web's source: the vendored copy isn't in this worktree, so thi
 - Device chips' names: no Android change (device_meta's name follows the account's, web side).
 - **Tests first:** `InsightsTest` (appKey/sameApp, one row per name, tie, filters before grouping, the app's page),
   `OwnTest.aPickedCategoryGoesToEveryIdOfTheSameApp`, `TabsControllerTest.oneAppOnThePhoneAndThePcIsOneRowAndOnePage`.
-- **Ran here:** `testDebugUnitTest` (all pass, 0 failures), `lintDebug` (pass, 6 warnings that were already there),
-  `assembleRelease` (pass). **Not run:** `loop gate` (refused to the worker), any emulator or phone run.
+- **Review** (android-reviewer on b6c11c1..17a0f26, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 An id with hours but no `app_meta` (key: its id) is summed in a row whose id is another, but the page (`sameApp` over `app_meta` only) missed it | accepted | test first, then `sameApp(…, seen)` also takes the ids of the hours and sessions read |
+  | 1b An id with no meta keeps its case, names are lowercased | rejected | the issue's rule ("no name: its id") |
+  | 2 A category pick re-stamps every sibling's record with this phone's copy of its name (whole-record LWW), and apps that only share a common name ("Settings", "Camera") share a category | owner | the issue's rule; no Android screen picks a category yet. Same as the web's if the web writes whole `app_meta` records (not compared) |
+  | 3 Under the Time screen's category filter, the row's minutes can be less than the page's (the page ignores the filters) | owner | the issue's rule (page covers every id); the page ignored the device filter before too |
+  | Tests: grouped LAST_WEEK trend; distinct increasing stamps; unverified web-test citation; a lost space | accepted | added / reworded / fixed |
+- **Ran here:** `testDebugUnitTest` (all pass, 0 failures; InsightsTest 23/23, OwnTest 2/2, TabsControllerTest 14/14),
+  `lintDebug` (pass, 6 warnings that were already there, none in these files), `assembleRelease` (pass).
+  **Not run:** `loop gate` (refused to the worker), any emulator or phone run.
 
 ## Time zone guess loses to a zone synced in later (feat/issue-4, 2026-12-03)
 Branched from `develop` (76fbbf5). As web onelifestack-app#776. Nothing pushed, signed or uploaded from here.

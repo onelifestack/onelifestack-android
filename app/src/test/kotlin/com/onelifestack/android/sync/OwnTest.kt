@@ -34,6 +34,8 @@ class OwnTest {
         assertEquals(mapOf("com.onelifestack.app" to "Work", "ols-setup.exe" to "Work", "ols.exe" to "Work", "yt" to "Video"), db.allApps().associate { it.appId to it.category })
         assertEquals(" onelifestack ", db.app("ols-setup.exe")!!.name) // each keeps its own name
         assertEquals(setOf("ols.exe", "ols-setup.exe", "com.onelifestack.app"), db.outboxRows.values.map { it.id }.toSet())
+        val stamps = db.outboxRows.values.map { it.hlc }
+        assertEquals(stamps.sorted().distinct(), stamps) // each its own, increasing
         // an app this phone has no record of: just that id
         db.tx { Own.setCategory(db, a, "new.app", "Games", 2_000) }
         assertEquals("Games", db.app("new.app")!!.category)
