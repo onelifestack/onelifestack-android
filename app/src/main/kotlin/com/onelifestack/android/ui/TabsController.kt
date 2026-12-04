@@ -196,7 +196,8 @@ class TabsController(
         show(s.copy(form = form, errors = emptyMap(), busy = true))
         io({ show(s.copy(form = form, busy = false, error = "That didn't save. Try again.")) }) {
             val id = s.id ?: data.newId()
-            val saved = data.saveReminder(s.start?.toReminder(id), form.toReminder(id))
+            // diffed against the saved values (not the normalised form), so hidden narrow hours are widened
+            val saved = data.saveReminder(s.start?.saved(id), form.toReminder(id))
             goReminders(if (saved) "Saved." else DELETED_ELSEWHERE)
         }
     }
