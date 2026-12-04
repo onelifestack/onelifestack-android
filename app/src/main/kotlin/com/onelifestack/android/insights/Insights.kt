@@ -87,10 +87,25 @@ object Insights {
 
     fun categoryOf(appId: String, meta: AppRec?): String = meta?.category ?: Categories.of(appId)
 
-    private fun matcher(apps: Map<String, AppRec>, filter: Filter, appId: String? = null): (Hour) -> Boolean = { h ->
+    /**
+     * Which app an id belongs to: its name, trimmed and lowercased; no name, its id (web fix/st-small-three). The
+     * desktop records one product's programs apart, and the phone and the PC have two ids for the same app.
+     */
+    fun appKey(appId: String, meta: AppRec?): String = meta?.name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: appId
+
+    /**
+     * Every id of the app [appId] belongs to (itself included): what the app's page covers. [seen] are the ids of the
+     * hours and sessions read: one with no `app_meta` (its key is its id) is found there, not in [apps].
+     */
+    fun sameApp(appId: String, apps: Map<String, AppRec>, seen: Iterable<String> = emptyList()): Set<String> {
+        val key = appKey(appId, apps[appId])
+        return sortedSetOf(appId).apply { (apps.keys + seen).forEach { id -> if (appKey(id, apps[id]) == key) add(id) } }
+    }
+
+    private fun matcher(apps: Map<String, AppRec>, filter: Filter, appIds: Set<String>? = null): (Hour) -> Boolean = { h ->
         (filter.device == null || h.deviceId == filter.device) &&
             (filter.category == null || categoryOf(h.appId, apps[h.appId]) == filter.category) &&
-            (appId == null || h.appId == appId)
+            (appIds == null || h.appId in appIds)
     }
 
     private fun sumByDevice(hours: List<Hour>, r: Range, keep: (Hour) -> Boolean): Map<String, Double> {
@@ -174,10 +189,10 @@ object Insights {
         return bars.subList(lo, hi + 1)
     }
 
-    fun weekBars(i: BarInput, appId: String? = null): List<Bar> {
+    fun weekBars(i: BarInput, appIds: Set<String>? = null): List<Bar> {
         val dates = Ranges.weekDates(i.date)
         val ranges = dates.map { Ranges.dayRange(it, i.tz) }
-        val keep = matcher(i.apps, i.filter, appId)
+        val keep = matcher(i.apps, i.filter, appIds)
         val shift = { idx: Int, k: Int -> Ranges.dayRange(Ranges.addDays(dates[idx], -k), i.tz) }
         return build(WEEK_LABELS, ranges, shift, i, keep)
     }
@@ -209,26 +224,39 @@ object Insights {
 
     enum class Prev { AVG7, LAST_WEEK }
 
-    /** Per-app minutes in [range], biggest first; trend against the 7 periods before or the same period last week. */
+    private class AppSum {
+        val byId = HashMap<String, Double>()
+        val devices = sortedSetOf<String>()
+        var minutes = 0.0
+    }
+
+    /**
+     * Per-app minutes in [range], biggest first; trend against the 7 periods before or the same period last week.
+     * One row per app name ([appKey]): it sums every id under the key, its id is the one with the most minutes (ties:
+     * the smallest id), its devices the union. The filters apply per hour record, before grouping.
+     */
     fun appRows(hours: List<Hour>, apps: Map<String, AppRec>, range: Range, filter: Filter, prev: Prev, tz: String): List<AppRow> {
         val keep = matcher(apps, filter)
         fun earlier(k: Int) = Range(Ranges.shiftLocalDays(range.start, k, tz), Ranges.shiftLocalDays(range.end, k, tz))
         val prevRanges = if (prev == Prev.LAST_WEEK) listOf(earlier(7)) else (1..7).map(::earlier)
-        val cur = LinkedHashMap<String, Pair<Double, MutableSet<String>>>()
+        val cur = LinkedHashMap<String, AppSum>()
         val before = HashMap<String, Double>()
         for (h in hours) {
             if (!keep(h)) continue
+            val key = appKey(h.appId, apps[h.appId])
             if (h.hourStart >= range.start && h.hourStart < range.end) {
-                val e = cur[h.appId] ?: (0.0 to sortedSetOf<String>())
-                e.second += h.deviceId
-                cur[h.appId] = (e.first + h.minutes) to e.second
+                val e = cur.getOrPut(key, ::AppSum)
+                e.minutes += h.minutes
+                e.byId[h.appId] = (e.byId[h.appId] ?: 0.0) + h.minutes
+                e.devices += h.deviceId
             } else if (prevRanges.any { h.hourStart >= it.start && h.hourStart < it.end }) {
-                before[h.appId] = (before[h.appId] ?: 0.0) + h.minutes
+                before[key] = (before[key] ?: 0.0) + h.minutes
             }
         }
         val div = if (prev == Prev.AVG7) 7 else 1
-        return cur.map { (appId, e) ->
-            AppRow(appId, apps[appId]?.name ?: appId, categoryOf(appId, apps[appId]), e.first, e.second.toList(), e.first - (before[appId] ?: 0.0) / div)
+        return cur.map { (key, e) ->
+            val appId = e.byId.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).first().key
+            AppRow(appId, apps[appId]?.name?.trim()?.ifEmpty { null } ?: appId, categoryOf(appId, apps[appId]), e.minutes, e.devices.toList(), e.minutes - (before[key] ?: 0.0) / div)
         }.sortedWith(compareByDescending<AppRow> { it.minutes }.thenBy { it.appId })
     }
 
@@ -261,10 +289,14 @@ object Insights {
 
     private fun hhmm(min: Int) = "%02d:%02d".format(min / 60, min % 60)
 
-    fun appWeek(hours: List<Hour>, sessions: List<SessionRec>, appId: String, date: String, tz: String, devices: List<DeviceStatus> = emptyList(), now: Long? = null): AppWeek {
+    fun appWeek(hours: List<Hour>, sessions: List<SessionRec>, appId: String, date: String, tz: String, devices: List<DeviceStatus> = emptyList(), now: Long? = null): AppWeek =
+        appWeek(hours, sessions, setOf(appId), date, tz, devices, now)
+
+    /** The app's week over every id of it ([sameApp]): its bars, its devices, its peak. */
+    fun appWeek(hours: List<Hour>, sessions: List<SessionRec>, appIds: Set<String>, date: String, tz: String, devices: List<DeviceStatus> = emptyList(), now: Long? = null): AppWeek {
         val week = Ranges.weekRange(date, tz)
         val input = BarInput(hours, emptyMap(), devices, date, tz, now ?: week.end)
-        val keep = matcher(input.apps, input.filter, appId)
+        val keep = matcher(input.apps, input.filter, appIds)
         fun sum(r: Range) = sumByDevice(hours, r, keep).values.sum()
         val total = sum(week)
         val lastWeek = sum(Ranges.weekRange(Ranges.addDays(date, -7), tz))
@@ -273,7 +305,7 @@ object Insights {
         val step = 30 * Ranges.MIN
         val zone = ZoneId.of(tz)
         for (s in sessions) {
-            if (s.appId != appId) continue
+            if (s.appId !in appIds) continue
             var t = maxOf(s.start, week.start)
             val end = minOf(s.end, week.end)
             while (t < end) {
@@ -294,7 +326,7 @@ object Insights {
                 peak = Peak(hhmm(i * 30), hhmm((i + 3) * 30))
             }
         }
-        return AppWeek(weekBars(input, appId), total, total - lastWeek, total / 7, peak)
+        return AppWeek(weekBars(input, appIds), total, total - lastWeek, total / 7, peak)
     }
 
     // ---- format ----

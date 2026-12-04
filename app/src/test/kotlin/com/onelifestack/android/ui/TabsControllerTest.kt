@@ -39,7 +39,8 @@ class TabsControllerTest {
         override fun now() = now
         override fun phoneZone() = "Asia/Kolkata"
         override fun selfId() = "me"
-        override fun usage(from: Long, to: Long) = UsageRows(hours = hours.filter { it.hourStart in from until to })
+        var apps = emptyList<com.onelifestack.android.sync.AppRec>()
+        override fun usage(from: Long, to: Long) = UsageRows(hours = hours.filter { it.hourStart in from until to }, apps = apps)
         override fun snapshot() = ReminderRunner.Snapshot(reminders.values.toList(), emptyList(), AccountSettings())
         override fun upcoming() = emptyMap<String, Long>()
         /** Each save as (what the screen started from, what it saves). */
@@ -196,6 +197,28 @@ class TabsControllerTest {
         val d = screen as Screen.AppDetail
         assertEquals("yt", d.appId)
         assertEquals(30.0, d.week!!.total, 0.0)
+    }
+
+    /** One row per app name (web fix/st-small-three): the phone's id and the PC's are one app, row and page. */
+    @Test fun oneAppOnThePhoneAndThePcIsOneRowAndOnePage() = runTest(UnconfinedTestDispatcher()) {
+        data.apps = listOf(
+            com.onelifestack.android.sync.AppRec("com.onelifestack.app", "OneLifeStack", "Work", "h"),
+            com.onelifestack.android.sync.AppRec("ols.exe", "OneLifeStack", "Work", "h"),
+        )
+        data.hours = listOf(
+            UsageHourRec("me", "com.onelifestack.app", now - 3_600_000, 600, "h"),
+            UsageHourRec("lap", "ols.exe", now - 7_200_000, 1200, "h"),
+        )
+        val t = tabs(backgroundScope)
+        t.goTime()
+        val s = screen as Screen.Time
+        val rows = s.view!!.apps
+        assertEquals(listOf("ols.exe"), rows.map { it.appId })
+        assertEquals(listOf("lap", "me"), rows[0].devices)
+        t.openApp(rows[0], s)
+        val d = screen as Screen.AppDetail
+        assertEquals(30.0, d.week!!.total, 0.0)
+        assertEquals(setOf("lap", "me"), d.week!!.bars.flatMap { b -> b.segments.map { it.deviceId } }.toSet())
     }
 
     @Test fun exportWritesEveryRowAndNoSecrets() = runTest(UnconfinedTestDispatcher()) {
