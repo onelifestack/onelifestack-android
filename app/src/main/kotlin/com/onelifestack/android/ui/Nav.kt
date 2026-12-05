@@ -2,7 +2,7 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.DeviceView
 
 /** Every screen of phase 2, as data (pure Kotlin: the rules below are JVM-tested). */

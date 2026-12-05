@@ -1,13 +1,13 @@
 package com.onelifestack.android.reminders
 
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.Presence
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.Presence
 import com.onelifestack.android.net.PresenceItem
 import com.onelifestack.android.onboarding.Starters
 import com.onelifestack.android.sync.AccountSettings
-import com.onelifestack.android.sync.DeviceRec
+import com.onelifestack.core.sync.DeviceRec
 import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.MemoryLocalStore
@@ -129,7 +129,7 @@ class ReminderRunnerTest {
     }
 
     @Test fun aFiredEventSyncedFromAnotherDeviceSuppressesIt() = runTest {
-        db.tx { db.addEvent(com.onelifestack.android.sync.EventRec("x", "starter-water", "desk-1", "2026-12-01@10:00", "fired", at(10, 0, 5))) }
+        db.tx { db.addEvent(com.onelifestack.core.sync.EventRec("x", "starter-water", "desk-1", "2026-12-01@10:00", "fired", at(10, 0, 5))) }
         assertEquals(emptyList<Due>(), runner.tick())
     }
 
@@ -228,7 +228,7 @@ class ReminderRunnerTest {
 
     /** The instrumented proof's inputs (ReminderProofTest), pinned here where they run on every build. */
     private fun proofReminder(): String {
-        db.tx { db.allFields(com.onelifestack.android.sync.FieldTable.REMINDER).forEach { (id, _) -> Own.reminder(db, me, id, mapOf("on" to com.onelifestack.android.contract.JsonBool(false)), at(8, 0)) } }
+        db.tx { db.allFields(com.onelifestack.core.sync.FieldTable.REMINDER).forEach { (id, _) -> Own.reminder(db, me, id, mapOf("on" to com.onelifestack.core.contract.JsonBool(false)), at(8, 0)) } }
         val r = com.onelifestack.android.onboarding.Reminder(
             "proof-drink", "Drink water", "Time for a glass of water.", "💧",
             com.onelifestack.android.onboarding.Reminder.Trigger.Clock(null, listOf("10:00")),

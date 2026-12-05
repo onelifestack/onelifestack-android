@@ -1,7 +1,10 @@
 package com.onelifestack.android.net
 
+import com.onelifestack.core.net.ApiError
+import com.onelifestack.core.net.ServerClock
+import com.onelifestack.core.net.Http
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.contract.B64
+import com.onelifestack.core.contract.B64
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor

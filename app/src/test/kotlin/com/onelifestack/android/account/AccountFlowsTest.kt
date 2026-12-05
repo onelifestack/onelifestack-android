@@ -1,10 +1,11 @@
 package com.onelifestack.android.account
 
+import com.onelifestack.core.contract.Rebind
 import com.onelifestack.android.FakeServerApi
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.contract.DeviceKeys
-import com.onelifestack.android.contract.RecoveryCode
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.contract.DeviceKeys
+import com.onelifestack.core.contract.RecoveryCode
+import com.onelifestack.core.net.ApiError
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

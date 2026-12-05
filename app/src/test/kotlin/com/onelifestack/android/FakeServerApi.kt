@@ -1,8 +1,8 @@
 package com.onelifestack.android
 
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.ClaimerPoll
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.net.PairClaimed
@@ -129,7 +129,7 @@ class FakeServerApi : ServerApi {
     }
 
     // the relay lives in sync/FakeRelay (the engine's tests); the account flows never call it
-    override suspend fun sendBatch(token: String, envelope: com.onelifestack.android.contract.Envelope, to: List<String>?): List<String> =
+    override suspend fun sendBatch(token: String, envelope: com.onelifestack.core.contract.Envelope, to: List<String>?): List<String> =
         throw UnsupportedOperationException("FakeRelay")
     override suspend fun fetchBatches(token: String, after: Long): com.onelifestack.android.sync.RelayPage =
         throw UnsupportedOperationException("FakeRelay")

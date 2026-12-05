@@ -13,11 +13,11 @@ import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.reminders.Labels
 import com.onelifestack.android.reminders.Schedule
 import com.onelifestack.android.sync.AccountSettings
-import com.onelifestack.android.sync.AppRec
-import com.onelifestack.android.sync.DeviceRec
-import com.onelifestack.android.sync.EventRec
-import com.onelifestack.android.sync.SessionRec
-import com.onelifestack.android.sync.UsageHourRec
+import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.UsageHourRec
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -2,7 +2,7 @@ package com.onelifestack.android.reminders
 
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
-import com.onelifestack.android.sync.EventRec
+import com.onelifestack.core.sync.EventRec
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDateTime

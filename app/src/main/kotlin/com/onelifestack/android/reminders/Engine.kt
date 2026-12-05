@@ -10,8 +10,8 @@ import com.onelifestack.android.reminders.Schedule.local
 import com.onelifestack.android.reminders.Schedule.minutesOf
 import com.onelifestack.android.reminders.Schedule.weekdayOf
 import com.onelifestack.android.reminders.Schedule.zoned
-import com.onelifestack.android.sync.EventRec
-import com.onelifestack.android.sync.SessionRec
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.SessionRec
 
 /** Another device's latest presence ping (opened), with its kind from the device list. */
 data class PeerPresence(

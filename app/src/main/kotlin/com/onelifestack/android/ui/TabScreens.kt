@@ -64,7 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.onelifestack.android.BuildConfig
-import com.onelifestack.android.contract.RecoveryFile
+import com.onelifestack.core.contract.RecoveryFile
 import com.onelifestack.android.insights.Bar
 import com.onelifestack.android.insights.DeviceState
 import com.onelifestack.android.insights.Insights

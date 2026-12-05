@@ -23,3 +23,5 @@ dependencyResolutionManagement {
 rootProject.name = "android"
 include(":app")
 include(":account")
+include(":core")
+include(":wellbeing")

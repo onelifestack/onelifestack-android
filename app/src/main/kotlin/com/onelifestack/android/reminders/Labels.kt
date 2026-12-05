@@ -1,7 +1,7 @@
 package com.onelifestack.android.reminders
 
 import com.onelifestack.android.onboarding.Reminder
-import com.onelifestack.android.sync.EventRec
+import com.onelifestack.core.sync.EventRec
 
 /** The web's `platform/reminders/labels.ts`: the reminder list's two lines. */
 object Labels {

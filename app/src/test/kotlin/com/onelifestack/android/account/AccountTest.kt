@@ -1,9 +1,10 @@
 package com.onelifestack.android.account
 
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Ed25519Sig
-import com.onelifestack.android.contract.Sealed
+import com.onelifestack.core.contract.Rebind
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Ed25519Sig
+import com.onelifestack.core.contract.Sealed
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,8 +88,8 @@ class CodeConfirmTest {
 
     @Test fun theFileMustHoldThisVeryCode() {
         val today = java.time.LocalDate.of(2026, 12, 2)
-        assertTrue(CodeConfirm.fileMatches(code, com.onelifestack.android.contract.RecoveryFile.text(code, "a@b.c", today).encodeToByteArray()))
-        assertFalse("an older file", CodeConfirm.fileMatches(code, com.onelifestack.android.contract.RecoveryFile.text(other, "a@b.c", today).encodeToByteArray()))
+        assertTrue(CodeConfirm.fileMatches(code, com.onelifestack.core.contract.RecoveryFile.text(code, "a@b.c", today).encodeToByteArray()))
+        assertFalse("an older file", CodeConfirm.fileMatches(code, com.onelifestack.core.contract.RecoveryFile.text(other, "a@b.c", today).encodeToByteArray()))
         assertFalse("no code in it", CodeConfirm.fileMatches(code, "milk, eggs".encodeToByteArray()))
         assertFalse("a picture", CodeConfirm.fileMatches(code, byteArrayOf(0x89.toByte(), 0x50, 0, 0xff.toByte())))
     }

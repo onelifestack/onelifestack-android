@@ -4,7 +4,7 @@ import com.onelifestack.android.FakeServerApi
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.RecoveryCode
+import com.onelifestack.core.contract.RecoveryCode
 import com.onelifestack.android.onboarding.MemoryReminders
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Onboarding.Step

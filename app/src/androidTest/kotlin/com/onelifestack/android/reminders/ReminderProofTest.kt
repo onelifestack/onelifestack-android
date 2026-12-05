@@ -12,9 +12,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.onelifestack.android.account.SecretStore
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Envelope
-import com.onelifestack.android.contract.Presence
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Envelope
+import com.onelifestack.core.contract.Presence
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.net.ClaimerPoll
@@ -29,8 +29,8 @@ import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
 import com.onelifestack.android.sync.RelayPage
 import com.onelifestack.android.onboarding.Reminder
-import com.onelifestack.android.sync.DeviceRec
-import com.onelifestack.android.sync.EventRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.sync.EventRec
 import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.ScreenTimeService

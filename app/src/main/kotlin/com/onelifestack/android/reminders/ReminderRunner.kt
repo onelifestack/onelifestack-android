@@ -1,12 +1,12 @@
 package com.onelifestack.android.reminders
 
-import com.onelifestack.android.contract.CannotOpen
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Presence
+import com.onelifestack.core.contract.CannotOpen
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Presence
 import com.onelifestack.android.net.PresenceItem
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.sync.AccountSettings
-import com.onelifestack.android.sync.FieldTable
+import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.android.sync.Own
 import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.usage.LocalStore
@@ -160,7 +160,7 @@ class ReminderRunner(
         return input.reminders.mapNotNull { r -> Engine.nextAt(input, r)?.let { r.id to it } }.toMap()
     }
 
-    data class Snapshot(val reminders: List<Reminder>, val events: List<com.onelifestack.android.sync.EventRec>, val settings: AccountSettings)
+    data class Snapshot(val reminders: List<Reminder>, val events: List<com.onelifestack.core.sync.EventRec>, val settings: AccountSettings)
 
     private fun armNext(me: String, t: Long, sync: Boolean, peers: List<PeerPresence>) {
         val next = try {

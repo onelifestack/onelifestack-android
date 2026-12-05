@@ -1,8 +1,10 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
+import com.onelifestack.core.sync.FieldTable
+import com.onelifestack.core.sync.SyncDb
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.android.reminders.QuietHours
 import java.time.ZoneId
 

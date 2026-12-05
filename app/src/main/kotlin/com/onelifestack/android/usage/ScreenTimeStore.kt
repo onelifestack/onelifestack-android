@@ -1,8 +1,8 @@
 package com.onelifestack.android.usage
 
 import com.onelifestack.android.sync.Own
-import com.onelifestack.android.sync.SessionRec
-import com.onelifestack.android.sync.SyncDb
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.SyncDb
 
 /**
  * The rows screen time keeps, as a dumb store: Room + SQLCipher on the phone, maps in the tests. Every rule about
@@ -24,11 +24,11 @@ interface LocalStore : SyncDb {
     fun sessionsBetween(from: Long, to: Long): List<SessionRec>
 
     /** Usage hours (every device's) starting in [from]..[to) (the screens read weeks, not everything). */
-    fun hoursBetween(from: Long, to: Long): List<com.onelifestack.android.sync.UsageHourRec> =
+    fun hoursBetween(from: Long, to: Long): List<com.onelifestack.core.sync.UsageHourRec> =
         allHours().filter { it.hourStart in from until to }
 
     /** Reminder events at or after [from] (the reminder checks read two days, not every event ever). */
-    fun eventsFrom(from: Long): List<com.onelifestack.android.sync.EventRec> = allEvents().filter { it.at >= from }
+    fun eventsFrom(from: Long): List<com.onelifestack.core.sync.EventRec> = allEvents().filter { it.at >= from }
 }
 
 /**

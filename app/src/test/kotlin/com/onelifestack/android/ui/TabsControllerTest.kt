@@ -3,17 +3,17 @@ package com.onelifestack.android.ui
 import com.onelifestack.android.FakeServerApi
 import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
-import com.onelifestack.android.contract.RecoveryCode
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
+import com.onelifestack.core.contract.RecoveryCode
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
 import com.onelifestack.android.reminders.ReminderRunner
 import com.onelifestack.android.sync.AccountSettings
-import com.onelifestack.android.sync.UsageHourRec
+import com.onelifestack.core.sync.UsageHourRec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -39,7 +39,7 @@ class TabsControllerTest {
         override fun now() = now
         override fun phoneZone() = "Asia/Kolkata"
         override fun selfId() = "me"
-        var apps = emptyList<com.onelifestack.android.sync.AppRec>()
+        var apps = emptyList<com.onelifestack.core.sync.AppRec>()
         override fun usage(from: Long, to: Long) = UsageRows(hours = hours.filter { it.hourStart in from until to }, apps = apps)
         override fun snapshot() = ReminderRunner.Snapshot(reminders.values.toList(), emptyList(), AccountSettings())
         override fun upcoming() = emptyMap<String, Long>()
@@ -63,7 +63,7 @@ class TabsControllerTest {
         override fun setDeviceName(name: String) { this.name = name }
         override fun newId() = "new-1"
         override val version = "0.1.0"
-        override fun allEvents() = listOf(com.onelifestack.android.sync.EventRec("e", "r", "me", "s", "done", now - 30 * 86_400_000L))
+        override fun allEvents() = listOf(com.onelifestack.core.sync.EventRec("e", "r", "me", "s", "done", now - 30 * 86_400_000L))
     }
 
     private class Api : ServerApi by FakeServerApi() {
@@ -202,8 +202,8 @@ class TabsControllerTest {
     /** One row per app name (web fix/st-small-three): the phone's id and the PC's are one app, row and page. */
     @Test fun oneAppOnThePhoneAndThePcIsOneRowAndOnePage() = runTest(UnconfinedTestDispatcher()) {
         data.apps = listOf(
-            com.onelifestack.android.sync.AppRec("com.onelifestack.app", "OneLifeStack", "Work", "h"),
-            com.onelifestack.android.sync.AppRec("ols.exe", "OneLifeStack", "Work", "h"),
+            com.onelifestack.core.sync.AppRec("com.onelifestack.app", "OneLifeStack", "Work", "h"),
+            com.onelifestack.core.sync.AppRec("ols.exe", "OneLifeStack", "Work", "h"),
         )
         data.hours = listOf(
             UsageHourRec("me", "com.onelifestack.app", now - 3_600_000, 600, "h"),

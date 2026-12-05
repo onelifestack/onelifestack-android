@@ -7,8 +7,8 @@ import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.browserSignIn
-import com.onelifestack.android.contract.RecoveryCode
-import com.onelifestack.android.contract.RecoveryFile
+import com.onelifestack.core.contract.RecoveryCode
+import com.onelifestack.core.contract.RecoveryFile
 import com.onelifestack.android.net.PairClaimed
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.pairing.NewDeviceDriver
@@ -322,7 +322,7 @@ class AppControllerTest {
         val p = server.pairs.values.single()
         val c = started()
         c.goScan() // the fake's codes aren't Crockford, so scan rather than type
-        c.scanned(com.onelifestack.android.pairing.PairQr.build(p.id, p.code, com.onelifestack.android.contract.B64.decode(p.newPub)))
+        c.scanned(com.onelifestack.android.pairing.PairQr.build(p.id, p.code, com.onelifestack.core.contract.B64.decode(p.newPub)))
         advanceTimeBy(10_000)
         val approve = c.screen.value as Screen.Approve
         secrets.putAll(mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
@@ -447,7 +447,7 @@ class AppControllerTest {
         val dropping = object : ServerApi by server {
             override suspend fun listDevices(token: String): List<com.onelifestack.android.net.DeviceView> {
                 secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL)
-                throw com.onelifestack.android.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
+                throw com.onelifestack.core.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
             }
         }
         val c = started(dropping)
@@ -504,7 +504,7 @@ class AppControllerTest {
         }
         val refusing = object : ServerApi by server {
             override suspend fun pairClaim(token: String, code: String, claimerCommit: String): PairClaimed =
-                throw com.onelifestack.android.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
+                throw com.onelifestack.core.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
         }
         val c = AppController(
             api = refusing, secrets = secrets, name = "Test phone", elapsedMs = { testScheduler.currentTime },
