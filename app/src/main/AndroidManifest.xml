@@ -48,7 +48,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Phase 1b: the accounts sign-in page redirects here; it forwards to MainActivity and closes. -->
+        <activity
+            android:name=".account.SignInRedirectActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- the scheme only: a URI without a host can't be matched on its path (com.onelifestack.app:/oauth2redirect) -->
+                <data android:scheme="com.onelifestack.app" />
+            </intent-filter>
+        </activity>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />
+        <!-- Sign in once per phone (phase 1b): other OneLifeStack apps signed with the same key borrow this phone's
+             account here. The signature permission (declared by the :account module) guards the bind, and the
+             service checks each caller's key again. -->
+        <service
+            android:name=".account.OlsAccountService"
+            android:exported="true"
+            android:permission="com.onelifestack.permission.ACCOUNT">
+            <intent-filter>
+                <action android:name="com.onelifestack.account.IAccount" />
+            </intent-filter>
+        </service>
         <!-- Reminders (plan 4 phase 5): the next check (an inexact alarm, no exact-alarm permission) and the Done,
              Snooze and Skip buttons of a reminder notification. Only this app's own PendingIntents reach them. -->
         <receiver android:name=".reminders.ReminderAlarmReceiver" android:exported="false" />

@@ -229,8 +229,6 @@ class ReminderProofTest {
 
         private fun no(): Nothing = throw IllegalStateException("no network in this test")
         override fun serverNowMs(): Long? = null
-        override suspend fun register(email: String, password: String, displayName: String, inviteToken: String?) = no()
-        override suspend fun token(email: String, password: String, deviceName: String): TokenReply = no()
         override suspend fun me(token: String): User = no()
         override suspend fun endSession(token: String) = no()
         override suspend fun getCheck(token: String): ServerCheck = no()

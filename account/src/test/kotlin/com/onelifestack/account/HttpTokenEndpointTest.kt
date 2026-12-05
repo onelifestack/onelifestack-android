@@ -1,0 +1,134 @@
+package com.onelifestack.account
+
+import kotlinx.coroutines.test.runTest
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+
+/** The token endpoint and discovery over OkHttp, answered by an interceptor (no network, no MockWebServer). */
+class HttpTokenEndpointTest {
+    private val seen = mutableListOf<Request>()
+    private var answer: (Request) -> Pair<Int, String> = { 200 to "{}" }
+
+    private val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+        val r = chain.request()
+        seen += r
+        val (code, body) = answer(r)
+        Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(code).message("x")
+            .body(body.toResponseBody("application/json".toMediaType())).build()
+    }).build()
+
+    private fun form(r: Request): Map<String, String> {
+        val b = Buffer().also { r.body!!.writeTo(it) }.readUtf8()
+        return b.split("&").associate { p ->
+            val (k, v) = p.split("=", limit = 2)
+            java.net.URLDecoder.decode(k, "UTF-8") to java.net.URLDecoder.decode(v, "UTF-8")
+        }
+    }
+
+    private val endpoint = HttpTokenEndpoint(client, { ENDPOINTS })
+
+    @Test fun exchangeIsAFormPostAsAPublicClient() = runTest {
+        answer = { 200 to """{"access_token":"a1","refresh_token":"r1","expires_in":899,"token_type":"Bearer"}""" }
+        val t = endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+        assertEquals(Tokens("a1", "r1", 899), t)
+        val r = seen.single()
+        assertEquals("POST", r.method)
+        assertEquals(ENDPOINTS.token, r.url.toString())
+        assertEquals("application/x-www-form-urlencoded", r.body!!.contentType()!!.let { "${it.type}/${it.subtype}" })
+        assertNull("no client secret", r.header("Authorization"))
+        assertEquals(
+            mapOf(
+                "grant_type" to "authorization_code", "client_id" to "ols-android", "code" to "c1",
+                "redirect_uri" to "com.onelifestack.app:/oauth2redirect", "code_verifier" to "v".repeat(43),
+            ),
+            form(r),
+        )
+    }
+
+    @Test fun refreshSendsTheRefreshToken() = runTest {
+        answer = { 200 to """{"access_token":"a2","refresh_token":"r2","expires_in":900}""" }
+        assertEquals(Tokens("a2", "r2", 900), endpoint.refresh("r1"))
+        assertEquals(mapOf("grant_type" to "refresh_token", "client_id" to "ols-android", "refresh_token" to "r1"), form(seen.single()))
+    }
+
+    @Test fun aRefusedRefreshIsTokenRefused() = runTest {
+        for (status in listOf(400, 401)) {
+            answer = { status to """{"error":"invalid_grant"}""" }
+            try {
+                endpoint.refresh("r1")
+                fail()
+            } catch (e: TokenRefused) {
+                assertEquals(if (status == 400) "invalid_grant" else "invalid_grant", e.error)
+            }
+        }
+    }
+
+    /**
+     * Review (phase 1b, Important 2): only `invalid_grant` says the refresh token is dead. Another 400/401 (a bad
+     * request, a proxy's HTML page during a deploy) says nothing about it: keep the tokens, try again later.
+     */
+    @Test fun onlyInvalidGrantRefusesARefresh() = runTest {
+        for ((status, body) in listOf(400 to """{"error":"invalid_request"}""", 400 to "<html>Bad Request</html>", 401 to "")) {
+            answer = { status to body }
+            try {
+                endpoint.refresh("r1")
+                fail("$status $body")
+            } catch (e: TokenRefused) {
+                fail("$status $body signed out")
+            } catch (e: IOException) {
+                // kept: not a refusal
+            }
+        }
+    }
+
+    @Test fun aServerErrorIsNotARefusal() = runTest {
+        // a 500 or a 503 while the server restarts says nothing about the sign-in: try again later
+        answer = { 503 to "" }
+        try {
+            endpoint.refresh("r1")
+            fail()
+        } catch (e: IOException) {
+            // kept signed in
+        }
+    }
+
+    @Test fun anAnswerWithoutAnAccessTokenIsRefusedAsUnreadable() = runTest {
+        answer = { 200 to """{"refresh_token":"r2"}""" }
+        try {
+            endpoint.refresh("r1")
+            fail()
+        } catch (e: IOException) {
+            // not a refusal: nothing was said about the sign-in
+        }
+    }
+
+    @Test fun discoveryChecksTheIssuer() = runTest {
+        answer = {
+            200 to """{"issuer":"https://accounts.test","authorization_endpoint":"https://accounts.test/oauth2/authorize","token_endpoint":"https://accounts.test/oauth2/token","code_challenge_methods_supported":["S256"]}"""
+        }
+        val d = Discovery(client, "https://accounts.test/")
+        assertEquals(ENDPOINTS, d.endpoints())
+        assertEquals("https://accounts.test/.well-known/openid-configuration", seen.single().url.toString())
+        d.endpoints()
+        assertEquals("read once per process", 1, seen.size)
+
+        answer = { 200 to """{"issuer":"https://evil.test","authorization_endpoint":"https://evil.test/a","token_endpoint":"https://evil.test/t"}""" }
+        try {
+            Discovery(client, "https://accounts.test").endpoints()
+            fail("another issuer was taken")
+        } catch (e: IOException) {
+            // refused
+        }
+    }
+}

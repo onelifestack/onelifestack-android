@@ -64,8 +64,7 @@ interface ServerApi {
     /** The server's time now, from the latest `Date` header; null before any answer. */
     fun serverNowMs(): Long?
 
-    suspend fun register(email: String, password: String, displayName: String, inviteToken: String?)
-    suspend fun token(email: String, password: String, deviceName: String): TokenReply
+    // Phase 1b: no `register` or `POST /api/auth/token` any more; accounts are made and signed in to in the browser.
     suspend fun me(token: String): User
 
     /** `DELETE /api/auth/session`: ends this token's own session. */
@@ -123,35 +122,6 @@ interface ServerApi {
 /** [ServerApi] over [Http]. */
 class OlsApi(private val http: Http) : ServerApi {
     override fun serverNowMs(): Long? = http.clock.nowMs()
-
-    override suspend fun register(email: String, password: String, displayName: String, inviteToken: String?) {
-        // /register is public but not exempt from CSRF: fetch the token, send it as cookie and header.
-        // API.md: the header carries the value of the XSRF-TOKEN cookie; the JSON token is the fallback.
-        val reply = http.send("GET", "/api/auth/csrf")
-        val csrf = reply.obj()
-        val header = csrf.str("headerName") ?: "X-XSRF-TOKEN"
-        val cookie = reply.headers.values("Set-Cookie").firstOrNull { it.startsWith("XSRF-TOKEN=") }
-            ?.substringAfter('=')?.substringBefore(';')?.takeIf { it.isNotEmpty() }
-        val value = cookie ?: csrf.str("token") ?: throw badReply()
-        val body = JSONObject().put("email", email).put("password", password).put("displayName", displayName)
-        inviteToken?.takeIf { it.isNotBlank() }?.let { body.put("inviteToken", it.trim()) }
-        val registered = http.send("POST", "/api/auth/register", body, headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value"))
-        // The register call also opened a browser-style session (a cookie we don't keep): end it, best effort.
-        val session = registered.headers.values("Set-Cookie").firstOrNull { it.startsWith("ols_session=") }?.substringBefore(';')
-        if (session != null) {
-            try {
-                http.send("POST", "/api/auth/logout", headers = mapOf(header to value, "Cookie" to "XSRF-TOKEN=$value; $session"))
-            } catch (e: ApiError) {
-                // best effort; a cancel is not caught, so it still cancels the sign-up
-            }
-        }
-    }
-
-    override suspend fun token(email: String, password: String, deviceName: String): TokenReply {
-        val body = JSONObject().put("email", email).put("password", password).put("deviceName", deviceName.take(80))
-        val o = http.send("POST", "/api/auth/token", body).obj()
-        return TokenReply(o.need("token"), user(o.optJSONObject("user") ?: throw badReply()))
-    }
 
     override suspend fun me(token: String): User = user(http.send("GET", "/api/auth/me", bearer = token).obj())
 

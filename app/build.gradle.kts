@@ -25,6 +25,13 @@ val allowedPermissions = setOf(
     "android.permission.POST_NOTIFICATIONS",
 )
 
+// The accounts host for debug builds (phase 1b), from the Gradle property `olsAccountsUrl` (e.g. in
+// ~/.gradle/gradle.properties): this repository is public, so the machine's name is never written here.
+// Unset: the build has no accounts host and Sign in says so.
+val debugAccountsUrl: String = (findProperty("olsAccountsUrl") as String?).orEmpty().trim().also {
+    require(it.isEmpty() || it.startsWith("https://")) { "olsAccountsUrl must be https" }
+}
+
 android {
     namespace = "com.onelifestack.android"
     compileSdk = 36
@@ -39,9 +46,14 @@ android {
     buildTypes {
         // The server is a build setting (plan 4): the homelab snapshot for debug; release has none until the owner
         // names the production server.
-        debug { buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"") }
+        // ACCOUNTS_URL (phase 1b): the accounts host, issuer of the browser sign-in (debugAccountsUrl above).
+        debug {
+            buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"")
+            buildConfigField("String", "ACCOUNTS_URL", "\"$debugAccountsUrl\"")
+        }
         release {
             buildConfigField("String", "SERVER_URL", "\"\"")
+            buildConfigField("String", "ACCOUNTS_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -70,6 +82,8 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
+    // Phase 1b: browser sign-in, the token holder and the service other OneLifeStack apps bind (own module).
+    implementation(project(":account"))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))

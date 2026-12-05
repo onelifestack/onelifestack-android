@@ -1,4 +1,4 @@
-package com.onelifestack.android.account
+package com.onelifestack.account
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -31,7 +31,7 @@ import javax.crypto.spec.GCMParameterSpec
  * changed its in-memory copy and does not roll it back: treat the exception as fatal for the flow and do not read
  * the values back in this process. Keystore calls are slow, so stay off the main thread.
  */
-class SecretStore internal constructor(context: Context, file: String, private val alias: String) : Secrets {
+class SecretStore(context: Context, file: String, private val alias: String) : Secrets {
     constructor(context: Context) : this(context, FILE, ALIAS)
 
     private val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
@@ -122,7 +122,7 @@ class SecretStore internal constructor(context: Context, file: String, private v
         }
 
         @Synchronized
-        internal fun deleteKey(alias: String) {
+        fun deleteKey(alias: String) {
             val ks = keyStore()
             if (ks.containsAlias(alias)) ks.deleteEntry(alias)
         }

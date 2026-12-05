@@ -21,9 +21,14 @@ class AccountFlowsTest {
     private val code = RecoveryCode.rootToCode(root)
     private fun flows(local: Long = 0) = AccountFlows(server, secrets, "Test phone", { local }, { root.copyOf() })
 
+    // Phase 1b: the browser signs in (the account is made there if new); the flows take its token from there on.
+    private suspend fun AccountFlows.signIn(email: String) = signedIn(server.mint(email).token)
+    private suspend fun AccountFlows.createAccount(email: String) = freshForEmptyAccount(signIn(email))!!
+    private suspend fun AccountFlows.signInAgain(email: String) = signedInAgain(server.mint(email).token)
+
     @Test fun createAccountKeepsTheRootPendingThenRegistersAndWritesTheCheck() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
         assertTrue(server.devices.isEmpty())
         var seedsAtRegister = false
@@ -38,7 +43,7 @@ class AccountFlowsTest {
 
     /** Review H1: leaving the code screen (or losing the process) must not lock the person out. */
     @Test fun aNewAccountLeftBeforeTheConfirmStepResumesWithTheSameCode() = runTest {
-        flows().createAccount("a@b.c", "pw", "A", null)
+        flows().createAccount("a@b.c")
         val again = AccountFlows(server, secrets, "Test phone", { 0 }, { ByteArray(16) { 1 } }) // a new process
         val pending = again.pendingAccount()!!
         assertArrayEquals(root, pending.root)
@@ -49,12 +54,12 @@ class AccountFlowsTest {
     @Test fun anEmptyAccountSignedInByEmailGetsAFreshCodeInsteadOfAskingForIt() = runTest {
         server.addAccount("a@b.c") // e.g. a sign-up whose /token failed after /register
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         val fresh = f.freshForEmptyAccount(s)!!
         assertArrayEquals(root, fresh.root)
         assertEquals(CheckResult.WRITTEN, f.finish(fresh))
 
-        val withDevice = flows().signIn("a@b.c", "pw")
+        val withDevice = flows().signIn("a@b.c")
         assertNull(flows().freshForEmptyAccount(withDevice))
     }
 
@@ -62,7 +67,7 @@ class AccountFlowsTest {
     @Test fun aCodeTypedOnAnEmptySnapshotIsRefusedEvenIfACheckAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         a.check = AccountCheck.seal(ByteArray(16) { 9 })
         val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
@@ -73,7 +78,7 @@ class AccountFlowsTest {
     /** Second review H1: another device set the account up while this code was on screen. */
     @Test fun finishingAfterAnotherRootClaimedTheAccountWipesAndRegistersNothing() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         server.accounts["a@b.c"]!!.check = AccountCheck.seal(ByteArray(16) { 9 })
         val e = runCatching { f.finish(acc) }.exceptionOrNull()
         assertEquals(ACCOUNT_CHANGED, (e as FlowError).code)
@@ -84,7 +89,7 @@ class AccountFlowsTest {
 
     @Test fun finishingAfterAnotherDeviceRegisteredWithoutACheckIsRefusedToo() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         server.devices += FakeServerApi.Device("other", acc.user.id, "B", "S", "elsewhere")
         assertEquals(ACCOUNT_CHANGED, (runCatching { f.finish(acc) }.exceptionOrNull() as FlowError).code)
         assertNull(server.accounts["a@b.c"]!!.check)
@@ -92,7 +97,7 @@ class AccountFlowsTest {
 
     @Test fun finishingAgainAfterAPartialRunIsFine() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         f.finish(acc)
         secrets.putAll(mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
         assertEquals(CheckResult.PRESENT, f.finish(acc)) // its own device and check don't count against it
@@ -103,7 +108,7 @@ class AccountFlowsTest {
     @Test fun aFirstDeviceCodeIsRefusedWhenADeviceAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         server.devices += FakeServerApi.Device("other", a.user.id, "B", "S", "elsewhere")
         val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
@@ -114,7 +119,7 @@ class AccountFlowsTest {
     /** Review M1: a check write that failed is done on the next start. */
     @Test fun resumeWritesAMissingCheckAndRegistersAMissingDevice() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         val offline = object : com.onelifestack.android.net.ServerApi by server {
             override suspend fun putCheck(token: String, check: String) = throw ApiError(0, "network", "offline")
         }
@@ -130,7 +135,7 @@ class AccountFlowsTest {
         val f = flows()
         f.finishFirst()
         secrets.remove(Secrets.TOKEN) // account A signed out, its device kept
-        val acc = f.createAccount("b@b.c", "pw", "B", null)
+        val acc = f.createAccount("b@b.c")
         f.finish(acc)
         assertEquals(acc.user.id, secrets.getString(Secrets.USER_ID))
         assertEquals(server.devices.last().id, secrets.getString(Secrets.DEVICE_ID))
@@ -160,7 +165,7 @@ class AccountFlowsTest {
     @Test fun anEmptyAccountRefusesATypedCodeAndStoresNothing() = runTest {
         server.addAccount("a@b.c")
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         assertTrue(f.isEmpty(s))
         val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("no_account_check", (e as FlowError).code)
@@ -172,7 +177,7 @@ class AccountFlowsTest {
     /** Review 3 (phase 2c): a new account whose code is not confirmed yet has no root to give away. */
     @Test fun noRootIsSharedWhileTheCodeIsPending() = runTest {
         val f = flows()
-        val acc = f.createAccount("a@b.c", "pw", "A", null)
+        val acc = f.createAccount("a@b.c")
         assertEquals("code_pending", (runCatching { f.rootToShare() }.exceptionOrNull() as FlowError).code)
         f.finish(acc)
         assertArrayEquals(root, f.rootToShare())
@@ -181,9 +186,9 @@ class AccountFlowsTest {
     /** Review 3: signing in again with the code still unconfirmed registers nothing; the confirm step does that. */
     @Test fun signingInAgainWithAPendingCodeRegistersNoDevice() = runTest {
         val f = flows()
-        f.createAccount("a@b.c", "pw", "A", null)
+        f.createAccount("a@b.c")
         secrets.remove(Secrets.TOKEN) // a 401 before the confirm step
-        f.signInAgain("a@b.c", "pw")
+        f.signInAgain("a@b.c")
         assertTrue(server.devices.isEmpty())
         assertNotNull(f.pendingAccount())
     }
@@ -205,18 +210,16 @@ class AccountFlowsTest {
         val a = server.addAccount("a@b.c")
         server.devices += FakeServerApi.Device("old", a.user.id, "B", "S", "elsewhere")
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         try {
             f.acceptCode(s, code)
             fail("accepted")
         } catch (e: FlowError) {
             assertEquals("no_account_check", e.code)
-            assertEquals("Your code can't be checked yet. Use another device instead.", e.message)
+            assertEquals(CodeRule.NO_CHECK_TEXT, e.message)
         }
         assertTrue(secrets.values.isEmpty())
         assertEquals(0, server.putChecks)
-        f.abandon(s)
-        assertEquals(listOf(s.reply.token), server.ended)
     }
 
     @Test fun aVerifiedCodeIsKeptButNeverWritesTheCheck() = runTest {
@@ -225,7 +228,7 @@ class AccountFlowsTest {
         server.devices += FakeServerApi.Device("old", a.user.id, "B", "S", "elsewhere")
         val f = flows()
         // as read off a screen: lower case, lookalikes, line breaks
-        f.acceptCode(f.signIn("a@b.c", "pw"), code.lowercase().replace("0", "o").replace("-", "\n"))
+        f.acceptCode(f.signIn("a@b.c"), code.lowercase().replace("0", "o").replace("-", "\n"))
         assertEquals(0, server.putChecks)
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
     }
@@ -233,7 +236,7 @@ class AccountFlowsTest {
     @Test fun anotherAccountsCodeIsBadCode() = runTest {
         server.addAccount("a@b.c").check = AccountCheck.seal(ByteArray(16) { 9 })
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         val e = runCatching { f.acceptCode(s, code) }.exceptionOrNull()
         assertEquals("bad_code", (e as FlowError).code)
         assertEquals("That code doesn't look right; check it and try again.", e.message)
@@ -245,7 +248,7 @@ class AccountFlowsTest {
         server.addAccount("a@b.c").check = AccountCheck.seal(root)
         val counting = com.onelifestack.android.CountingApi(server)
         val f = AccountFlows(counting.api, secrets, "Test phone", { 0 }, { root.copyOf() })
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         val before = counting.count
         assertTrue(before > 0) // the proxy does count
         val typo = code.dropLast(1) + (if (code.last() == 'X') 'Y' else 'X')
@@ -265,7 +268,7 @@ class AccountFlowsTest {
         val deviceId = secrets.getString(Secrets.DEVICE_ID)!!
         secrets.remove(Secrets.TOKEN) // the sign-in ended (401)
         secrets.putAll(mapOf(Secrets.LAST_REBIND_AT to (server.now!! + 10).toString().encodeToByteArray()))
-        f.signInAgain("a@b.c", "pw")
+        f.signInAgain("a@b.c")
         val proof = server.rebinds.single()
         assertEquals(deviceId, proof.deviceId)
         assertEquals(server.now!! + 11, proof.at) // above the last one even though the server clock says less
@@ -289,7 +292,7 @@ class AccountFlowsTest {
     @Test fun aRegistrationCutOffAfterTheServerKeptItIsAdoptedOnlyWithOurKeys() = runTest {
         server.addAccount("a@b.c")
         val f = flows()
-        val s = f.signIn("a@b.c", "pw")
+        val s = f.signIn("a@b.c")
         val keys = DeviceKeys.generate()
         secrets.putAll(mapOf(Secrets.BOX_SEED to keys.boxPriv, Secrets.SIGN_SEED to keys.signPriv))
         server.devices += FakeServerApi.Device("kept", "u1", B64.encode(keys.boxPub), B64.encode(keys.signPub), s.reply.token)
@@ -306,9 +309,9 @@ class AccountFlowsTest {
         val broken = object : com.onelifestack.android.net.ServerApi by server {
             override suspend fun listDevices(token: String) = throw ApiError(0, "network", "offline")
         }
-        val e = runCatching { AccountFlows(broken, secrets, "p").signIn("a@b.c", "pw") }.exceptionOrNull()
+        val e = runCatching { AccountFlows(broken, secrets, "p").signIn("a@b.c") }.exceptionOrNull()
         assertEquals("network", (e as ApiError).code)
-        assertEquals(1, server.ended.size) // the half-open sign-in was ended
+        assertTrue(secrets.values.isEmpty()) // the controller ends the half-open sign-in (AppControllerTest)
     }
 
     @Test fun aSignInAgainWithAnotherAccountIsRefused() = runTest {
@@ -317,7 +320,7 @@ class AccountFlowsTest {
         val f = flows()
         f.finishFirst()
         secrets.remove(Secrets.TOKEN)
-        val e = runCatching { f.signInAgain("b@b.c", "pw") }.exceptionOrNull()
+        val e = runCatching { f.signInAgain("b@b.c") }.exceptionOrNull()
         assertEquals("other_account", (e as FlowError).code)
         assertNull(secrets.getString(Secrets.TOKEN))
     }
@@ -328,14 +331,14 @@ class AccountFlowsTest {
         server.addAccount("a@b.c")
         server.addAccount("b@b.c")
         secrets.putAll(mapOf(Secrets.ROOT to root, Secrets.EMAIL to "a@b.c".encodeToByteArray()))
-        val e = runCatching { flows().signInAgain("b@b.c", "pw") }.exceptionOrNull()
+        val e = runCatching { flows().signInAgain("b@b.c") }.exceptionOrNull()
         assertEquals("other_account", (e as FlowError).code)
         assertNull(secrets.getString(Secrets.TOKEN))
-        flows().signInAgain(" a@b.c ", "pw") // the same account is fine
+        flows().signInAgain("a@b.c") // the same account is fine
         assertEquals("u1", secrets.getString(Secrets.USER_ID))
     }
 
     private suspend fun AccountFlows.finishFirst() {
-        finish(freshForEmptyAccount(signIn("a@b.c", "pw"))!!)
+        finish(freshForEmptyAccount(signIn("a@b.c"))!!)
     }
 }
