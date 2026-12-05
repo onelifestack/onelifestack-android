@@ -19,7 +19,6 @@ import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.usage.Today
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.pairing.ClaimerDriver
-import com.onelifestack.android.pairing.NewDeviceDriver
 import com.onelifestack.android.pairing.PairQr
 import com.onelifestack.android.pairing.PairingFailed
 import com.onelifestack.android.sync.SyncRunner
@@ -54,7 +53,14 @@ class AppController(
     private val onAccountGone: () -> Unit = {},
     /** Null: no tabs (the phase 2–4 tests); the app always passes one. */
     tabsData: TabsData? = null,
+    /** The browser sign-in (phase 1b); null only in tests that never sign in. */
+    private val browser: BrowserSignIn? = null,
 ) {
+    private val _browserLaunch = kotlinx.coroutines.flow.MutableSharedFlow<Any>(extraBufferCapacity = 1)
+
+    /** What the activity starts to sign in: the browser's intent (a Custom Tab where it can). */
+    val browserLaunch: kotlinx.coroutines.flow.SharedFlow<Any> = _browserLaunch
+
     /** The signed-in tabs: Home's summary, Screen time, Reminders, Devices, Settings. */
     val tabs: TabsController? = tabsData?.let { d ->
         TabsController(
@@ -164,13 +170,15 @@ class AppController(
     }
 
     private var job: Job? = null
-    @Volatile private var newDevice: NewDeviceDriver? = null
     private var claimer: ClaimerDriver? = null
+
+    /** The start's read; a redirect from the browser waits for it (the activity may hand one over at once). */
+    @Volatile private var starting: Job? = null
 
     /** Reads the stored sign-in; a failure that isn't a lost key wipes nothing and offers "Try again". */
     fun retryStart() {
         _screen.value = Screen.Loading
-        io({ _screen.value = Screen.StartFailed }) { _screen.value = start() }
+        starting = io({ _screen.value = Screen.StartFailed }) { _screen.value = start() }
     }
 
     private suspend fun start(): Screen = when (val s = Session.start(secrets)) {
@@ -389,7 +397,8 @@ class AppController(
             Nav.Back.PreviousStep -> (current as? Screen.Onboard)?.let(::onboardBack)
             is Nav.Back.To -> {
                 cancelJobs()
-                b.abandon?.let { s -> io { flows.abandon(s) } }
+                // left the code step: the browser's sign-in is ended on the server and its tokens dropped
+                if (b.abandon != null) io { browser?.discard() }
                 when (val to = b.screen) {
                     is Screen.Home -> {
                         _screen.value = home()
@@ -453,14 +462,9 @@ class AppController(
     fun recoveryFile(s: Screen.ShowRecovery, today: java.time.LocalDate): Pair<String, String> =
         RecoveryFile.name(s.code) to RecoveryFile.text(s.code, s.acc.user.email, today)
 
-    /** A join is being stored: nothing may leave its screen or cancel it (a stale tap from the screen before). */
-    private fun finishing() = _screen.value == Screen.Finishing
-
-    fun goCreate() { if (!finishing()) _screen.value = Screen.Create() }
-    fun goSignIn() { if (!finishing()) _screen.value = Screen.SignIn(again = false) }
-    fun goDevices() { if (finishing()) return; _screen.value = Screen.Devices(); loadDevices() }
-    fun goTypeCode() { if (finishing()) return; cancelJobs(); _screen.value = Screen.TypeCode() }
-    fun goScan() { if (!finishing()) _screen.value = Screen.Scan() }
+    fun goDevices() { _screen.value = Screen.Devices(); loadDevices() }
+    fun goTypeCode() { cancelJobs(); _screen.value = Screen.TypeCode() }
+    fun goScan() { _screen.value = Screen.Scan() }
 
     /** From "Sign in again": drop this phone's copy of the old account (its data stays on the account's other devices). */
     fun forgetAccount() {
@@ -472,14 +476,81 @@ class AppController(
         }
     }
 
-    // ---- create account ----
+    // ---- sign in through the browser (phase 1b) ----
 
-    fun create(email: String, password: String, displayName: String, invite: String) {
-        _screen.value = Screen.Create(busy = true)
-        io({ _screen.value = Screen.Create(error = it) }) {
-            val acc = flows.createAccount(email, password, displayName, invite.ifBlank { null })
-            this.email = acc.user.email
-            _screen.value = Screen.ShowRecovery(acc)
+    /**
+     * Sign in (or create the account) on the accounts pages in the browser. From Welcome, and from "Sign in again"
+     * after the server ended this phone's sign-in (the phone keeps its key and data).
+     */
+    fun signInWithBrowser() {
+        val b = browser ?: return
+        val again = (_screen.value as? Screen.SignIn)?.again == true
+        val here = Screen.SignIn(again, email)
+        _screen.value = here.copy(busy = true)
+        io({ _screen.value = here.copy(error = it) }) {
+            val launch = b.prepare()
+            _screen.value = here.copy(waiting = true)
+            _browserLaunch.emit(launch)
+        }
+    }
+
+    /** No browser on this phone could open the sign-in page. */
+    fun browserMissing() {
+        val s = _screen.value as? Screen.SignIn ?: Screen.SignIn(again = false)
+        _screen.value = s.copy(busy = false, waiting = false, error = NO_BROWSER)
+    }
+
+    /**
+     * The browser came back to `com.onelifestack.app:/oauth2redirect` (also after the process died meanwhile: the
+     * request was kept). A phone that keeps an account checks it is the same one and re-binds; a new phone goes on
+     * to its recovery code, or makes one for a new account.
+     */
+    fun browserReturned(redirect: String) {
+        val b = browser ?: return
+        io({ e ->
+            val s = _screen.value as? Screen.SignIn ?: Screen.SignIn(again = runCatching { flows.hasStoredRoot() }.getOrDefault(false), email)
+            _screen.value = s.copy(busy = false, waiting = false, error = e)
+        }) {
+            starting?.join() // the start's own screen never lands over this one
+            val again = flows.hasStoredRoot()
+            _screen.value = Screen.SignIn(again, email, busy = true)
+            val state = try {
+                b.complete(redirect)
+            } catch (e: com.onelifestack.account.SignInFailed) {
+                log("sign-in refused: ${e.code}", null)
+                throw FlowError(e.code, if (e.code == com.onelifestack.account.SignInFailed.STATE_MISMATCH || e.code == com.onelifestack.account.SignInFailed.NONE_PENDING) SIGN_IN_STALE else SIGN_IN_REFUSED)
+            } catch (e: java.io.IOException) {
+                throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
+            }
+            if (state !is com.onelifestack.account.AccountState.SignedIn) {
+                _screen.value = Screen.SignIn(again, email, error = SIGN_IN_CANCELLED)
+                return@io
+            }
+            val token = secrets.getString(Secrets.TOKEN) ?: throw FlowError("signed_out", SIGN_IN_REFUSED)
+            if (again) {
+                try {
+                    flows.signedInAgain(token)
+                } catch (e: FlowError) {
+                    if (e.code == com.onelifestack.android.account.OTHER_ACCOUNT) b.discard()
+                    throw e
+                }
+                // a new account's code still unconfirmed: back to it, never Home (the confirm step claims the account)
+                val pending = flows.pendingAccount()
+                if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
+                _screen.value = if (pending != null) Screen.ShowRecovery(pending) else home()
+                if (pending == null) refreshHome()
+                return@io
+            }
+            val s = try {
+                flows.signedIn(token)
+            } catch (e: Exception) {
+                if (e !is CancellationException) runCatching { b.discard() }
+                throw e
+            }
+            this.email = s.reply.user.email
+            // an account made just now in the browser (no devices, no check): its recovery code is made here
+            val fresh = flows.freshForEmptyAccount(s)
+            _screen.value = if (fresh != null) Screen.ShowRecovery(fresh) else Screen.EnterRecovery(s, empty = false)
         }
     }
 
@@ -528,26 +599,6 @@ class AppController(
         throw FlowError("file_unreadable", FILE_UNREADABLE)
     }
 
-    // ---- sign in with email ----
-
-    fun signIn(again: Boolean, email: String, password: String) {
-        _screen.value = Screen.SignIn(again, email, busy = true)
-        io({ _screen.value = Screen.SignIn(again, email, error = it) }) {
-            if (again) {
-                flows.signInAgain(email, password)
-                // a new account's code still unconfirmed: back to it, never Home (the confirm step claims the account)
-                val pending = flows.pendingAccount()
-                if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
-                _screen.value = if (pending != null) Screen.ShowRecovery(pending) else home()
-                if (pending == null) refreshHome()
-                return@io
-            }
-            val s = flows.signIn(email, password)
-            this.email = s.reply.user.email
-            _screen.value = Screen.EnterRecovery(s, empty = flows.isEmpty(s))
-        }
-    }
-
     /** A typed recovery code. One that isn't a code is refused before any call ([AccountFlows.acceptCode]). */
     fun enterCode(s: Screen.EnterRecovery, typed: String) {
         _screen.value = Screen.EnterRecovery(s.signIn, s.empty, busy = true)
@@ -580,76 +631,11 @@ class AppController(
         refreshHome()
     }
 
-    // ---- this phone joins by showing a code ----
-
-    /**
-     * Shows a code for another device to scan. An account already on this phone is resumed instead (a pairing would
-     * have to wipe it). Once the root and token arrive, [Screen.Finishing] stores them; Back, leaving the app and
-     * [cancelJobs] can't stop that step half way.
-     */
-    fun showCode() {
-        if (_screen.value == Screen.Finishing) return
-        cancelJobs()
-        _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting)
-        job = io({ _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting, error = it) }) {
-            if (flows.hasStoredRoot()) {
-                _screen.value = start()
-                return@io
-            }
-            val d = NewDeviceDriver(api, name, elapsedMs) { st -> _screen.value = Screen.ShowCode(st) }
-            newDevice = d
-            val joined = d.run() ?: return@io // expired: the screen says so
-            // from here to the screen after it, nothing may cancel: the root and the once-only token are in hand
-            withContext(NonCancellable) { finishJoin(joined) }
-        }
-    }
-
-    private suspend fun finishJoin(joined: NewDeviceDriver.Joined) {
-        newDevice = null
-        email = joined.accountEmail
-        homeNote = null
-        _screen.value = Screen.Finishing
-        val failed: Exception? = try {
-            val record = onboarding?.record(Onboarding.Path.PAIRED).orEmpty()
-            if (flows.joinedByPairing(joined.root, joined.token, joined.accountEmail, record) == CheckResult.MISMATCH) keyMismatch()
-            null
-        } catch (e: Exception) {
-            e
-        }
-        // joined by QR: name and permissions only (spec 5.7); the join's own wipe ran before this
-        val kept = failed == null || runCatching { flows.hasStoredRoot() }.getOrDefault(false)
-        if (kept) runCatching { beginOnboarding(Onboarding.Path.PAIRED) }.onFailure { log("onboarding not begun", it) }
-        when {
-            failed == null -> {
-                _screen.value = home()
-                refreshHome()
-            }
-            // wiped (unlinked, set up elsewhere) or the store broke: the usual handling
-            failed is SecretsLost || failed is FlowError && (failed.code == "unlinked" || failed.code == ACCOUNT_CHANGED) -> throw failed
-            // the root and token are kept (the token is minted once): never a cancellable error over them. Resume,
-            // as the next start would: Home, finishing registration and the check in the background (a 401
-            // there asks for the password).
-            kept -> {
-                log("join finishes later", failed)
-                _screen.value = start()
-            }
-            else -> throw failed // nothing was kept: show the error with "Start again"
-        }
-    }
-
-    fun useEmailInstead() {
-        if (finishing()) return
-        cancelJobs()
-        _screen.value = Screen.SignIn(again = false)
-    }
-
-    fun confirmJoin() { newDevice?.confirm() }
 
     // ---- Devices: approve another device ----
 
     /** The bottom bar: each tab opens fresh (a claim or approve waiting is cancelled, as Back does). */
     fun goTab(tab: Tab) {
-        if (finishing()) return
         if (_screen.value.tab == null) return // only between the tabs (never out of onboarding or sign-in)
         cancelJobs()
         val t = tabs
@@ -667,16 +653,15 @@ class AppController(
 
     /** Settings → Sign out of this phone: the sign-in ends on the server and this phone's copy goes (root included). */
     fun signOutHere() {
-        if (finishing()) return
         io({ (_screen.value as? Screen.Settings)?.let { s -> _screen.value = s.copy(error = it) } }) {
-            secrets.getString(Secrets.TOKEN)?.let { token ->
-                try {
-                    api.endSession(token)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log("sign-in not ended on the server", e) // signed out here anyway; Devices elsewhere can unlink it
-                }
+            try {
+                // server first (DELETE /api/auth/session ends the session and its refresh token), then the tokens go
+                val b = browser
+                if (b != null) b.discard() else secrets.getString(Secrets.TOKEN)?.let { api.endSession(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("sign-in not ended on the server", e) // signed out here anyway; Devices elsewhere can unlink it
             }
             secrets.clear()
             email = ""
@@ -743,37 +728,17 @@ class AppController(
 
     fun lostSeen() { _screen.value = Screen.Welcome() }
 
-    /** A code was showing when the app left the foreground; [onStart] shows a fresh one. */
-    @Volatile private var pairingStopped = false
-
     /**
-     * The app left the foreground: a code that is showing (claimed or not) stops rotating and polling. A rotation
-     * ([changingConfigurations]) keeps it. Not stopped: comparing the digits (no calls), collecting the root (seconds,
-     * and the one-time token must not be lost mid-answer; the session cap ends it) and Finishing.
+     * The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile. Back
+     * from the browser without a redirect (closed, or Back): the sign-in screen offers it again.
      */
-    fun onStop(changingConfigurations: Boolean) {
-        if (changingConfigurations) return
-        val s = _screen.value as? Screen.ShowCode ?: return
-        val showing = s.error == null &&
-            (s.state is NewDeviceDriver.State.Starting || s.state is NewDeviceDriver.State.ShowCode)
-        if (!showing) return
-        cancelJobs()
-        pairingStopped = true
-        // the dead code is not shown on return (Recents may still hold a thumbnail taken before onStop; harmless,
-        // since nothing answers for it any more)
-        _screen.value = Screen.ShowCode(NewDeviceDriver.State.Starting)
-    }
-
-    /** The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile. */
     fun onStart() {
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
+            is Screen.SignIn -> if (s.waiting) _screen.value = s.copy(waiting = false)
             else -> Unit
         }
-        if (!pairingStopped) return
-        pairingStopped = false
-        if (_screen.value is Screen.ShowCode) showCode()
     }
 
     /** A sync round (the app's or the job's) merged records: the Reminders list, if showing, reads again. */
@@ -786,7 +751,6 @@ class AppController(
     private fun cancelJobs() {
         job?.cancel()
         job = null
-        newDevice = null
         claimer?.cancel()
         claimer = null
     }
@@ -819,10 +783,14 @@ class AppController(
         }
     }
 
-    private companion object {
+    internal companion object {
         // This app has no "remove device" yet, so the copy names no screen for it.
         const val KEY_MISMATCH = "This phone's key doesn't match your account, so your other devices can't read " +
-            "what it saves. Remove this phone from your account, then add it again with \"Sign in with another device\"."
+            "what it saves. Remove this phone from your account, then sign in on it again with your recovery code."
+        const val NO_BROWSER = "No browser on this phone could open the sign-in page. Install or turn on a browser, then try again."
+        const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
+        const val SIGN_IN_REFUSED = "That sign-in didn't work. Try again."
+        const val SIGN_IN_STALE = "That sign-in page was out of date. Sign in again."
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for OneLifeStack, or skip this for now."
         const val USAGE_ON = "Usage Access is already on for OneLifeStack. Tap \"I turned it on\" to go on."
         const val LAST_GROUP_WRONG = "That isn't the last group of your code. Check it and try again."
@@ -835,11 +803,11 @@ class AppController(
 
     private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)
 
-    /** The server ended this sign-in: keep the root and device, ask for the password again. */
+    /** The server ended this sign-in (even a refresh was refused): keep the root and device, sign in again. */
     private fun signedOut() {
         cancelJobs()
         // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
-        runCatching { secrets.remove(Secrets.TOKEN) }.onFailure { log("token not removed", it) }
+        runCatching { secrets.remove(Secrets.TOKEN, Secrets.REFRESH, Secrets.ACCESS_UNTIL) }.onFailure { log("token not removed", it) }
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
     }
 }

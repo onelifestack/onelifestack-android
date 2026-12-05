@@ -8,8 +8,7 @@ import com.onelifestack.android.contract.RecoveryCode
 import com.onelifestack.android.onboarding.MemoryReminders
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Onboarding.Step
-import com.onelifestack.android.pairing.ClaimerDriver
-import com.onelifestack.android.pairing.NewDeviceDriver
+import com.onelifestack.android.browserSignIn
 import com.onelifestack.android.sync.RoundResult
 import com.onelifestack.android.sync.SyncRunner
 import com.onelifestack.android.usage.AppToday
@@ -33,6 +32,7 @@ import java.time.LocalDate
 class OnboardingFlowTest {
     private val server = FakeServerApi()
     private val secrets = MemorySecrets()
+    private val browser = com.onelifestack.android.FakeBrowser(server, secrets)
     private val reminders = MemoryReminders()
     private val root = ByteArray(16) { (it * 7).toByte() }
     private val code = RecoveryCode.rootToCode(root)
@@ -71,7 +71,7 @@ class OnboardingFlowTest {
         acc.check = com.onelifestack.android.account.AccountCheck.seal(root)
         server.devices += FakeServerApi.Device("web-1", acc.user.id, "", "", "web-session") // the account's browser
         val c = controller()
-        c.signIn(false, "a@b.c", "pw")
+        c.browserSignIn()
         runCurrent()
         c.enterCode(c.screen.value as Screen.EnterRecovery, code)
         runCurrent()
@@ -137,7 +137,7 @@ class OnboardingFlowTest {
         runCurrent()
         assertTrue((c.screen.value as Screen.SignIn).again)
         assertNotNull(secrets.get(Secrets.ROOT)) // a 401 alone wipes nothing
-        c.signIn(true, "a@b.c", "password")
+        c.browserSignIn()
         runCurrent()
         assertEquals(Screen.Welcome("This phone was removed from your account. Sign in again to add it back."), c.screen.value)
         assertTrue(gone > 0)
@@ -200,10 +200,10 @@ class OnboardingFlowTest {
         val c = AppController(
             server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
             flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
-            onboarding = Onboarding(secrets, 34, store), screenTime = watched,
+            onboarding = Onboarding(secrets, 34, store), screenTime = watched, browser = browser,
         )
         main { c.retryStart() }
-        main { c.create("a@b.c", "password", "A", "") }
+        main { c.browserSignIn() }
         main { c.recoveryKept(c.screen.value as Screen.ShowRecovery) }
         main { c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, code.takeLast(4)) }
         main { c.onboardName("Phone") }
@@ -237,9 +237,9 @@ class OnboardingFlowTest {
         val c = AppController(
             server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope, StandardTestDispatcher(testScheduler),
             flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { roots++; root.copyOf() }),
-            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
+            onboarding = Onboarding(secrets, 34, reminders), screenTime = st, browser = browser,
         ).also { it.retryStart(); runCurrent() }
-        c.create("a@b.c", "password", "A", "")
+        c.browserSignIn()
         runCurrent()
         val shown = c.screen.value as Screen.ShowRecovery
         assertEquals(code, shown.code)
@@ -354,7 +354,7 @@ class OnboardingFlowTest {
         acc.check = com.onelifestack.android.account.AccountCheck.seal(root)
         server.devices += FakeServerApi.Device("web-1", acc.user.id, "", "", "web-session")
         val c = controller()
-        c.signIn(false, "a@b.c", "pw")
+        c.browserSignIn()
         runCurrent()
         c.enterCode(c.screen.value as Screen.EnterRecovery, code)
         runCurrent()
@@ -442,10 +442,11 @@ class OnboardingFlowTest {
         onboarding = Onboarding(secrets, sdk, reminders),
         screenTime = st,
         onAccountGone = onAccountGone,
+        browser = browser,
     ).also { it.retryStart(); runCurrent() }
 
     private fun TestScope.createdAccount(c: AppController) {
-        c.create("a@b.c", "password", "A", "")
+        c.browserSignIn() // a new account, made on the sign-in page
         runCurrent()
         c.recoveryKept(c.screen.value as Screen.ShowRecovery)
         c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, code.takeLast(4))
@@ -534,77 +535,12 @@ class OnboardingFlowTest {
         val c2 = AppController(
             server, secrets, "Pixel 8", { testScheduler.currentTime }, backgroundScope,
             StandardTestDispatcher(testScheduler), flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
-            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
+            onboarding = Onboarding(secrets, 34, reminders), screenTime = st, browser = browser,
         )
         c2.retryStart()
         c2.onStart() // MainActivity.onStart, before start() has read anything
         runCurrent()
         assertEquals(Step.NOTIFICATIONS, c2.onboard.step)
-    }
-
-    @Test fun aPhoneAddedByQrNamesItselfAndAsksForAccessOnly() = runTest {
-        val owner = server.addAccount("owner@x.y")
-        server.sessions["claimer"] = owner.user.id
-        val c = controller(sdk = 30)
-        c.showCode()
-        runCurrent()
-        val code = ((c.screen.value as Screen.ShowCode).state as NewDeviceDriver.State.ShowCode).code
-        val claimer = ClaimerDriver(server, "claimer")
-        val compare = async { claimer.start(code.replace("-", "")) }
-        advanceTimeBy(10_000)
-        compare.await()
-        c.confirmJoin()
-        claimer.approve(root)
-        advanceTimeBy(5_000)
-        assertEquals(Step.NAME, c.onboard.step)
-        c.onboardName("Tablet")
-        runCurrent()
-        c.skipStep() // Usage Access
-        runCurrent()
-        assertTrue(c.screen.value is Screen.Home) // no notifications below 13; no starters or sync after a QR join
-    }
-
-    /** Review L7: a QR join cut off after the root was stored still onboards as a QR device (no starters, no sync). */
-    @Test fun aQrJoinCutOffMidFinishStillOnboardsAsAQrDevice() = runTest {
-        val owner = server.addAccount("owner@x.y")
-        server.sessions["claimer"] = owner.user.id
-        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val slowMe = object : com.onelifestack.android.net.ServerApi by server {
-            override suspend fun me(token: String): com.onelifestack.android.net.User {
-                gate.await() // the process dies here
-                return server.me(token)
-            }
-        }
-        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
-        val c = AppController(
-            slowMe, secrets, "Pixel 8", { testScheduler.currentTime }, process1,
-            StandardTestDispatcher(testScheduler), flows = AccountFlows(slowMe, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
-            onboarding = Onboarding(secrets, 34, reminders), screenTime = st,
-        )
-        c.retryStart()
-        runCurrent()
-        c.showCode()
-        runCurrent()
-        val code = ((c.screen.value as Screen.ShowCode).state as NewDeviceDriver.State.ShowCode).code
-        val claimer = ClaimerDriver(server, "claimer")
-        val compare = async { claimer.start(code.replace("-", "")) }
-        advanceTimeBy(10_000)
-        compare.await()
-        c.confirmJoin()
-        claimer.approve(root)
-        advanceTimeBy(5_000)
-        assertEquals(Screen.Finishing, c.screen.value)
-        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
-
-        val c2 = controller()
-        assertEquals(Step.NAME, c2.onboard.step)
-        c2.onboardName("Tablet")
-        runCurrent()
-        c2.skipStep() // Usage Access
-        runCurrent()
-        c2.skipStep() // notifications
-        runCurrent()
-        assertTrue("was ${c2.screen.value}", c2.screen.value is Screen.Home) // not the starters
     }
 
     @Test fun backFromDevicesDuringOnboardingReturnsToTheStep() = runTest {
@@ -640,7 +576,7 @@ class OnboardingFlowTest {
         secrets.remove(Secrets.TOKEN) // signed out by the server; the next start asks for the password
         val c2 = controller()
         assertTrue((c2.screen.value as Screen.SignIn).again)
-        c2.signIn(true, "a@b.c", "password")
+        c2.browserSignIn()
         runCurrent()
         assertEquals(Step.USAGE, c2.onboard.step)
     }

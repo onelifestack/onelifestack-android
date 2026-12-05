@@ -82,44 +82,12 @@ class FakeWire {
 class OlsApiTest {
     private val pub = ByteArray(32) { 3 }
 
-    @Test fun tokenSendsTheDeviceNameWithoutBearerAndReadsALenientUser() = runBlocking {
-        val w = FakeWire().answer(
-            200,
-            """{"token":"T","expiresAt":"2027-01-01T00:00:00Z","user":{"id":"u1","email":"a@b.c","settings":{"x":1.5,"y":null}}}""",
-        )
-        val r = w.api().token("a@b.c", "pw", "Pixel 8")
-        assertEquals("T", r.token)
-        assertEquals(User("u1", "a@b.c"), r.user)
+    @Test fun meSendsTheBearerAndReadsALenientUser() = runBlocking {
+        val w = FakeWire().answer(200, """{"id":"u1","email":"a@b.c","settings":{"x":1.5,"y":null}}""")
+        assertEquals(User("u1", "a@b.c"), w.api().me("T"))
         val s = w.seen.single()
-        assertEquals("POST", s.request.method)
-        assertEquals("https://ols.test/api/auth/token", s.request.url.toString())
-        assertNull(s.header("Authorization"))
-        assertEquals("Pixel 8", s.json.getString("deviceName"))
-    }
-
-    @Test fun registerFetchesCsrfAndSendsItAsHeaderAndCookieThenEndsTheCookieSession() = runBlocking {
-        val w = FakeWire()
-            .answer(200, """{"headerName":"X-XSRF-TOKEN","token":"abc"}""")
-            .answer(201, """{"id":"u1","email":"a@b.c"}""", mapOf("Set-Cookie" to "ols_session=JWT; Path=/; HttpOnly"))
-            .answer(204)
-        w.api().register("a@b.c", "pw", "A", inviteToken = " inv ")
-        assertEquals("/api/auth/csrf", w.seen[0].request.url.encodedPath)
-        val reg = w.seen[1]
-        assertEquals("abc", reg.header("X-XSRF-TOKEN"))
-        assertEquals("XSRF-TOKEN=abc", reg.header("Cookie"))
-        assertEquals("inv", reg.json.getString("inviteToken"))
-        assertEquals("/api/auth/logout", w.seen[2].request.url.encodedPath)
-        assertTrue(w.seen[2].header("Cookie")!!.contains("ols_session=JWT"))
-    }
-
-    @Test fun theCsrfValueComesFromTheXsrfCookieWhenTheServerSetsOne() = runBlocking {
-        val w = FakeWire()
-            .answer(200, """{"headerName":"X-XSRF-TOKEN","token":"masked"}""", mapOf("Set-Cookie" to "XSRF-TOKEN=raw123; Path=/"))
-            .answer(201, """{"id":"u1","email":"a@b.c"}""")
-        w.api().register("a@b.c", "pw", "A", null)
-        assertEquals("raw123", w.seen[1].header("X-XSRF-TOKEN"))
-        assertEquals("XSRF-TOKEN=raw123", w.seen[1].header("Cookie"))
-        assertFalse(w.seen[1].json.has("inviteToken"))
+        assertEquals("GET", s.request.method)
+        assertEquals("Bearer T", s.header("Authorization"))
     }
 
     @Test fun pairCreateAndPollSendNoBearerAndPollCarriesTheSecret() = runBlocking {
@@ -198,7 +166,7 @@ class OlsApiTest {
         val w = FakeWire().dropMidBody().answer(200, """{"token":"T"}""").answer(200, "[1]")
         val api = w.api()
         assertEquals(0 to "network", errorOf { api.me("T") }.let { it.status to it.code })
-        assertEquals("bad_reply", codeOf { api.token("a", "b", "c") })
+        assertEquals("bad_reply", codeOf { api.me("T") })
         assertEquals("bad_reply", codeOf { api.listDevices("T") })
     }
 
@@ -258,22 +226,12 @@ class OlsApiTest {
         for (u in urls) assertTrue(u, u.isEmpty() || u.startsWith("https://"))
     }
 
-    /** Minor (phase 2c): cancelling a sign-up during its best-effort logout cancels it, it isn't swallowed. */
-    @Test fun aCancelDuringTheRegisterLogoutIsNotSwallowed() = runBlocking {
-        val started = kotlinx.coroutines.CompletableDeferred<kotlinx.coroutines.Job>()
-        val w = FakeWire()
-            .answer(200, """{"headerName":"X-XSRF-TOKEN","token":"abc"}""")
-            .answer(201, """{"id":"u1","email":"a@b.c"}""", mapOf("Set-Cookie" to "ols_session=JWT; Path=/"))
-            .answer(204)
-        w.onRequest = { if (it.request.url.encodedPath == "/api/auth/logout") runBlocking { started.await() }.cancel() }
-        val after = java.util.concurrent.atomic.AtomicBoolean(false)
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            w.api().register("a@b.c", "pw", "A", null)
-            after.set(true)
-        }
-        started.complete(job)
-        job.join()
-        assertFalse("register returned normally after the cancel", after.get())
+    /** Phase 1b: the accounts issuer is https too (or unset, as in release until the owner sets it). */
+    @Test fun everyBuildsAccountsUrlIsHttpsOrEmpty() {
+        val gradle = java.io.File("build.gradle.kts").readText()
+        val urls = Regex("""buildConfigField\("String",\s*"ACCOUNTS_URL",\s*"\\"([^"\\]*)\\""\)""").findAll(gradle).map { it.groupValues[1] }.toList()
+        assertEquals("debug and release each set one", 2, urls.size)
+        for (u in urls) assertTrue(u, u.isEmpty() || u.startsWith("https://"))
     }
 
     @Test fun theVaultCheckReadsNoneOrABlobAndAConflictingPutIsFalse() = runBlocking {

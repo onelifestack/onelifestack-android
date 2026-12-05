@@ -1,6 +1,9 @@
 package com.onelifestack.android
 
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import com.onelifestack.account.SignIn
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -85,6 +88,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             vm.appLockOn.collect { on -> if (on != null) applySecure(on) }
         }
+        // phase 1b: Sign in opens the accounts page in the browser (a Custom Tab where the browser has them)
+        lifecycleScope.launch {
+            model.browserLaunch.collect { i ->
+                try {
+                    startActivity(i as Intent)
+                } catch (_: ActivityNotFoundException) {
+                    model.browserMissing()
+                }
+            }
+        }
+        takeRedirect(intent)
         setContent {
             MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
                 Scaffold { inner ->
@@ -114,7 +128,23 @@ class MainActivity : ComponentActivity() {
         confirm.launch(i)
     }
 
-    // A pairing code stops rotating and polling in the background and comes back fresh (AppController.onStart).
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeRedirect(intent)
+    }
+
+    /**
+     * The sign-in page's redirect, forwarded by [SignInRedirectActivity]. Taken once: the data is cleared so a
+     * recreated activity doesn't complete it twice.
+     */
+    private fun takeRedirect(i: Intent?) {
+        val data = i?.data ?: return
+        if (data.scheme != SignIn.REDIRECT_URI.substringBefore(':')) return
+        i.data = null
+        model.browserReturned(data.toString())
+    }
+
+    // Back from the browser without a redirect: the sign-in screen stops waiting (AppController.onStart).
     override fun onStart() {
         super.onStart()
         model.onStart()
@@ -133,7 +163,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        model.onStop(changingConfigurations = isChangingConfigurations)
         if (!isChangingConfigurations) vm.stoppedAt = SystemClock.elapsedRealtime()
         super.onStop()
     }
