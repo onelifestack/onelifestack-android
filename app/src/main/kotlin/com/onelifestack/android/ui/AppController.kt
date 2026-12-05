@@ -1,5 +1,6 @@
 package com.onelifestack.android.ui
 
+import com.onelifestack.account.TokenLock
 import com.onelifestack.android.account.ACCOUNT_CHANGED
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.CODE_PENDING
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -44,7 +46,9 @@ class AppController(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
-    private val flows: AccountFlows = AccountFlows(api, secrets, name),
+    /** The token holder's refresh lock (the app passes its holder): every write to the tokens here takes it. */
+    private val tokenLock: TokenLock = TokenLock.NONE,
+    private val flows: AccountFlows = AccountFlows(api, secrets, name, tokenLock = tokenLock),
     /** Null: no onboarding (the phase 2 tests); the app always passes one. */
     private val onboarding: Onboarding? = null,
     /** Null: no screen time (the phase 2 tests); the app always passes one. */
@@ -258,7 +262,7 @@ class AppController(
                     accountGone()
                     _screen.value = Screen.Welcome(UNLINKED)
                 }
-                SyncRunner.Outcome.SignedOut -> if (hasToken()) signedOut()
+                SyncRunner.Outcome.SignedOut -> if (signedInHere()) signedOut()
                 SyncRunner.Outcome.NotReady ->
                     if (_screen.value is Screen.Home && !runCatching { flows.hasStoredRoot() }.getOrDefault(true)) {
                         accountGone()
@@ -469,7 +473,7 @@ class AppController(
     /** From "Sign in again": drop this phone's copy of the old account (its data stays on the account's other devices). */
     fun forgetAccount() {
         io({ _screen.value = Screen.Welcome(it) }) {
-            secrets.clear()
+            tokenLock.locked { secrets.clear() }
             email = ""
             accountGone()
             _screen.value = Screen.Welcome()
@@ -484,6 +488,7 @@ class AppController(
      */
     fun signInWithBrowser() {
         val b = browser ?: return
+        if ((_screen.value as? Screen.SignIn)?.busy == true) return // one sign-in at a time (an exchange may be under way)
         val again = (_screen.value as? Screen.SignIn)?.again == true
         val here = Screen.SignIn(again, email)
         _screen.value = here.copy(busy = true)
@@ -507,6 +512,11 @@ class AppController(
      */
     fun browserReturned(redirect: String) {
         val b = browser ?: return
+        // busy at once, on the caller's thread: onStart (which may run before or after this) then leaves it alone, so
+        // the Sign in button never comes back mid-exchange (PR #10 review 3)
+        val before = _screen.value
+        val claimed = (before as? Screen.SignIn)?.takeIf { !it.busy }?.copy(busy = true, waiting = false)
+            ?.takeIf { _screen.compareAndSet(before, it) }
         io({ e ->
             val s = _screen.value as? Screen.SignIn ?: Screen.SignIn(again = runCatching { flows.hasStoredRoot() }.getOrDefault(false), email)
             _screen.value = s.copy(busy = false, waiting = false, error = e)
@@ -516,6 +526,7 @@ class AppController(
             // process died) leaves the screen alone
             if (!b.pending()) {
                 log("a sign-in redirect with nothing pending: ignored", null)
+                if (claimed != null) _screen.compareAndSet(claimed, before) // as it was, unless it moved on meanwhile
                 return@io
             }
             val again = flows.hasStoredRoot()
@@ -524,7 +535,12 @@ class AppController(
                 b.complete(redirect)
             } catch (e: com.onelifestack.account.SignInFailed) {
                 log("sign-in refused: ${e.code}", null)
-                throw FlowError(e.code, if (e.code == com.onelifestack.account.SignInFailed.STATE_MISMATCH || e.code == com.onelifestack.account.SignInFailed.NONE_PENDING) SIGN_IN_STALE else SIGN_IN_REFUSED)
+                val stale = e.code in setOf(
+                    com.onelifestack.account.SignInFailed.STATE_MISMATCH,
+                    com.onelifestack.account.SignInFailed.NONE_PENDING,
+                    com.onelifestack.account.SignInFailed.EXPIRED,
+                )
+                throw FlowError(e.code, if (stale) SIGN_IN_STALE else SIGN_IN_REFUSED)
             } catch (e: java.io.IOException) {
                 throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
             }
@@ -669,7 +685,7 @@ class AppController(
             } catch (e: Exception) {
                 log("sign-in not ended on the server", e) // signed out here anyway; Devices elsewhere can unlink it
             }
-            secrets.clear()
+            tokenLock.locked { secrets.clear() }
             email = ""
             accountGone()
             _screen.value = Screen.Welcome(SIGNED_OUT_HERE)
@@ -742,7 +758,8 @@ class AppController(
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
-            is Screen.SignIn -> if (s.waiting) _screen.value = s.copy(waiting = false)
+            // compare-and-set: a redirect being handled (busy) is never undone by this (PR #10 review 3)
+            is Screen.SignIn -> _screen.update { cur -> if (cur is Screen.SignIn && cur.waiting && !cur.busy) cur.copy(waiting = false) else cur }
             else -> Unit
         }
     }
@@ -780,9 +797,9 @@ class AppController(
             }
         } catch (e: ApiError) {
             val s = _screen.value
-            if (e.status == 401 && hasToken()) signedOut() else onError(Nav.message(e, s is Screen.TypeCode || s is Screen.Scan))
+            if (e.status == 401 && signedInHere()) signedOut() else onError(Nav.message(e, s is Screen.TypeCode || s is Screen.Scan))
         } catch (e: PairingFailed) {
-            if (e.reason == "unauthorized" && hasToken()) signedOut() else onError(e.plain)
+            if (e.reason == "unauthorized" && signedInHere()) signedOut() else onError(e.plain)
         } catch (e: Exception) { // never crash the app over one step; say so and let the person retry
             log("step failed", e)
             onError("Something went wrong. Try again.")
@@ -807,13 +824,20 @@ class AppController(
         const val SIGNED_OUT_HERE = "You're signed out of this phone and its copy of your data was cleared. Your other devices keep theirs."
     }
 
-    private fun hasToken() = runCatching { secrets.getString(Secrets.TOKEN) != null }.getOrDefault(false)
+    /**
+     * A 401 means "sign in again" when this phone holds a sign-in, or held one a moment ago: the token holder drops
+     * the tokens itself when a refresh is refused or its answer can't be stored (PR #10 review 4), and the root stays.
+     */
+    private fun signedInHere() = runCatching {
+        secrets.get(Secrets.TOKEN) != null || secrets.get(Secrets.ROOT) != null
+    }.getOrDefault(false)
 
     /** The server ended this sign-in (even a refresh was refused): keep the root and device, sign in again. */
-    private fun signedOut() {
+    private suspend fun signedOut() {
         cancelJobs()
         // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
-        runCatching { secrets.remove(Secrets.TOKEN, Secrets.REFRESH, Secrets.ACCESS_UNTIL) }.onFailure { log("token not removed", it) }
+        runCatching { tokenLock.locked { secrets.remove(Secrets.TOKEN, Secrets.REFRESH, Secrets.ACCESS_UNTIL) } }
+            .onFailure { if (it is CancellationException) throw it; log("token not removed", it) }
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
     }
 }

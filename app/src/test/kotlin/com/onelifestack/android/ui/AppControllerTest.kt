@@ -399,6 +399,93 @@ class AppControllerTest {
         assertNotNull(home.note)
     }
 
+    // ---- PR #10 review ----
+
+    /**
+     * Review 3: back from the browser with the redirect, `onStart` and [AppController.browserReturned] both write the
+     * screen. Whichever runs first, the screen stays busy through the exchange: no Sign in button mid-exchange.
+     */
+    @Test fun theSignInScreenStaysBusyWhenOnStartRunsBeforeTheRedirectIsHandled() = runTest {
+        val c = started()
+        c.signInWithBrowser()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).waiting)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        browser.gate = gate
+        c.browserReturned(FakeBrowser.REDIRECT) // its coroutine hasn't run yet
+        c.onStart()
+        assertEquals(Screen.SignIn(again = false, busy = true), c.screen.value)
+        runCurrent() // mid-exchange
+        c.onStart()
+        assertEquals(Screen.SignIn(again = false, busy = true), c.screen.value)
+        c.signInWithBrowser() // a tap that got through is ignored while busy
+        runCurrent()
+        assertEquals(1, browser.prepared)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.ShowRecovery)
+    }
+
+    @Test fun aStrayRedirectOnTheSignInScreenLeavesItAsItWas() = runTest {
+        val c = started()
+        c.signInWithBrowser()
+        runCurrent()
+        c.onStart() // back without finishing
+        val before = c.screen.value
+        browser.pending = false
+        c.browserReturned(FakeBrowser.REDIRECT)
+        runCurrent()
+        assertEquals(before, c.screen.value)
+    }
+
+    /**
+     * Review 4: the token holder could not store a rotated token and dropped the sign-in mid-call (the root stays).
+     * The 401 that follows is "Sign in again", the same as a sign-in the server ended.
+     */
+    @Test fun aSignInDroppedMidCallGoesToSignInAgain() = runTest {
+        signedInFirstDevice()
+        val dropping = object : ServerApi by server {
+            override suspend fun listDevices(token: String): List<com.onelifestack.android.net.DeviceView> {
+                secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL)
+                throw com.onelifestack.android.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
+            }
+        }
+        val c = started(dropping)
+        c.goDevices()
+        runCurrent()
+        val s = c.screen.value as Screen.SignIn
+        assertTrue(s.again)
+        assertNotNull(secrets.get(Secrets.ROOT))
+    }
+
+    private class CountingLock : com.onelifestack.account.TokenLock {
+        var held = 0
+        override suspend fun <T> locked(block: () -> T): T { held++; return block() }
+    }
+
+    /** Review 5: the controller's own token writes (and the account flows it builds) go through the token lock. */
+    @Test fun tokenWritesTakeTheTokenLock() = runTest {
+        val lock = CountingLock()
+        val c = AppController(
+            api = server, secrets = secrets, name = "Test phone", elapsedMs = { testScheduler.currentTime },
+            scope = backgroundScope, dispatcher = StandardTestDispatcher(testScheduler), browser = browser,
+            tokenLock = lock,
+        )
+        c.retryStart()
+        runCurrent()
+        c.browserSignIn() // a new account: its root and token are kept
+        runCurrent()
+        val shown = c.screen.value as Screen.ShowRecovery // the default flows: a random root, so its own code
+        val afterKeep = lock.held
+        assertTrue("the account flows keep the token under the lock", afterKeep > 0)
+        server.sessions.clear()
+        c.recoveryKept(shown)
+        c.confirmTyped(c.screen.value as Screen.ConfirmRecovery, shown.code.takeLast(4))
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        assertTrue("signed out under the lock", lock.held > afterKeep)
+    }
+
     @Test fun aFailedTokenRemovalOnSignOutDoesNotCrash() = runTest {
         signedInFirstDevice()
         val c = started()

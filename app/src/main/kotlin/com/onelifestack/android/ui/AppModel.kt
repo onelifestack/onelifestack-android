@@ -57,6 +57,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         dispatcher = Dispatchers.IO,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        tokenLock = screenTime.account, // the process's one refresh lock, for the controller's and flows' token writes
         onboarding = Onboarding(secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         onAccountGone = { ScreenTimeService.reset(app) },

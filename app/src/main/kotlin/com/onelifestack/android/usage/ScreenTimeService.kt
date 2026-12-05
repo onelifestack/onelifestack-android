@@ -34,6 +34,7 @@ import com.onelifestack.android.reminders.ReminderRunner
 import com.onelifestack.android.reminders.phoneInUse
 import com.onelifestack.android.sync.SyncRunner
 import com.onelifestack.android.ui.AppController
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -64,13 +65,23 @@ class ScreenTimeService private constructor(
 
     /**
      * This phone's sign-in: the one token holder of the process (the app, its jobs and [AccountService] for other
-     * OneLifeStack apps), so refreshes are never sent twice. Sign-out ends the session on the server first.
+     * OneLifeStack apps), so refreshes are never sent twice. Sign-out ends the session on the server first. This
+     * service is built on the main thread (AppModel, a cold bind from another app), so the holder reads nothing when
+     * built; its state is read here off the main thread (PR #10 review 1).
      */
     val account: TokenHolder = TokenHolder(
         secrets,
         tokenEndpoint = { HttpTokenEndpoint(client, discovery::endpoints) },
         endSession = { api.endSession(it) },
-    )
+    ).also { h ->
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                h.load()
+            } catch (e: Exception) { // a lost key: the app finds it on its own start and says so
+                Log.w(TAG, "sign-in not read", e)
+            }
+        }
+    }
 
     /** A browser sign-in (PKCE) for this phone, named [deviceName] in the account's devices. */
     fun signIn(deviceName: String) = SignIn(secrets, discovery::endpoints, account, deviceName)

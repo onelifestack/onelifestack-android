@@ -9,6 +9,7 @@ import com.onelifestack.android.net.RebindBody
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
+import com.onelifestack.account.TokenLock
 import java.security.SecureRandom
 
 /** A step the person can act on (a refused code, another account's sign-in, a device that was unlinked). */
@@ -45,6 +46,8 @@ class AccountFlows(
     private val localNowMs: () -> Long = System::currentTimeMillis,
     private val newRoot: () -> ByteArray = { ByteArray(16).also { SecureRandom().nextBytes(it) } },
     private val newKeys: () -> DeviceKeys = DeviceKeys::generate,
+    /** The token holder's refresh lock: every write here to the tokens takes it (PR #10 review 5). */
+    private val tokenLock: TokenLock = TokenLock.NONE,
 ) {
     /** A new account whose recovery code is shown and confirmed before the account is claimed with it. */
     class NewAccount(val token: String, val user: User, val root: ByteArray) {
@@ -64,7 +67,7 @@ class AccountFlows(
      * the process then never leaves an account whose code nobody saw ([pendingAccount] resumes it). The only place a
      * root is made: Back never comes here ([storedAccount] shows the same code again).
      */
-    fun startFresh(token: String, user: User): NewAccount {
+    suspend fun startFresh(token: String, user: User): NewAccount {
         val acc = NewAccount(token, user, newRoot())
         keep(acc.root, token, user, mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
         return acc
@@ -177,7 +180,7 @@ class AccountFlows(
      * An empty account (a sign-up cut off before its code was kept): a fresh code ([startFresh]), the only way in,
      * since a typed code needs a check to open (ruling 2).
      */
-    fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
+    suspend fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
 
     /**
      * The sign-in ended (401) but the root and device are kept: the browser signed in again ([token], already stored
@@ -195,7 +198,9 @@ class AccountFlows(
         }
         if (other) throw FlowError(OTHER_ACCOUNT, "That's a different account from the one on this phone.")
         val t = TokenReply(token, user)
-        secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
+        tokenLock.locked {
+            secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
+        }
         // an unconfirmed code: the confirm step claims the account and registers this phone ([finish]), not a sign-in
         if (!codePending()) ensureRegistered(t.token, t.user.id)
     }
@@ -225,8 +230,10 @@ class AccountFlows(
         if (hasStoredRoot()) throw FlowError(ACCOUNT_ON_PHONE, "This phone already has an account.")
         // The token is minted once: keep it with the root before any other call can fail. [extra] (how this phone
         // joined, for onboarding) is kept in the same write, so a cut-off join still knows it came by QR.
-        secrets.clear() // leftovers without a root (an old device id or keys)
-        secrets.putAll(extra + mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
+        tokenLock.locked {
+            secrets.clear() // leftovers without a root (an old device id or keys)
+            secrets.putAll(extra + mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
+        }
         val user = api.me(token)
         keep(root, token, user.copy(email = user.email.ifEmpty { email }))
         ensureRegistered(token, user.id)
@@ -296,9 +303,10 @@ class AccountFlows(
 
     /**
      * Stores the account. Anything left from another account (a device id, its keys, a re-bind time) is wiped first,
-     * or [ensureRegistered] would look for the old device in the new account and call this phone unlinked.
+     * or [ensureRegistered] would look for the old device in the new account and call this phone unlinked. The read of
+     * the sign-in it carries over and the write are one step under the token lock, so a refresh can't rotate between.
      */
-    private fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) {
+    private suspend fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) = tokenLock.locked {
         val previous = secrets.getString(Secrets.USER_ID)
         // the sign-in that brought [token] (its refresh token and expiry) survives the wipe of the old account
         val signIn = listOf(Secrets.REFRESH, Secrets.ACCESS_UNTIL).mapNotNull { k -> secrets.get(k)?.let { k to it } }.toMap()

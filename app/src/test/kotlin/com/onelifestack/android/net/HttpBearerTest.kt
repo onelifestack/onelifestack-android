@@ -24,6 +24,17 @@ class HttpBearerTest {
         }
     }
 
+    /** Secrets whose writes fail on demand, as `SecretStore` does when its commit fails. */
+    private class FailingWrites(
+        private val inner: com.onelifestack.android.account.MemorySecrets = com.onelifestack.android.account.MemorySecrets(),
+    ) : com.onelifestack.account.Secrets by inner {
+        var failWrites = false
+        override fun putAll(values: Map<String, ByteArray>) {
+            check(!failWrites) { "secret_store_write_failed" }
+            inner.putAll(values)
+        }
+    }
+
     private fun http(w: FakeWire, h: Holder) = Http("https://ols.test", w.client, ServerClock { 0 }, h)
 
     @Test fun aTokenHeldTooLongIsSwappedForTheHoldersFreshOne() = runBlocking {
@@ -76,6 +87,38 @@ class HttpBearerTest {
             assertEquals(ApiError.NETWORK, e.code)
         }
         assertEquals(0, w.seen.size)
+    }
+
+    /**
+     * PR #10 review 4: the real token holder refreshes, the server rotates, and this phone can't store the answer
+     * (`secret_store_write_failed`). The call ends as a 401 (the app's "Sign in again"), never an exception out of Http.
+     */
+    @Test fun aRotatedTokenThatCantBeStoredEndsAsA401() = runBlocking {
+        val secrets = FailingWrites()
+        secrets.putAll(mapOf(
+            com.onelifestack.account.Secrets.ACCESS to "A1".encodeToByteArray(),
+            com.onelifestack.account.Secrets.REFRESH to "R1".encodeToByteArray(),
+            com.onelifestack.account.Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), // ran out
+        ))
+        val endpoint = object : com.onelifestack.account.TokenEndpoint {
+            override suspend fun exchange(code: String, verifier: String, redirectUri: String) = error("not here")
+            override suspend fun refresh(refreshToken: String) = com.onelifestack.account.Tokens("A2", "R2", 900)
+        }
+        val holder = com.onelifestack.account.TokenHolder(secrets, { endpoint }, now = { 1_000_000L })
+        secrets.failWrites = true
+        val w = FakeWire().answer(401)
+        val http = Http("https://ols.test", w.client, ServerClock { 0 }, object : Bearers {
+            override suspend fun fresh(token: String) = holder.freshFor(token)
+            override suspend fun renew(failed: String) = holder.renew(failed)
+        })
+        try {
+            http.send("GET", "/api/devices", bearer = "A1")
+            fail()
+        } catch (e: ApiError) {
+            assertEquals(401, e.status)
+        }
+        assertEquals(com.onelifestack.account.AccountState.SignedOut, holder.state.value)
+        assertEquals(null, secrets.get(com.onelifestack.account.Secrets.REFRESH))
     }
 
     @Test fun callsWithoutABearerAreLeftAlone() = runBlocking {
