@@ -31,6 +31,19 @@ class TokenHolder(
     /** Who is signed in; every bound app hears a sign-out through it ([AccountService]). */
     val state: StateFlow<AccountState> = _state
 
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<(AccountState) -> Unit>()
+
+    /** Called on the changing thread with each new [state] (for [AccountService], which has no coroutine scope). */
+    fun onChange(listener: (AccountState) -> Unit) { listeners += listener }
+
+    fun removeOnChange(listener: (AccountState) -> Unit) { listeners -= listener }
+
+    private fun publish(s: AccountState) {
+        val before = _state.value
+        _state.value = s
+        if (before != s) listeners.forEach { runCatching { it(s) } }
+    }
+
     internal fun endpoint(): TokenEndpoint = tokenEndpoint()
 
     /**
@@ -112,13 +125,11 @@ class TokenHolder(
         )
         t.refresh?.let { values[Secrets.REFRESH] = it.encodeToByteArray() }
         secrets.putAll(values)
-        return read().also { _state.value = it }
+        return read().also { publish(it) }
     }
 
     /** The tokens were changed or removed by someone else in this process (the app's own sign-out, a wipe). */
-    fun reload() {
-        _state.value = read()
-    }
+    fun reload(): AccountState = read().also { publish(it) }
 
     private suspend fun refreshLocked(refresh: String): String? = try {
         val t = endpoint().refresh(refresh)
@@ -132,7 +143,7 @@ class TokenHolder(
 
     private fun discard() {
         secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
-        _state.value = AccountState.SignedOut
+        publish(AccountState.SignedOut)
     }
 
     private class Current(val access: String, val refresh: String?, val until: Long?)
@@ -140,7 +151,7 @@ class TokenHolder(
     /** The stored tokens; [state] follows them (the app also writes them: an old sign-in, a wipe). */
     private fun current(): Current? {
         val access = secrets.getString(Secrets.ACCESS)
-        if ((access == null) != (_state.value == AccountState.SignedOut)) _state.value = read()
+        if ((access == null) != (_state.value == AccountState.SignedOut)) publish(read())
         if (access == null) return null
         return Current(access, secrets.getString(Secrets.REFRESH), secrets.getString(Secrets.ACCESS_UNTIL)?.toLongOrNull())
     }
