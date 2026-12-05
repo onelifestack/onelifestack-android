@@ -16,19 +16,33 @@ class SignInFailed(val code: String) : Exception(code) {
 
         /** A redirect when no sign-in is under way here (already finished, or never started). */
         const val NONE_PENDING = "none_pending"
+
+        /** The request was made more than [Pending.TTL_MS] ago: the person signs in again. */
+        const val EXPIRED = "expired"
         const val NO_CODE = "no_code"
     }
 }
 
-/** The request sent to the browser, kept in [Secrets] so it survives the process dying meanwhile. */
-internal class Pending(val state: String, val verifier: String) {
-    fun write(secrets: Secrets) =
-        secrets.putAll(mapOf(Secrets.PENDING_SIGN_IN to JSONObject().put("state", state).put("verifier", verifier).toString().encodeToByteArray()))
+/**
+ * The request sent to the browser, kept in [Secrets] so it survives the process dying meanwhile. It lives [TTL_MS]
+ * from [at] (this phone's clock, ms): an older one, one dated in the future by more than that, or one without a time
+ * (the first phase 1b build) is expired.
+ */
+internal class Pending(val state: String, val verifier: String, val at: Long) {
+    fun write(secrets: Secrets) = secrets.putAll(
+        mapOf(Secrets.PENDING_SIGN_IN to JSONObject().put("state", state).put("verifier", verifier).put("at", at).toString().encodeToByteArray()),
+    )
 
     companion object {
-        fun read(secrets: Secrets): Pending? {
+        /** A sign-in left in the browser longer than this starts again. */
+        const val TTL_MS = 15 * 60_000L
+
+        /** The request if one is kept and still live at [now]; null otherwise. */
+        fun read(secrets: Secrets, now: Long): Pending? {
             val o = secrets.getString(Secrets.PENDING_SIGN_IN)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-            return Pending(o.optString("state").ifEmpty { return null }, o.optString("verifier").ifEmpty { return null })
+            val at = o.optLong("at", -1)
+            if (at < 0 || now - at > TTL_MS || at - now > TTL_MS) return null
+            return Pending(o.optString("state").ifEmpty { return null }, o.optString("verifier").ifEmpty { return null }, at)
         }
     }
 }
@@ -49,6 +63,7 @@ class SignIn(
     private val redirectUri: String = REDIRECT_URI,
     private val clientId: String = CLIENT_ID,
     private val random: SecureRandom = SecureRandom(),
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * The browser's intent: a Custom Tab where the browser has them (the session extra), else the browser itself.
@@ -56,7 +71,7 @@ class SignIn(
      */
     suspend fun intent(): Intent {
         val e = discovery()
-        val p = Pending(state = token(16), verifier = token(32))
+        val p = Pending(state = token(16), verifier = token(32), at = now())
         p.write(secrets)
         val uri = Uri.parse(e.authorization).buildUpon()
             .appendQueryParameter("response_type", "code")
@@ -73,21 +88,30 @@ class SignIn(
             .putExtras(Bundle().apply { putBinder(CUSTOM_TABS_SESSION, null) })
     }
 
-    /** True while a request is out (the browser may still come back). */
-    fun pending(): Boolean = Pending.read(secrets) != null
+    /**
+     * True while a request is kept (the browser may still come back), expired or not: a redirect for an expired one
+     * is then said as such by [complete] rather than ignored.
+     */
+    fun pending(): Boolean = secrets.get(Secrets.PENDING_SIGN_IN) != null
 
     /** The person gave up on the browser (Back on the sign-in screen): a late redirect is then refused. */
     fun cancel() = secrets.remove(Secrets.PENDING_SIGN_IN)
 
     /**
      * The redirect. `access_denied` (the person declined) is [AccountState.SignedOut]; any other server error, a
-     * refused code, or a state that isn't ours is [SignInFailed]. A network failure throws an `IOException` and keeps
-     * the request, so the same redirect can be tried again. Off the main thread.
+     * refused code, a state that isn't ours, or a request older than 15 minutes ([SignInFailed.EXPIRED]: no code is
+     * traded) is [SignInFailed]. A network failure throws an `IOException`; the redirect itself is not kept, so the
+     * person signs in again (the request stays until it expires, so a redirect the system delivers again still
+     * matches it). Off the main thread.
      */
     suspend fun complete(result: Intent): AccountState = complete(result.data ?: throw SignInFailed(SignInFailed.NO_CODE))
 
     suspend fun complete(uri: Uri): AccountState {
-        val p = Pending.read(secrets) ?: throw SignInFailed(SignInFailed.NONE_PENDING)
+        val p = Pending.read(secrets, now()) ?: run {
+            if (!pending()) throw SignInFailed(SignInFailed.NONE_PENDING)
+            cancel()
+            throw SignInFailed(SignInFailed.EXPIRED)
+        }
         // a redirect for another request (or forged by another app) never touches this one
         if (uri.getQueryParameter("state") != p.state) throw SignInFailed(SignInFailed.STATE_MISMATCH)
         uri.getQueryParameter("error")?.let { err ->

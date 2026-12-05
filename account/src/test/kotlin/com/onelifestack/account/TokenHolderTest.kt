@@ -184,4 +184,155 @@ class TokenHolderTest {
         assertEquals(1, ended.size)
         assertTrue(ended[0] != a0)
     }
+
+    // ---- PR #10 review ----
+
+    /** Counts reads, so a test can tell whether building the holder touched the store (the Keystore, on main). */
+    private class CountingSecrets(val inner: MemorySecrets = MemorySecrets()) : Secrets by inner {
+        var gets = 0
+        var failWrites = false
+        override fun get(name: String): ByteArray? { gets++; return inner.get(name) }
+        override fun putAll(values: Map<String, ByteArray>) {
+            check(!failWrites) { "secret_store_write_failed" }
+            inner.putAll(values)
+        }
+    }
+
+    /**
+     * Review 1: the holder is built on the main thread (AppModel, a cold bind from another app); the Keystore unwrap
+     * is slow on some phones. Building it reads nothing; the state is published after the first read off main.
+     */
+    @Test fun buildingTheHolderReadsNothing() = runTest {
+        val s = CountingSecrets()
+        s.inner.putAll(mapOf(Secrets.ACCESS to a0.encodeToByteArray()))
+        val h = TokenHolder(s, { endpoint }, now = { now })
+        val heard = mutableListOf<AccountState>()
+        h.onChange { heard += it }
+        assertEquals("no Keystore read while building", 0, s.gets)
+        assertEquals(AccountState.SignedOut, h.state.value)
+        assertEquals(AccountState.SignedIn("user-1"), h.load())
+        assertEquals(AccountState.SignedIn("user-1"), h.state.value)
+        assertEquals(listOf<AccountState>(AccountState.SignedIn("user-1")), heard)
+    }
+
+    @Test fun theFirstTokenAskedForPublishesTheState() = runTest {
+        signedIn()
+        val h = TokenHolder(secrets, { endpoint }, now = { now })
+        assertEquals(a0, h.accessToken())
+        assertEquals(AccountState.SignedIn("user-1"), h.state.value)
+    }
+
+    /**
+     * Review 2: after a failed refresh (offline, 429, 5xx) the next tries wait a cool-down that grows, so the phone stays
+     * under the server's 60 calls per IP per 10 minutes. Inside it the current token is used, or the call fails fast.
+     */
+    @Test fun aFailedRefreshCoolsDownBeforeTheNextTry() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = { throw IOException("token endpoint 503") }
+        repeat(5) { runCatching { holder.accessToken() } }
+        assertEquals("one try, then the cool-down", 1, endpoint.refreshes.size)
+        try {
+            holder.renew(a0)
+            fail("a renew inside the cool-down called out or signed out")
+        } catch (e: IOException) {
+            // fails fast, as offline; the sign-in is kept
+        }
+        assertEquals(1, endpoint.refreshes.size)
+        assertEquals("r0", secrets.getString(Secrets.REFRESH))
+
+        now += 30_000 // the first cool-down is over
+        runCatching { holder.accessToken() }
+        assertEquals(2, endpoint.refreshes.size)
+        now += 30_000 // the second one is longer
+        runCatching { holder.accessToken() }
+        assertEquals(2, endpoint.refreshes.size)
+        now += 30_000
+        endpoint.refreshAnswer = { Tokens("a-new", "r-new", 900) }
+        assertEquals("a-new", holder.accessToken())
+        assertEquals(3, endpoint.refreshes.size)
+
+        // a success ends the cool-down: the next failure waits only the first step again
+        now += 900_000
+        endpoint.refreshAnswer = { throw IOException("offline") }
+        runCatching { holder.accessToken() }
+        now += 30_000
+        runCatching { holder.accessToken() }
+        assertEquals(5, endpoint.refreshes.size)
+    }
+
+    @Test fun insideTheCoolDownATokenWithTimeLeftIsStillHandedOut() = runTest {
+        signedIn(until = now + 50_000) // under the minute's margin: a refresh is due, but the token still works
+        endpoint.refreshAnswer = { throw IOException("429") }
+        assertEquals(a0, holder.accessToken())
+        assertEquals(a0, holder.accessToken())
+        assertEquals(1, endpoint.refreshes.size)
+    }
+
+    /**
+     * Review 4: the server rotated the refresh token but this phone could not store it (`secret_store_write_failed`).
+     * The next refresh would reuse the old one, so the sign-in is over here: signed out (the app says "Sign in again"),
+     * never an exception out of the API call.
+     */
+    @Test fun aFailedStoreAfterRotationSignsOutInsteadOfThrowing() = runTest {
+        val s = CountingSecrets(secrets.also { signedIn(until = now - 1) })
+        val h = TokenHolder(s, { endpoint }, now = { now })
+        s.failWrites = true
+        assertNull(h.accessToken())
+        assertEquals(AccountState.SignedOut, h.state.value)
+        assertNull(secrets.getString(Secrets.REFRESH))
+    }
+
+    @Test fun aFailedStoreAfterA401SignsOutToo() = runTest {
+        val s = CountingSecrets(secrets.also { signedIn() })
+        val h = TokenHolder(s, { endpoint }, now = { now })
+        s.failWrites = true
+        assertNull(h.renew(a0))
+        assertEquals(AccountState.SignedOut, h.state.value)
+    }
+
+    /**
+     * Review 5: a write to the tokens from outside (a new sign-in, the app's sign-out) waits for a refresh in flight,
+     * so the refresh's older answer never lands over it.
+     */
+    @Test fun aWriteFromOutsideWaitsForTheRefreshInFlight() = runTest {
+        signedIn(until = now - 1)
+        val gate = CompletableDeferred<Unit>()
+        endpoint.gate = gate
+        val refreshing = async { holder.accessToken() }
+        runCurrent()
+        val signingIn = async { holder.store(Tokens("a-newer", "r-newer", 900)) }
+        runCurrent()
+        assertEquals("the outside write waits", "r0", secrets.getString(Secrets.REFRESH))
+        gate.complete(Unit)
+        refreshing.await()
+        signingIn.await()
+        assertEquals("the newer sign-in wins", "r-newer", secrets.getString(Secrets.REFRESH))
+        assertEquals("a-newer", secrets.getString(Secrets.ACCESS))
+    }
+
+    @Test fun lockedBlocksWaitForTheRefreshToo() = runTest {
+        signedIn(until = now - 1)
+        val gate = CompletableDeferred<Unit>()
+        endpoint.gate = gate
+        val refreshing = async { holder.accessToken() }
+        runCurrent()
+        val wipe = async { holder.locked { secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL) } }
+        runCurrent()
+        assertEquals("r0", secrets.getString(Secrets.REFRESH))
+        gate.complete(Unit)
+        refreshing.await()
+        wipe.await()
+        assertNull("the refresh's answer never brings a wiped sign-in back", secrets.getString(Secrets.REFRESH))
+    }
+
+    @Test fun aRefreshAnswerAfterAnUnlockedWipeIsNotStored() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = {
+            secrets.clear() // the app wiped the phone meanwhile, without the lock
+            Tokens("a-late", "r-late", 900)
+        }
+        assertNull(holder.accessToken())
+        assertNull(secrets.getString(Secrets.REFRESH))
+        assertNull(secrets.getString(Secrets.ACCESS))
+    }
 }

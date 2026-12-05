@@ -1,6 +1,7 @@
 package com.onelifestack.account
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,13 @@ import java.io.IOException
  * - The new refresh token is stored (with the access token, in one write) before the access token is handed out.
  * - Only a refusal ([TokenRefused]) signs out; a network failure or a server error keeps every token.
  * - A token without a refresh token (an old device token from `POST /api/auth/token`) is handed out as it is.
+ * - A refresh that failed (offline, 429, 5xx) is not tried again before a cool-down (30 s, doubling up to 8 min):
+ *   meanwhile a token with time left is handed out, else the call fails fast as offline. The server allows 60 calls
+ *   per IP per 10 minutes on `/oauth2/token`.
+ * - Every write to the tokens takes the refresh lock ([TokenLock]), so a refresh's older answer never lands over a
+ *   newer sign-in or a sign-out.
+ * - Building it reads nothing (it is built on the main thread; the Keystore is slow on some phones): [state] is
+ *   [AccountState.SignedOut] until the first read ([load], or any token asked for), all off the main thread.
  */
 class TokenHolder(
     private val secrets: Secrets,
@@ -26,9 +34,13 @@ class TokenHolder(
     private val now: () -> Long = System::currentTimeMillis,
     /** `DELETE /api/auth/session` with the access token: ends this phone's session and its refresh token. */
     private val endSession: suspend (String) -> Unit = {},
-) {
+) : TokenLock {
     private val lock = Mutex()
-    private val _state = MutableStateFlow(read())
+    private val _state = MutableStateFlow<AccountState>(AccountState.SignedOut)
+
+    /** Refresh failures in a row, and the time ([now]) before which none is tried again; under [lock]. */
+    private var failures = 0
+    private var coolUntil = 0L
 
     /** Who is signed in; every bound app hears a sign-out through it ([AccountService]). */
     val state: StateFlow<AccountState> = _state
@@ -48,6 +60,12 @@ class TokenHolder(
 
     internal fun endpoint(): TokenEndpoint = tokenEndpoint()
 
+    /** Reads the stored sign-in off the main thread and publishes it to [state]. */
+    suspend fun load(): AccountState = withContext(Dispatchers.IO) { reload() }
+
+    /** Runs [block] (a write to the tokens: a sign-in, a sign-out, a wipe) under the refresh lock. */
+    override suspend fun <T> locked(block: () -> T): T = lock.withLock { block() }
+
     /**
      * An access token with at least a minute left, refreshed if needed; null when signed out (nothing stored, or the
      * server refused the refresh token). An `IOException` when it ran out and the accounts host can't be reached.
@@ -61,7 +79,7 @@ class TokenHolder(
             if (c.refresh == null) return@withLock c.access
             try {
                 refreshLocked(c.refresh)
-            } catch (e: IOException) {
+            } catch (e: IOException) { // offline, or cooling down after a failure: the current one while it lasts
                 if (c.until != null && c.until > now()) c.access else throw e
             }
         }
@@ -83,7 +101,8 @@ class TokenHolder(
 
     /**
      * The API answered 401 to [failed]. If it is still the current token, refresh once; otherwise another caller
-     * already did: take theirs. Null: signed out, or nothing to refresh with (the 401 stands).
+     * already did: take theirs. Null: signed out, or nothing to refresh with (the 401 stands). An `IOException` when
+     * the refresh can't be made now (offline, or cooling down after a failure).
      */
     suspend fun renew(failed: String): String? = lock.withLock {
         val c = current() ?: return@withLock null
@@ -113,8 +132,15 @@ class TokenHolder(
         lock.withLock { discard() }
     }
 
-    /** Keeps a new set of tokens (all in one write) and says who is signed in. */
-    internal fun store(t: Tokens): AccountState {
+    /** A new sign-in's tokens (the browser's code traded), under the refresh lock; says who is signed in. */
+    internal suspend fun store(t: Tokens): AccountState = lock.withLock {
+        failures = 0
+        coolUntil = 0
+        storeLocked(t)
+    }
+
+    /** Keeps a new set of tokens (all in one write). Under [lock]. Throws if the write failed. */
+    private fun storeLocked(t: Tokens): AccountState {
         runCatching { secrets.getString(Secrets.ACCESS) }.getOrNull()?.let { old ->
             synchronized(retired) {
                 retired += old
@@ -139,19 +165,50 @@ class TokenHolder(
      * send the rotated-out token and the server would end the whole sign-in.
      */
     private suspend fun refreshLocked(refresh: String): String? = withContext(NonCancellable) {
-        try {
-            val t = endpoint().refresh(refresh)
-            // a refresh without a new refresh token keeps the old one (the server rotates, so this is only defensive)
-            store(t)
-            t.access
+        val at = now()
+        // inside the cool-down nothing is sent (a clock set back by more than the longest step ends it)
+        if (at < coolUntil && coolUntil - at <= MAX_COOL_MS) throw IOException("token endpoint: cooling down")
+        val t = try {
+            endpoint().refresh(refresh)
         } catch (e: TokenRefused) {
+            failures = 0
+            coolUntil = 0
+            discard()
+            return@withContext null
+        } catch (e: IOException) {
+            failures++
+            coolUntil = now() + minOf(FIRST_COOL_MS shl minOf(failures - 1, 10), MAX_COOL_MS)
+            throw e
+        }
+        failures = 0
+        coolUntil = 0
+        // wiped meanwhile without the lock (a reset): this answer must not bring the sign-in back
+        if (secrets.getString(Secrets.REFRESH) != refresh) return@withContext current()?.access
+        try {
+            // a refresh without a new refresh token keeps the old one (the server rotates, so this is only defensive)
+            storeLocked(t)
+            t.access
+        } catch (e: SecretsLost) {
+            throw e // the app wipes and says so
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // `secret_store_write_failed`: the server rotated, this phone couldn't keep the new refresh token, and the
+            // old one is dead. The sign-in is over here: "Sign in again" (the root and the device stay)
             discard()
             null
         }
     }
 
+    /** Drops the tokens and says signed out, even if the write fails (the in-memory copy is gone anyway). Under [lock]. */
     private fun discard() {
-        secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
+        try {
+            secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // `secret_store_write_failed`: SharedPreferences has already dropped them in memory
+        }
         publish(AccountState.SignedOut)
     }
 
@@ -176,5 +233,9 @@ class TokenHolder(
     private companion object {
         /** Refreshed when less than this is left, so a call never starts with a token about to run out. */
         const val MARGIN_MS = 60_000L
+
+        /** The cool-down after a failed refresh: 30 s, doubling with each failure in a row, at most 8 minutes. */
+        const val FIRST_COOL_MS = 30_000L
+        const val MAX_COOL_MS = 8 * 60_000L
     }
 }

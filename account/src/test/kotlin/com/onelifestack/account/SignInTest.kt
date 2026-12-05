@@ -26,7 +26,7 @@ class SignInTest {
     private val holder = TokenHolder(secrets, { endpoint }, now = { now })
 
     private fun signIn(s: Secrets = secrets, h: TokenHolder = holder) =
-        SignIn(s, discovery = { ENDPOINTS }, tokens = h, deviceName = "Asha's Pixel")
+        SignIn(s, discovery = { ENDPOINTS }, tokens = h, deviceName = "Asha's Pixel", now = { now })
 
     private fun redirect(query: String) = Intent(Intent.ACTION_VIEW, Uri.parse("${SignIn.REDIRECT_URI}?$query"))
 
@@ -44,7 +44,7 @@ class SignInTest {
         assertEquals("Asha's Pixel", i.param("device_name"))
         // a Custom Tab where the browser has them (the session extra), the browser otherwise
         assertTrue(i.extras!!.containsKey(SignIn.CUSTOM_TABS_SESSION))
-        val pending = Pending.read(secrets)!!
+        val pending = Pending.read(secrets, now)!!
         assertEquals(pending.state, i.param("state"))
         val challenge = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(pending.verifier.toByteArray()))
@@ -54,14 +54,14 @@ class SignInTest {
 
     @Test fun completeStoresTokens() = runTest {
         val i = signIn().intent()
-        val (state, verifier) = Pending.read(secrets)!!.let { it.state to it.verifier }
+        val (state, verifier) = Pending.read(secrets, now)!!.let { it.state to it.verifier }
         val result = signIn().complete(redirect("code=c1&state=$state"))
         assertEquals(AccountState.SignedIn("user-1"), result)
         assertEquals(listOf("c1", verifier, SignIn.REDIRECT_URI), endpoint.exchanges.single())
         assertNotNull(secrets.getString(Secrets.ACCESS))
         assertEquals("r1", secrets.getString(Secrets.REFRESH))
         assertEquals((now + 900_000).toString(), secrets.getString(Secrets.ACCESS_UNTIL))
-        assertNull("the pending request is gone", Pending.read(secrets))
+        assertNull("the pending request is gone", Pending.read(secrets, now))
         assertEquals(AccountState.SignedIn("user-1"), holder.state.value)
         assertTrue(i.data.toString().isNotEmpty())
     }
@@ -76,12 +76,12 @@ class SignInTest {
         }
         assertTrue("no code was traded", endpoint.exchanges.isEmpty())
         assertNull(secrets.getString(Secrets.ACCESS))
-        assertNotNull("the real sign-in can still finish", Pending.read(secrets))
+        assertNotNull("the real sign-in can still finish", Pending.read(secrets, now))
     }
 
     @Test fun survivesRecreate() = runTest {
         signIn().intent()
-        val state = Pending.read(secrets)!!.state
+        val state = Pending.read(secrets, now)!!.state
         // the process died while the browser was in front: a new holder and sign-in over the same stored secrets
         val h2 = TokenHolder(secrets, { endpoint }, now = { now })
         assertEquals(AccountState.SignedIn("user-1"), signIn(secrets, h2).complete(redirect("code=c9&state=$state")))
@@ -91,11 +91,11 @@ class SignInTest {
 
     @Test fun errorAccessDeniedStaysSignedOut() = runTest {
         signIn().intent()
-        val state = Pending.read(secrets)!!.state
+        val state = Pending.read(secrets, now)!!.state
         assertEquals(AccountState.SignedOut, signIn().complete(redirect("error=access_denied&state=$state")))
         assertTrue(endpoint.exchanges.isEmpty())
         assertNull(secrets.getString(Secrets.ACCESS))
-        assertNull(Pending.read(secrets))
+        assertNull(Pending.read(secrets, now))
         assertEquals(AccountState.SignedOut, holder.state.value)
     }
 
@@ -110,7 +110,7 @@ class SignInTest {
 
     @Test fun aNetworkFailureKeepsTheRequestForAnotherTry() = runTest {
         signIn().intent()
-        val state = Pending.read(secrets)!!.state
+        val state = Pending.read(secrets, now)!!.state
         endpoint.next = { throw IOException("offline") }
         try {
             signIn().complete(redirect("code=c1&state=$state"))
@@ -118,13 +118,13 @@ class SignInTest {
         } catch (e: IOException) {
             // said as a network error by the caller
         }
-        assertNotNull(Pending.read(secrets))
+        assertNotNull(Pending.read(secrets, now))
         assertFalse(holder.state.value is AccountState.SignedIn)
     }
 
     @Test fun aRefusedCodeEndsTheRequest() = runTest {
         signIn().intent()
-        val state = Pending.read(secrets)!!.state
+        val state = Pending.read(secrets, now)!!.state
         endpoint.next = { throw TokenRefused("invalid_grant") }
         try {
             signIn().complete(redirect("code=c1&state=$state"))
@@ -132,6 +132,45 @@ class SignInTest {
         } catch (e: SignInFailed) {
             assertEquals("invalid_grant", e.code)
         }
-        assertNull(Pending.read(secrets))
+        assertNull(Pending.read(secrets, now))
+    }
+
+    // ---- PR #10 review 7: a pending request lives 15 minutes ----
+
+    @Test fun aRequestOlderThanFifteenMinutesIsRefusedWithoutTradingTheCode() = runTest {
+        signIn().intent()
+        val state = Pending.read(secrets, now)!!.state
+        now += 15 * 60_000L + 1
+        assertNull(Pending.read(secrets, now))
+        assertTrue("the app still hears that one was asked for", signIn().pending())
+        try {
+            signIn().complete(redirect("code=c1&state=$state"))
+            fail("an expired request was finished")
+        } catch (e: SignInFailed) {
+            assertEquals(SignInFailed.EXPIRED, e.code)
+        }
+        assertTrue("no code was traded", endpoint.exchanges.isEmpty())
+        assertNull(secrets.get(Secrets.PENDING_SIGN_IN))
+        assertFalse(signIn().pending())
+    }
+
+    @Test fun aRequestJustUnderFifteenMinutesStillFinishes() = runTest {
+        signIn().intent()
+        val state = Pending.read(secrets, now)!!.state
+        now += 15 * 60_000L
+        assertEquals(AccountState.SignedIn("user-1"), signIn().complete(redirect("code=c1&state=$state")))
+    }
+
+    @Test fun aRequestKeptBeforeTheTimeWasStoredIsExpired() = runTest {
+        // written by the first phase 1b build: no time in it
+        secrets.putAll(mapOf(Secrets.PENDING_SIGN_IN to """{"state":"s","verifier":"v"}""".encodeToByteArray()))
+        assertNull(Pending.read(secrets, now))
+        try {
+            signIn().complete(redirect("code=c1&state=s"))
+            fail()
+        } catch (e: SignInFailed) {
+            assertEquals(SignInFailed.EXPIRED, e.code)
+        }
+        assertTrue(endpoint.exchanges.isEmpty())
     }
 }

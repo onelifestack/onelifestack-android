@@ -101,8 +101,9 @@ class AccountClient(
         }
     }
 
-    private fun ownSource(): Source {
-        _state.value = own.state.value
+    /** This app signs in itself: its own sign-in, read off the main thread ([TokenHolder.load]). */
+    private suspend fun ownSource(): Source {
+        _state.value = own.load()
         return Source.OwnSignIn
     }
 
@@ -122,7 +123,7 @@ class AccountClient(
     }
 
     suspend fun state(): AccountState {
-        if (connect() == Source.OwnSignIn) return own.state.value.also { _state.value = it }
+        if (connect() == Source.OwnSignIn) return own.load().also { _state.value = it }
         val r = remote ?: return reconnected { state() }
         return withContext(Dispatchers.IO) { AccountState.fromJson(runCatching { r.state() }.getOrNull()) }.also { _state.value = it }
     }
