@@ -32,11 +32,12 @@ jobs:
         with: { cache-read-only: "${{ github.ref != 'refs/heads/develop' }}" }
       - name: Unit tests, lint, release build
         run: ./gradlew testDebugUnitTest lint assembleRelease
-      - name: 16 KB page alignment of the release APK
+      - name: 16 KB page alignment of the release APKs
         run: |
           set -euo pipefail
           bt=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)
           "$ANDROID_HOME/build-tools/$bt/zipalign" -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk | tail -n1
+          "$ANDROID_HOME/build-tools/$bt/zipalign" -c -P 16 -v 4 wellbeing/build/outputs/apk/release/wellbeing-release-unsigned.apk | tail -n1
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -44,9 +45,11 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+            wellbeing/build/reports/
+            wellbeing/build/test-results/
           if-no-files-found: ignore
 
-  # The instrumented tests (app/src/androidTest) on an x86_64 emulator with KVM.
+  # The instrumented tests (app/src/androidTest, wellbeing/src/androidTest) on an x86_64 emulator with KVM.
   emulator:
     if: ${{ !github.event.repository.private }}
     needs: build
@@ -87,5 +90,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: emulator-reports
-          path: app/build/reports/androidTests/
+          path: |
+            app/build/reports/androidTests/
+            wellbeing/build/reports/androidTests/
           if-no-files-found: ignore
