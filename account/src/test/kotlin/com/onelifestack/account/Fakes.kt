@@ -17,7 +17,7 @@ class FakeTokenEndpoint : TokenEndpoint {
     val exchanges = mutableListOf<List<String>>()
     val refreshes = mutableListOf<String>()
     var next: () -> Tokens = { Tokens(access = jwt("user-1"), refresh = "r1", expiresInSec = 900) }
-    var refreshAnswer: suspend (String) -> Tokens = { Tokens(access = jwt("user-1", n = refreshes.size), refresh = "r${refreshes.size + 1}", expiresInSec = 900) }
+    var refreshAnswer: suspend (String) -> Tokens = { Tokens(access = jwt("user-1", n = refreshes.size), refresh = "r${refreshes.size}", expiresInSec = 900) }
     var gate: CompletableDeferred<Unit>? = null
 
     override suspend fun exchange(code: String, verifier: String, redirectUri: String): Tokens {

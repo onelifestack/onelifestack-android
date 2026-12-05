@@ -14,6 +14,11 @@ import com.onelifestack.android.account.SecretStore
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
+import com.onelifestack.account.Discovery
+import com.onelifestack.account.HttpTokenEndpoint
+import com.onelifestack.account.SignIn
+import com.onelifestack.account.TokenHolder
+import com.onelifestack.android.net.Bearers
 import com.onelifestack.android.net.Http
 import com.onelifestack.android.net.OlsApi
 import com.onelifestack.android.net.ServerApi
@@ -51,9 +56,34 @@ class ScreenTimeService private constructor(
     private val info = AppInfo(app)
     @Volatile private var current: UsageReader? = null
 
-    /** The server, for the app's screens too (one HTTP client per process). */
+    private val client = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+
+    /** The accounts host's addresses (phase 1b), read once per process. */
+    private val discovery = Discovery(client, BuildConfig.ACCOUNTS_URL)
+
+    /**
+     * This phone's sign-in: the one token holder of the process (the app, its jobs and [AccountService] for other
+     * OneLifeStack apps), so refreshes are never sent twice. Sign-out ends the session on the server first.
+     */
+    val account: TokenHolder = TokenHolder(
+        secrets,
+        tokenEndpoint = { HttpTokenEndpoint(client, discovery::endpoints) },
+        endSession = { api.endSession(it) },
+    )
+
+    /** A browser sign-in (PKCE) for this phone, named [deviceName] in the account's devices. */
+    fun signIn(deviceName: String) = SignIn(secrets, discovery::endpoints, account, deviceName)
+
+    /** The server, for the app's screens too (one HTTP client per process). Bearers come fresh from [account]. */
     val api: ServerApi = server ?: OlsApi(
-        Http(BuildConfig.SERVER_URL, OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build(), ServerClock(SystemClock::elapsedRealtime)),
+        Http(
+            BuildConfig.SERVER_URL, client, ServerClock(SystemClock::elapsedRealtime),
+            bearers = object : Bearers {
+                override suspend fun fresh(token: String) = account.freshFor(token)
+                override suspend fun renew(failed: String) = account.renew(failed)
+            },
+        ),
     )
 
     private fun store() = RoomLocalStore(LocalDb.get(app, secrets))

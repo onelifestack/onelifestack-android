@@ -1,0 +1,167 @@
+package com.onelifestack.account
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+
+class TokenHolderTest {
+    private val secrets = MemorySecrets()
+    private val endpoint = FakeTokenEndpoint()
+    private var now = 10_000_000L
+    private val ended = mutableListOf<String>()
+    private val events = mutableListOf<String>()
+    private var endAnswer: suspend (String) -> Unit = { }
+
+    private val holder = TokenHolder(secrets, { endpoint }, now = { now }, endSession = { t ->
+        events += "end:${secrets.getString(Secrets.ACCESS) != null}"
+        ended += t
+        endAnswer(t)
+    })
+
+    private val a0 = FakeTokenEndpoint.jwt("user-1", n = 100)
+
+    private fun signedIn(refresh: String? = "r0", until: Long = now + 900_000) {
+        val v = mutableMapOf(Secrets.ACCESS to a0.encodeToByteArray(), Secrets.ACCESS_UNTIL to until.toString().encodeToByteArray())
+        refresh?.let { v[Secrets.REFRESH] = it.encodeToByteArray() }
+        secrets.putAll(v)
+    }
+
+    @Test fun aFreshTokenIsHandedOutWithoutACall() = runTest {
+        signedIn()
+        assertEquals(a0, holder.accessToken())
+        assertTrue(endpoint.refreshes.isEmpty())
+    }
+
+    @Test fun refreshesNearExpiry() = runTest {
+        signedIn(until = now + 59_000) // under a minute left
+        val t = holder.accessToken()
+        assertEquals(listOf("r0"), endpoint.refreshes)
+        assertEquals(secrets.getString(Secrets.ACCESS), t)
+        assertEquals("the rotated refresh token is kept", "r1", secrets.getString(Secrets.REFRESH))
+        assertEquals((now + 900_000).toString(), secrets.getString(Secrets.ACCESS_UNTIL))
+    }
+
+    @Test fun theRotatedRefreshTokenIsStoredBeforeTheAccessTokenIsHandedOut() = runTest {
+        signedIn(until = now)
+        endpoint.refreshAnswer = { Tokens("a-new", "r-new", 900) }
+        val t = holder.accessToken()
+        assertEquals("a-new", t)
+        assertEquals("r-new", secrets.getString(Secrets.REFRESH))
+    }
+
+    @Test fun concurrentCallersShareOneRefresh() = runTest {
+        signedIn(until = now - 1)
+        val gate = CompletableDeferred<Unit>()
+        endpoint.gate = gate
+        val calls = (1..10).map { async { holder.accessToken() } }
+        runCurrent()
+        gate.complete(Unit)
+        val got = calls.awaitAll()
+        assertEquals("one refresh_token request for ten callers", 1, endpoint.refreshes.size)
+        assertEquals(1, got.toSet().size)
+        assertEquals(secrets.getString(Secrets.ACCESS), got.first())
+    }
+
+    @Test fun refreshRefusedMeansSignedOut() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = { throw TokenRefused("invalid_grant") }
+        assertNull(holder.accessToken())
+        assertNull(secrets.getString(Secrets.ACCESS))
+        assertNull(secrets.getString(Secrets.REFRESH))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+    }
+
+    @Test fun aNetworkFailureIsNotSignedOut() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = { throw IOException("offline") }
+        try {
+            holder.accessToken()
+            fail("an expired token was handed out")
+        } catch (e: IOException) {
+            // said as "can't reach", the sign-in is kept
+        }
+        assertEquals("r0", secrets.getString(Secrets.REFRESH))
+        assertEquals(a0, secrets.getString(Secrets.ACCESS))
+        assertTrue(holder.state.value is AccountState.SignedIn)
+    }
+
+    @Test fun aNetworkFailureWithTimeLeftHandsOutTheCurrentToken() = runTest {
+        signedIn(until = now + 30_000)
+        endpoint.refreshAnswer = { throw IOException("offline") }
+        assertEquals(a0, holder.accessToken())
+    }
+
+    @Test fun anOldDeviceTokenWithoutRefreshIsHandedOutAsItIs() = runTest {
+        secrets.putAll(mapOf(Secrets.ACCESS to "legacy".encodeToByteArray()))
+        assertEquals("legacy", holder.accessToken())
+        assertNull("no refresh token: nothing to renew with, the 401 is the caller's", holder.renew("legacy"))
+        assertEquals("legacy", secrets.getString(Secrets.ACCESS))
+        assertTrue(endpoint.refreshes.isEmpty())
+    }
+
+    @Test fun renewAfterA401RefreshesOnlyWhenTheFailedTokenIsStillCurrent() = runTest {
+        signedIn()
+        val renewed = holder.renew(a0)
+        assertEquals(listOf("r0"), endpoint.refreshes)
+        assertEquals(secrets.getString(Secrets.ACCESS), renewed)
+        // a caller holding the old string, late: gets the new one, no second refresh
+        assertEquals(renewed, holder.renew(a0))
+        assertEquals(1, endpoint.refreshes.size)
+    }
+
+    @Test fun freshForSwapsOnlyTheHoldersOwnToken() = runTest {
+        signedIn(until = now - 1)
+        val fresh = holder.freshFor(a0)
+        assertEquals(secrets.getString(Secrets.ACCESS), fresh)
+        assertEquals(listOf("r0"), endpoint.refreshes)
+        // a token that isn't this phone's sign-in (a pairing's, say) goes out as it is
+        assertEquals("pair-token", holder.freshFor("pair-token"))
+        // a caller still holding the rotated-out string gets the current one
+        assertEquals(fresh, holder.freshFor(a0))
+        assertEquals(1, endpoint.refreshes.size)
+    }
+
+    @Test fun signedOutWithNothingStored() = runTest {
+        assertNull(holder.accessToken())
+        assertEquals(AccountState.SignedOut, holder.state.value)
+    }
+
+    @Test fun signOutClearsSecrets() = runTest {
+        signedIn()
+        secrets.putAll(mapOf(Secrets.PENDING_SIGN_IN to "{}".encodeToByteArray()))
+        holder.signOut()
+        for (k in listOf(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)) assertNull(k, secrets.get(k))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+    }
+
+    @Test fun signOutEndsTheServerSessionFirst() = runTest {
+        signedIn()
+        holder.signOut()
+        assertEquals(listOf(a0), ended)
+        assertEquals("DELETE /api/auth/session ran while the tokens were still here", listOf("end:true"), events)
+    }
+
+    @Test fun signOutOfflineStillDiscardsLocally() = runTest {
+        signedIn()
+        endAnswer = { throw IOException("offline") }
+        holder.signOut()
+        assertNull(secrets.getString(Secrets.ACCESS))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+    }
+
+    @Test fun signOutWithAnExpiredTokenRefreshesFirstSoTheServerCanEndIt() = runTest {
+        signedIn(until = now - 1)
+        holder.signOut()
+        assertEquals(listOf("r0"), endpoint.refreshes)
+        assertEquals(1, ended.size)
+        assertTrue(ended[0] != a0)
+    }
+}

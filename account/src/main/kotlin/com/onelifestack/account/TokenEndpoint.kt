@@ -44,6 +44,7 @@ class Discovery(private val client: OkHttpClient, accountsHost: String) {
 
     suspend fun endpoints(): Endpoints {
         cached?.let { return it }
+        if (!host.startsWith("https://") && !host.startsWith("http://")) throw IOException("no accounts host in this build")
         val o = client.newCall(Request.Builder().url("$host/.well-known/openid-configuration").get().build()).await().use { r ->
             if (!r.isSuccessful) throw IOException("discovery ${r.code}")
             json(r) ?: throw IOException("discovery unreadable")
