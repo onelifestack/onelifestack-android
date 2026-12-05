@@ -17,7 +17,9 @@ spec (sections 4.1, 8), read from the git-ignored `docs/vendor/` copy.
   Tab where it can; `SignInRedirectActivity` forwards the redirect to `MainActivity`. A new account gets its recovery
   code here; an existing one asks for its code; "Sign in again" checks it's the same account and re-binds the device
   (another account: refused, that sign-in ended). `Http` takes bearers from the holder (fresh before a call; one retry
-  after a 401). `BuildConfig.ACCOUNTS_URL`: debug the homelab issuer (beside `SERVER_URL`), release empty.
+  after a 401). `BuildConfig.ACCOUNTS_URL`: debug from the Gradle property `olsAccountsUrl` (https or empty; set it in
+  `~/.gradle/gradle.properties`, never in the repo), release empty. `:account` declares `<queries>` for
+  `com.onelifestack.app` (Android 11+ package visibility; not a permission).
 - **Removed:** email/password sign-up and sign-in (`POST /api/auth/register`, the deprecated `POST /api/auth/token`)
   and pairing-for-sign-in (the Welcome option, the code and Finishing screens). Approving another device from the
   Devices tab stays.
@@ -32,17 +34,23 @@ spec (sections 4.1, 8), read from the git-ignored `docs/vendor/` copy.
   | 2 Any 400/401 from the token endpoint (a bad request, a proxy page) signed out | accepted | test first (`onlyInvalidGrantRefusesARefresh`): only `invalid_grant` refuses a refresh; the rest keep the tokens |
   | 3 Any link or app opening `com.onelifestack.app:` put a signed-in phone on "Sign in again" | accepted | test first (`aRedirectWithNothingPendingChangesNothing`): a redirect with no pending request is ignored before the screen changes |
   | 4 The redirect re-delivered after process death or from Recents | accepted | covered by 3; also not taken when `savedInstanceState != null` or launched from history |
-  | 5 The accounts issuer hostname added to the public repo (debug `ACCOUNTS_URL`) | owner | same machine as `SERVER_URL`, already an owner item |
+  | 5 The accounts issuer hostname added to the public repo (debug `ACCOUNTS_URL`) | accepted | now the `olsAccountsUrl` Gradle property (test: `everyBuildsAccountsUrlIsHttpsOrEmptyAndNotInTheRepo`). **The literal is still in this branch's history (914d392)**: interactive rebase isn't available to the worker; squash on merge, or rewrite before pushing |
   | 10 A lost Keystore key in the holder escaped the binder thread (main app crash) | accepted | test first (`aLostKeyInTheHolderIsARuntimeErrorForTheCaller`): a runtime error for the caller |
   | 6 tokens kept with no root after leaving the code step by process death; 7 the app's own token writes skip the holder (no lock, no notify); 8 a late DELETE from Back can wipe a newer sign-in; 9 an unfixed 401 signs out locally; 11 the launch emit can be dropped on a recreate (the button recovers); 12 Keystore reads on the main thread at holder init; 13 copy (`SignIn.cancel` doc, `KEY_MISMATCH`, "open another device") | minor, deferred | listed for a follow-up |
 - **New test dependency:** Robolectric 4.16 (test only; needs the owner's yes). AppAuth / androidx.browser /
   MockWebServer weren't used (not in the offline cache; new deps need the owner).
-- **Ran here:** `:app:testDebugUnitTest :account:testDebugUnitTest :app:lintDebug :account:lintDebug
-  :app:assembleRelease` → BUILD SUCCESSFUL (lint: only the warnings that were already there). **Not run:** `loop gate`
-  (refused to the worker), any emulator or phone run.
-- **Waiting for the owner:** the device pass needs an account on the accounts server (workers never sign up); "Use
-  without an account" (in the plan) doesn't exist in this app, so it wasn't built; Robolectric; release
-  `ACCOUNTS_URL`.
+- **Ran here:** `:app:testDebugUnitTest :account:testDebugUnitTest :app:compileDebugAndroidTestKotlin
+  :app:verifyDebugPermissions :app:lintDebug :account:lintDebug :app:assembleRelease` → BUILD SUCCESSFUL (lint: only
+  the warnings that were already there). **Not run:** `loop gate` (refused to the worker), any emulator or phone run
+  (adb needed approval).
+- **Waiting for the owner:** the device pass needs an account on the accounts server (workers never sign up) and
+  `olsAccountsUrl` set. Steps: Sign in → the accounts page → back in the app → recovery code → Home; Sign out ends
+  the server session; **and** kill the app's process while the browser is open, then finish signing in (the redirect
+  must still complete). "Use without an account" (in the plan) doesn't exist in this app, so it wasn't built.
+  Robolectric. Release `ACCOUNTS_URL`. The hostname in history (above).
+- **Deferred minors:** review 6–9, 11–13 above; `TabScreens.kt` "Add a device" copy still names "Sign in with another
+  device" on the new device (true for the web, no longer for this app); a borrowing app still needs its own
+  `uses-permission` for `com.onelifestack.permission.ACCOUNT`.
 
 ## Screen time: one app row per app name (feat/issue-7, 2026-12-04)
 Branched from `develop` (b6c11c1). Web parity with onelifestack-app `fix/st-small-three` (seen in the real-device E2E
