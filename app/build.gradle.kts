@@ -39,9 +39,14 @@ android {
     buildTypes {
         // The server is a build setting (plan 4): the homelab snapshot for debug; release has none until the owner
         // names the production server.
-        debug { buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"") }
+        // ACCOUNTS_URL (phase 1b): the accounts host, issuer of the browser sign-in; same snapshot rule.
+        debug {
+            buildConfigField("String", "SERVER_URL", "\"https://homelab.tail38d2ad.ts.net:8445\"")
+            buildConfigField("String", "ACCOUNTS_URL", "\"https://homelab.tail38d2ad.ts.net:8447\"")
+        }
         release {
             buildConfigField("String", "SERVER_URL", "\"\"")
+            buildConfigField("String", "ACCOUNTS_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -70,6 +75,8 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
+    // Phase 1b: browser sign-in, the token holder and the service other OneLifeStack apps bind (own module).
+    implementation(project(":account"))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
