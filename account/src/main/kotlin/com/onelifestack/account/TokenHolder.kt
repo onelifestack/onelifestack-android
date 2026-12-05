@@ -1,6 +1,8 @@
 package com.onelifestack.account
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -131,14 +133,21 @@ class TokenHolder(
     /** The tokens were changed or removed by someone else in this process (the app's own sign-out, a wipe). */
     fun reload(): AccountState = read().also { publish(it) }
 
-    private suspend fun refreshLocked(refresh: String): String? = try {
-        val t = endpoint().refresh(refresh)
-        // a refresh without a new refresh token keeps the old one (the server rotates, so this is only defensive)
-        store(t)
-        t.access
-    } catch (e: TokenRefused) {
-        discard()
-        null
+    /**
+     * Not cancellable: once sent, the server may already have rotated the refresh token, so its answer is waited for
+     * and stored even if the caller went away (Back, a tab change, a stopped job). Otherwise the next refresh would
+     * send the rotated-out token and the server would end the whole sign-in.
+     */
+    private suspend fun refreshLocked(refresh: String): String? = withContext(NonCancellable) {
+        try {
+            val t = endpoint().refresh(refresh)
+            // a refresh without a new refresh token keeps the old one (the server rotates, so this is only defensive)
+            store(t)
+            t.access
+        } catch (e: TokenRefused) {
+            discard()
+            null
+        }
     }
 
     private fun discard() {

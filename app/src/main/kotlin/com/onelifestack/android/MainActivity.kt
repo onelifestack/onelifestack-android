@@ -98,7 +98,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        takeRedirect(intent)
+        // a recreated activity (after process death) or a launch from Recents gets the old redirect again: not taken
+        val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        if (fresh) takeRedirect(intent)
         setContent {
             MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
                 Scaffold { inner ->

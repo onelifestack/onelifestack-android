@@ -40,6 +40,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Phase 1b: the accounts sign-in page in the browser; the pending request is in Secrets, so a new [SignIn] reads it. */
     private val browser = object : BrowserSignIn {
         override suspend fun prepare(): Any = screenTime.signIn(deviceName).intent()
+        override suspend fun pending() = screenTime.signIn(deviceName).pending()
         override suspend fun complete(redirect: String) = screenTime.signIn(deviceName).complete(redirect.toUri())
         override suspend fun discard() {
             screenTime.signIn(deviceName).cancel()

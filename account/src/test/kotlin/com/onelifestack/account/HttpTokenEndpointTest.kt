@@ -74,6 +74,24 @@ class HttpTokenEndpointTest {
         }
     }
 
+    /**
+     * Review (phase 1b, Important 2): only `invalid_grant` says the refresh token is dead. Another 400/401 (a bad
+     * request, a proxy's HTML page during a deploy) says nothing about it: keep the tokens, try again later.
+     */
+    @Test fun onlyInvalidGrantRefusesARefresh() = runTest {
+        for ((status, body) in listOf(400 to """{"error":"invalid_request"}""", 400 to "<html>Bad Request</html>", 401 to "")) {
+            answer = { status to body }
+            try {
+                endpoint.refresh("r1")
+                fail("$status $body")
+            } catch (e: TokenRefused) {
+                fail("$status $body signed out")
+            } catch (e: IOException) {
+                // kept: not a refusal
+            }
+        }
+    }
+
     @Test fun aServerErrorIsNotARefusal() = runTest {
         // a 500 or a 503 while the server restarts says nothing about the sign-in: try again later
         answer = { 503 to "" }

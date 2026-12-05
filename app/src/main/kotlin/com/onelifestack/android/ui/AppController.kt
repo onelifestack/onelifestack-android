@@ -512,6 +512,12 @@ class AppController(
             _screen.value = s.copy(busy = false, waiting = false, error = e)
         }) {
             starting?.join() // the start's own screen never lands over this one
+            // a redirect this phone didn't ask for (a page's link, another app, an old one re-delivered after the
+            // process died) leaves the screen alone
+            if (!b.pending()) {
+                log("a sign-in redirect with nothing pending: ignored", null)
+                return@io
+            }
             val again = flows.hasStoredRoot()
             _screen.value = Screen.SignIn(again, email, busy = true)
             val state = try {

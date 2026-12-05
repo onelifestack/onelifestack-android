@@ -147,6 +147,27 @@ class AccountClientTest {
         assertEquals(AccountState.SignedOut, holder.state.value)
     }
 
+    /**
+     * Review (phase 1b, 10): a lost Keystore key ([SecretsLost], a checked exception) must not escape on the binder
+     * thread, where only runtime exceptions become a reply and anything else takes the main app down.
+     */
+    @Test fun aLostKeyInTheHolderIsARuntimeErrorForTheCaller() {
+        val service = holderInstalled()
+        val lost = object : Secrets by holderSecrets {
+            override fun get(name: String): ByteArray? = throw SecretsLost()
+            override fun getString(name: String): String? = throw SecretsLost()
+        }
+        TestAccountService.current = TokenHolder(lost, { holderEndpoint }, now = { 0L })
+        val binder = IAccount.Stub.asInterface(service.onBind(Intent(AccountClient.ACTION)))
+        for (call in listOf<() -> Unit>({ binder.accessToken() }, { binder.signOut() })) {
+            try {
+                call()
+            } catch (e: RuntimeException) {
+                // a reply the caller can handle
+            }
+        }
+    }
+
     @Test fun aNetworkFailureInTheHolderIsAnIOExceptionHere() = runTest {
         holderSecrets.putAll(mapOf(Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), Secrets.REFRESH to "r0".encodeToByteArray()))
         holderEndpoint.refreshAnswer = { throw java.io.IOException("offline") }

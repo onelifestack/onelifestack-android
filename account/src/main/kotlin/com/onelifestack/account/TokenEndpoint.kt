@@ -63,22 +63,31 @@ class HttpTokenEndpoint(
     private val endpoints: suspend () -> Endpoints,
     private val clientId: String = SignIn.CLIENT_ID,
 ) : TokenEndpoint {
+    /** Any 400/401 refuses a code: nothing is stored yet, so the person just signs in again. */
     override suspend fun exchange(code: String, verifier: String, redirectUri: String): Tokens = post(
         "grant_type" to "authorization_code", "client_id" to clientId, "code" to code,
         "redirect_uri" to redirectUri, "code_verifier" to verifier,
+        refused = { true },
     )
 
-    override suspend fun refresh(refreshToken: String): Tokens =
-        post("grant_type" to "refresh_token", "client_id" to clientId, "refresh_token" to refreshToken)
+    /**
+     * Only `invalid_grant` refuses a refresh token (it signs the phone out); any other 400/401 (a bad request, a
+     * proxy's page during a deploy) is an [IOException] and every token is kept.
+     */
+    override suspend fun refresh(refreshToken: String): Tokens = post(
+        "grant_type" to "refresh_token", "client_id" to clientId, "refresh_token" to refreshToken,
+        refused = { it == "invalid_grant" },
+    )
 
-    private suspend fun post(vararg fields: Pair<String, String>): Tokens {
+    private suspend fun post(vararg fields: Pair<String, String>, refused: (String?) -> Boolean): Tokens {
         val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
         val req = Request.Builder().url(endpoints().token).header("Accept", "application/json").post(form).build()
         return client.newCall(req).await().use { r ->
             val o = json(r)
+            val error = o?.optString("error")?.ifEmpty { null }
             when {
-                r.code == 400 || r.code == 401 -> throw TokenRefused(o?.optString("error")?.ifEmpty { null } ?: "invalid_grant")
-                !r.isSuccessful -> throw IOException("token endpoint ${r.code}")
+                (r.code == 400 || r.code == 401) && refused(error) -> throw TokenRefused(error ?: "invalid_grant")
+                !r.isSuccessful -> throw IOException("token endpoint ${r.code}${error?.let { " $it" }.orEmpty()}")
                 o == null -> throw IOException("token endpoint: unreadable answer")
             }
             val access = o!!.optString("access_token").ifEmpty { throw IOException("token endpoint: no access token") }

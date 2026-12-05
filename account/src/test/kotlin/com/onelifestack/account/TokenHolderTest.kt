@@ -70,6 +70,26 @@ class TokenHolderTest {
         assertEquals(secrets.getString(Secrets.ACCESS), got.first())
     }
 
+    /**
+     * Review (phase 1b, Important 1): the caller is cancelled (Back, a tab change, WorkManager) after the server
+     * rotated the refresh token. The rotated one must still be stored, or the next refresh reuses the old one and the
+     * server ends the whole sign-in.
+     */
+    @Test fun aCallerCancelledMidRefreshStillKeepsTheRotatedToken() = runTest {
+        signedIn(until = now - 1)
+        val gate = CompletableDeferred<Unit>()
+        endpoint.gate = gate // the server has rotated; its answer is on the way
+        val caller = async { holder.accessToken() }
+        runCurrent()
+        caller.cancel()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("r1", secrets.getString(Secrets.REFRESH))
+        now += 1 // the next caller uses the rotated token, not r0 again
+        assertEquals(listOf("r0"), endpoint.refreshes)
+    }
+
     @Test fun refreshRefusedMeansSignedOut() = runTest {
         signedIn(until = now - 1)
         endpoint.refreshAnswer = { throw TokenRefused("invalid_grant") }

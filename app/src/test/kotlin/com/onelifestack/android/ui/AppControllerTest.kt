@@ -286,8 +286,24 @@ class AppControllerTest {
         assertEquals(1, server.devices.size) // re-bound, not a second device
     }
 
+    /**
+     * Review (phase 1b, Important 3/4): a redirect this phone didn't ask for (a web page's link, another app, the
+     * system re-delivering an old redirect after process death) leaves a signed-in phone's screen alone.
+     */
+    @Test fun aRedirectWithNothingPendingChangesNothing() = runTest {
+        signedInFirstDevice()
+        val c = started()
+        val home = c.screen.value
+        assertTrue(home is Screen.Home)
+        c.browserReturned(FakeBrowser.REDIRECT)
+        runCurrent()
+        assertEquals(home, c.screen.value)
+        assertNotNull(secrets.get(Secrets.ROOT))
+    }
+
     /** A redirect that arrives while the stored sign-in is still being read waits for it (a cold start from the browser). */
     @Test fun aRedirectAtColdStartWaitsForTheStart() = runTest {
+        browser.pending = true // asked before the process died
         val c = controller()
         c.retryStart()
         c.browserReturned(FakeBrowser.REDIRECT)

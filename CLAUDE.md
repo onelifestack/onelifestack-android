@@ -9,6 +9,10 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+feat/issue-9 (from develop): phase 1b, sign in through accounts once per phone. New `:account` module (PKCE
+`SignIn`, serialised-refresh `TokenHolder`, AIDL `AccountService`/`AccountClient` for the other apps); the app's
+password and pairing sign-in are gone, Welcome opens the browser. JVM-tested (Robolectric added, owner's yes
+pending); device pass not run (needs an account; adb refused). Next: the needs-owner items in STATUS.md.
 feat/issue-7 (from develop): Screen time lists one row per app name (`Insights.appKey`/`sameApp`, web
 fix/st-small-three); the app's page and a category change cover every id of the app. JVM-tested; CI is the gate.
 feat/issue-4 (from develop): the onboarding zone guess (`zoneIfUnset`) now carries the lowest HLC, so a real zone

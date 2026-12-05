@@ -18,12 +18,20 @@ class FakeBrowser(private val server: FakeServerApi, private val secrets: Secret
         private set
     val discarded = mutableListOf<String?>()
 
+    /** A request is out (kept across process death in the real one). */
+    var pending = false
+
     override suspend fun prepare(): Any {
         prepared++
+        pending = true
         return LAUNCH
     }
 
+    override suspend fun pending(): Boolean = pending
+
     override suspend fun complete(redirect: String): AccountState {
+        if (!pending) throw SignInFailed(SignInFailed.NONE_PENDING) // as the real one: nothing was asked
+        pending = false
         answer?.let { return it() }
         val r = server.mint(email)
         secrets.putAll(mapOf(Secrets.ACCESS to r.token.encodeToByteArray()))
@@ -31,6 +39,7 @@ class FakeBrowser(private val server: FakeServerApi, private val secrets: Secret
     }
 
     override suspend fun discard() {
+        pending = false
         val t = secrets.getString(Secrets.ACCESS)
         discarded += t
         t?.let { server.endSession(it) }

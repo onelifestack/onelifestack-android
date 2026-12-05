@@ -99,15 +99,18 @@ class SignIn(
             cancel()
             throw SignInFailed(SignInFailed.NO_CODE)
         }
-        val t = try {
-            tokens.endpoint().exchange(code, p.verifier, redirectUri)
-        } catch (e: TokenRefused) {
+        // a code is good once: its tokens are stored even if the caller goes away meanwhile
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            val t = try {
+                tokens.endpoint().exchange(code, p.verifier, redirectUri)
+            } catch (e: TokenRefused) {
+                cancel()
+                throw SignInFailed(e.error)
+            }
+            val state = tokens.store(t)
             cancel()
-            throw SignInFailed(e.error)
+            state
         }
-        val state = tokens.store(t)
-        cancel()
-        return state
     }
 
     private fun token(bytes: Int): String = B64URL.encodeToString(ByteArray(bytes).also(random::nextBytes))

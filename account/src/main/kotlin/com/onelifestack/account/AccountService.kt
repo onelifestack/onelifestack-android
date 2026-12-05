@@ -72,12 +72,23 @@ abstract class AccountService : Service() {
             } catch (e: IOException) {
                 // only these cross a binder: the client turns it back into an IOException
                 throw IllegalStateException(NETWORK)
+            } catch (e: RuntimeException) {
+                throw e
+            } catch (e: Exception) {
+                // a checked one (a lost Keystore key) would escape the binder thread and take this app down
+                throw IllegalStateException(UNAVAILABLE)
             }
         }
 
         override fun signOut() {
             check()
-            runBlocking { holder().signOut() }
+            try {
+                runBlocking { holder().signOut() }
+            } catch (e: RuntimeException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalStateException(UNAVAILABLE)
+            }
         }
 
         override fun listen(listener: IAccountListener?) {
@@ -90,5 +101,8 @@ abstract class AccountService : Service() {
 
     companion object {
         const val NETWORK = "network"
+
+        /** The holder couldn't read its own sign-in (e.g. a lost Keystore key). */
+        const val UNAVAILABLE = "unavailable"
     }
 }

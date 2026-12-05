@@ -1,6 +1,49 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Phase 1b: sign in through accounts, once per phone (feat/issue-9, 2026-12-05)
+Branched from `develop` (6a438d6). Follows the web repo's plan `2026-12-04-p1b-android-account.md` and the accounts
+spec (sections 4.1, 8), read from the git-ignored `docs/vendor/` copy.
+- **New `:account` module** (library, shared by the OneLifeStack apps): `SignIn` (authorization code + PKCE S256 by
+  hand, public client `ols-android`, redirect `com.onelifestack.app:/oauth2redirect`, `device_name` on the authorize
+  request; the pending state and verifier are kept in Secrets so a redirect still completes after process death),
+  `Discovery` (`/.well-known/openid-configuration`, issuer checked), `HttpTokenEndpoint`, `TokenHolder` (one per
+  process; refreshes serialised under a mutex, the rotated refresh token stored in the same write as the access token;
+  only a refusal signs out, a network failure keeps every token; sign out calls `DELETE /api/auth/session` first),
+  `AccountService` / `AccountClient` (AIDL, guarded by the signature permission `com.onelifestack.permission.ACCOUNT`
+  and a per-call signature check: other OneLifeStack apps borrow this phone's account, or sign in themselves when the
+  app isn't installed). `Secrets` / `SecretStore` moved there (typealiases keep the app's old names).
+- **App:** Welcome has one "Sign in" button (new accounts are made on the sign-in page); the browser opens as a Custom
+  Tab where it can; `SignInRedirectActivity` forwards the redirect to `MainActivity`. A new account gets its recovery
+  code here; an existing one asks for its code; "Sign in again" checks it's the same account and re-binds the device
+  (another account: refused, that sign-in ended). `Http` takes bearers from the holder (fresh before a call; one retry
+  after a 401). `BuildConfig.ACCOUNTS_URL`: debug the homelab issuer (beside `SERVER_URL`), release empty.
+- **Removed:** email/password sign-up and sign-in (`POST /api/auth/register`, the deprecated `POST /api/auth/token`)
+  and pairing-for-sign-in (the Welcome option, the code and Finishing screens). Approving another device from the
+  Devices tab stays.
+- **Tests:** `:account` 36 (SignIn, HttpTokenEndpoint, TokenHolder incl. one refresh in flight and rotation,
+  AccountClient over a Robolectric bound service); app `HttpBearerTest`, browser sign-in tests in
+  `AppControllerTest` (opens and waits, no browser, declined, refused, stale, offline, other account, same account,
+  cold-start redirect, Back ends the sign-in); the existing flows now sign in through `FakeBrowser`.
+- **Review** (android-reviewer on 6a438d6..0cd3f32, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 A caller cancelled mid-refresh (Back, tab change, stopped job) loses the rotated refresh token, so the next refresh reuses the old one and the server ends the sign-in | accepted | test first (`aCallerCancelledMidRefreshStillKeepsTheRotatedToken`), refresh + store under `NonCancellable`; the code exchange too |
+  | 2 Any 400/401 from the token endpoint (a bad request, a proxy page) signed out | accepted | test first (`onlyInvalidGrantRefusesARefresh`): only `invalid_grant` refuses a refresh; the rest keep the tokens |
+  | 3 Any link or app opening `com.onelifestack.app:` put a signed-in phone on "Sign in again" | accepted | test first (`aRedirectWithNothingPendingChangesNothing`): a redirect with no pending request is ignored before the screen changes |
+  | 4 The redirect re-delivered after process death or from Recents | accepted | covered by 3; also not taken when `savedInstanceState != null` or launched from history |
+  | 5 The accounts issuer hostname added to the public repo (debug `ACCOUNTS_URL`) | owner | same machine as `SERVER_URL`, already an owner item |
+  | 10 A lost Keystore key in the holder escaped the binder thread (main app crash) | accepted | test first (`aLostKeyInTheHolderIsARuntimeErrorForTheCaller`): a runtime error for the caller |
+  | 6 tokens kept with no root after leaving the code step by process death; 7 the app's own token writes skip the holder (no lock, no notify); 8 a late DELETE from Back can wipe a newer sign-in; 9 an unfixed 401 signs out locally; 11 the launch emit can be dropped on a recreate (the button recovers); 12 Keystore reads on the main thread at holder init; 13 copy (`SignIn.cancel` doc, `KEY_MISMATCH`, "open another device") | minor, deferred | listed for a follow-up |
+- **New test dependency:** Robolectric 4.16 (test only; needs the owner's yes). AppAuth / androidx.browser /
+  MockWebServer weren't used (not in the offline cache; new deps need the owner).
+- **Ran here:** `:app:testDebugUnitTest :account:testDebugUnitTest :app:lintDebug :account:lintDebug
+  :app:assembleRelease` → BUILD SUCCESSFUL (lint: only the warnings that were already there). **Not run:** `loop gate`
+  (refused to the worker), any emulator or phone run.
+- **Waiting for the owner:** the device pass needs an account on the accounts server (workers never sign up); "Use
+  without an account" (in the plan) doesn't exist in this app, so it wasn't built; Robolectric; release
+  `ACCOUNTS_URL`.
+
 ## Screen time: one app row per app name (feat/issue-7, 2026-12-04)
 Branched from `develop` (b6c11c1). Web parity with onelifestack-app `fix/st-small-three` (seen in the real-device E2E
 on 4 Dec: the desktop records one product's programs apart, and the phone and the PC have two ids for one app). Not
