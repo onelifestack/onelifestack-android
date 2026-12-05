@@ -116,7 +116,7 @@ class EverydaySyncTest {
         assertTrue(r.paused)
         assertEquals("no api call at all", before, server.calls)
         assertEquals("kept for when it is switched on", 1, a.db.outboxRows.size)
-        assertFalse(server.dev(a.id).sync)
+        assertTrue("ensureDevice never switches a device off on its own", server.dev(a.id).sync)
     }
 
     @Test fun pausedOnTheServerSendsNothing() = runTest {
@@ -231,7 +231,7 @@ class EverydaySyncTest {
         val second = a.join(sync = true).also { assertEquals(it, a.id) }
         assertNotEquals(first, second)
         assertEquals("a lost phone comes back paused", "off", a.db.kv(Everyday.SYNC))
-        assertFalse(server.dev(second).sync)
+        assertTrue("never switched off by ensureDevice", server.dev(second).sync)
         assertTrue(a.db.hours.values.all { it.deviceId == second && it.hlc!!.endsWith("-$second") })
         assertTrue(a.db.outboxRows.values.all { it.hlc.endsWith("-$second") && !it.id.contains(first) })
         assertTrue(a.round().paused)
@@ -241,6 +241,84 @@ class EverydaySyncTest {
         val after = a.round()
         assertTrue(after.pushed > 0)
         assertTrue(server.log.filter { it.deviceId == second }.all { !it.change.id.contains(first) })
+    }
+
+    @Test fun reRegistrationDoesNotUploadTheHistoryAgain() = runTest {
+        val a = Phone("a")
+        val first = a.join()
+        a.hour("com.a")
+        a.hour("com.b")
+        assertEquals(2, a.round().pushed)
+        a.hour("com.c") // still pending when the phone is unlinked
+        server.unlink(first)
+        assertTrue(a.round().unlinked)
+
+        val second = a.join()
+        assertNotEquals(first, second)
+        assertEquals("only the pending change, re-keyed", 1, a.db.outboxRows.size)
+        assertEquals("$second|com.c|$hour", a.db.outboxRows.values.single().id)
+        assertEquals(first, a.db.kv(Everyday.FORMER_IDS))
+        Everyday.setSync(a.db, a.api, second, true)
+        val r = a.round()
+        assertEquals(1, r.pushed)
+        assertEquals(listOf("$second|com.c|$hour"), server.log.filter { it.deviceId == second }.map { it.change.id })
+    }
+
+    @Test fun ownChangesUnderAFormerIdAreNotStoredTwice() = runTest {
+        val a = Phone("a")
+        val first = a.join()
+        a.hour("com.a", seconds = 120)
+        a.store.tx { Own.event(a.store, a.id, "r1", "s1", "done", hour, now) }
+        a.store.tx { Own.deviceMeta(a.store, a.id, "Pixel", "ok", now, null, now) }
+        a.round() // pushed under the first id; this phone has not pulled them back yet
+        server.unlink(first)
+        val second = a.join()
+        Everyday.setSync(a.db, a.api, second, true)
+        val r = a.round()
+        assertTrue(r.pulled >= 3)
+        assertTrue(a.db.hours.values.none { it.deviceId == first })
+        assertTrue(a.db.events.values.none { it.deviceId == first })
+        assertNull(a.db.device(first))
+        assertEquals(120, a.db.hour(second, "com.a", hour)!!.seconds)
+        assertEquals(1, a.db.events.size)
+        assertEquals(1, a.db.devices.size)
+        assertEquals("the log is read past them", server.log.last().seq.toString(), a.db.kv(Everyday.CURSOR))
+    }
+
+    @Test fun firstJoinAfterAnOldWipeKeepsAndUploadsLocalHistory() = runTest {
+        // the account was wiped earlier (from another device); this phone has three months of local-only history
+        val b = Phone("b")
+        b.join()
+        val wipedAt = Everyday.deleteEverything(b.db, b.api)
+        val a = Phone("a")
+        val t0 = now
+        for (d in 90 downTo 1) a.store.tx { Own.hour(a.store, a.local, "com.a", hour - d * day, 60, t0 - d * day) }
+        a.store.tx {
+            Own.session(a.store, SessionRec("${a.local}|com.a|${hour - day}", a.local, "com.a", hour - day, hour - day + 60_000, null), t0 - day)
+            Own.event(a.store, a.local, "r1", "s1", "done", hour - day, t0 - day)
+            Own.madeUpApp(a.store, a.local, "com.a", "A")
+            Own.deviceMeta(a.store, a.local, "Pixel", "ok", t0 - day, null, t0 - day)
+            Own.reminder(a.store, a.local, "r1", mapOf("title" to JsonString("Water")), t0 - day)
+            Own.reminder(a.store, null, "r2", mapOf("title" to JsonString("Pending")), t0 - day)
+        }
+        assertTrue(a.db.hours.values.all { it.hlc!! < wipedAt })
+        now -= 10 * 60_000 // this phone's clock a little behind the server's
+
+        val id = a.join()
+        assertEquals(wipedAt, a.db.kv(Everyday.WIPED))
+        assertTrue("every queued change stamps after the wipe", a.db.outboxRows.values.all { it.hlc > wipedAt })
+        assertTrue("and so does every row", a.db.hours.values.all { it.hlc!! > wipedAt })
+        val queued = a.db.outboxRows.size
+        val r = a.round()
+        assertEquals(queued, r.pushed)
+        assertEquals("accepted, not skipped", 0, r.skipped)
+        assertEquals("nothing local deleted", 90, a.db.hours.size)
+        assertEquals(1, a.db.sessions.size)
+        assertEquals(1, a.db.events.size)
+        assertNotNull(a.db.device(id))
+        assertNotNull(a.db.app("com.a"))
+        assertEquals(2, a.db.reminders.size)
+        assertEquals(90, server.log.count { it.change.t == "usage_hour" && it.deviceId == id })
     }
 
     @Test fun unlinkedWhenTheListNoLongerHasIt() = runTest {

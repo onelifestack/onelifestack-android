@@ -36,6 +36,8 @@ object ReKey {
             db.deleteHour(h.deviceId, h.appId, h.hourStart)
             db.putHour(h.copy(deviceId = new, hlc = h.hlc?.let { swapNode(it, old, new) }))
         }
+        // onto a device id that already has a device_meta row (a borrowed device: the main app's), this phone's row
+        // replaces it on purpose: for this phone it is the newest truth
         db.device(old)?.let { d ->
             db.deleteDevice(old)
             db.putDevice(d.copy(deviceId = new, hlc = swapNode(d.hlc, old, new)))

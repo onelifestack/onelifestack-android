@@ -108,7 +108,12 @@ class EverydaySync(
         val wipedAt = page.wipedAt?.takeIf { Everyday.SERVER_HLC.matches(it) }
         val changed = db.tx {
             var ch = false
-            for (it in page.items) ch = RecordMerge.apply(db, listOf(it.change)) || ch
+            // this phone's own records under a former id: already here under the current one, not stored twice
+            val former = Everyday.formerIds(db).toSet()
+            for (it in page.items) {
+                if (former.isNotEmpty() && Everyday.owners(it.change).any { o -> o in former }) continue
+                ch = RecordMerge.apply(db, listOf(it.change)) || ch
+            }
             if (stamp != null) Everyday.raiseClock(db, stamp)
             if (wipedAt != null) {
                 val known = db.kv(Everyday.WIPED)
@@ -240,6 +245,9 @@ object Everyday {
     const val SYNC = "everyday.sync"
     const val CURSOR = "everyday.cursor"
     const val WIPED = "everyday.wipedAt"
+
+    /** Server ids this phone had before (newline-separated): their rows are already here under the current id. */
+    const val FORMER_IDS = "everyday.formerIds"
     val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
     /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
@@ -287,15 +295,49 @@ object Everyday {
             }
         }
         if (device.id != stored) {
-            if (device.sync != want) api.setSync(device.id, want)
+            // only ever switched on here (it is called once the person chose sync); never off on its own
+            if (want && !device.sync) api.setSync(device.id, true)
             val id = device.id
-            db.tx {
-                val old = stored ?: LocalDevice.id(db)
-                ReKey.reKey(db, old, id)
-                backfill(db, id, now(), Retention.zone(db, phoneZone))
+            if (stored == null) {
+                // first join: an account wiped earlier must not take the local-only history with it
+                val wipedAt = api.pull(0).wipedAt?.takeIf { SERVER_HLC.matches(it) }
+                db.tx {
+                    ReKey.reKey(db, LocalDevice.id(db), id)
+                    if (wipedAt != null) {
+                        val known = db.kv(WIPED)
+                        if (known == null || Hlc.compare(wipedAt, known) > 0) db.setKv(WIPED, wipedAt)
+                        raiseClock(db, wipedAt)
+                    }
+                    backfill(db, id, now(), Retention.zone(db, phoneZone), wipedAt)
+                }
+            } else {
+                // registered again: the server holds the history under the former id; only the outbox goes on
+                db.tx {
+                    ReKey.reKey(db, stored, id)
+                    val former = formerIds(db)
+                    if (stored !in former) db.setKv(FORMER_IDS, (former + stored).joinToString("\n"))
+                }
             }
         }
         device.id
+    }
+
+    /** The server ids this phone had before ([FORMER_IDS]). */
+    fun formerIds(db: LocalStore): List<String> = db.kv(FORMER_IDS)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    /**
+     * The device a pulled change's record belongs to (`deviceId` in the body, or the device part of its id), for the
+     * record types that have one; null for the rest.
+     */
+    internal fun owners(c: Change): List<String> {
+        val d = ((c.body as? JsonObject)?.get("deviceId") as? JsonString)?.value
+        val fromId = when (c.t) {
+            "usage_hour", "session" -> c.id.substringBefore('|')
+            "reminder_event" -> c.id.split('|').getOrNull(2)
+            "device_meta" -> c.id
+            else -> return emptyList()
+        }
+        return listOfNotNull(d, fromId)
     }
 
     /** Switches sync on or off for this device (the server's switch), and keeps the choice for a device added later. */
@@ -327,29 +369,58 @@ object Everyday {
      * app_meta it stamped (made up or a category it picked), and every stamped reminder and settings field (one change
      * per distinct stamp); then the fields kept unstamped ([Own.stampPending]). Each change carries the row's stored
      * stamp; reminder events keep none, so they share one fresh stamp (the web's `snapshot`). A change already queued
-     * is not queued twice. Call in the re-key's transaction, after it.
+     * is not queued twice. Only for the first join from the local id: after a registration again the server already
+     * holds the history under the former id.
+     *
+     * [wipedAt]: the account's wipe point when it was wiped before this phone joined (the clock already raised to it).
+     * The server would skip anything stamped at or below it, and the first pull would delete it here, so every such
+     * row (and one with no stamp) gets a fresh stamp, written to the row and its change; reminder and settings fields
+     * so stamped (or unstamped) share one fresh stamp. Rows above it keep theirs.
      */
-    fun backfill(db: LocalStore, self: String, now: Long, zone: ZoneId) {
+    fun backfill(db: LocalStore, self: String, now: Long, zone: ZoneId, wipedAt: String? = null) {
         val before = Retention.cutoff(now, zone)
         val queued = db.outbox(Int.MAX_VALUE).map { (_, c) -> Triple(c.t, c.id, c.hlc) }.toHashSet()
         fun q(c: Change) {
             if (queued.add(Triple(c.t, c.id, c.hlc))) db.queue(c)
         }
-        db.device(self)?.let { q(Own.deviceChange(it)) }
+        fun stale(h: String?) = wipedAt != null && (h == null || Hlc.compare(h, wipedAt) <= 0)
+        db.device(self)?.let { d ->
+            val r = if (stale(d.hlc)) d.copy(hlc = Own.nextHlc(db, self, now)).also(db::putDevice) else d
+            q(Own.deviceChange(r))
+        }
         for (a in db.allApps()) {
             val h = a.hlc ?: continue
-            if (h.length > 19 && h.substring(19) == self) q(Own.appChange(a, h))
+            if (h.length <= 19 || h.substring(19) != self) continue
+            val r = if (stale(h)) a.copy(hlc = Own.nextHlc(db, self, now)).also(db::putApp) else a
+            q(Own.appChange(r, r.hlc!!))
         }
+        var fieldStamp: String? = null
         for (table in listOf(FieldTable.SETTINGS, FieldTable.REMINDER)) {
-            for ((id, fields) in db.allFields(table)) for (c in fieldChanges(table.t, id, fields)) q(c)
+            for ((id, fields) in db.allFields(table)) {
+                var f = fields
+                if (wipedAt != null && fields.values.any { it.h.isEmpty() || stale(it.h) }) {
+                    val h = fieldStamp ?: Own.nextHlc(db, self, now).also { fieldStamp = it }
+                    f = fields.mapValues { (_, x) -> if (x.h.isEmpty() || stale(x.h)) x.copy(h = h) else x }
+                    db.putFields(table, id, f)
+                }
+                for (c in fieldChanges(table.t, id, f)) q(c)
+            }
         }
         val events = db.eventsOf(self).filter { it.at >= before }
         if (events.isNotEmpty()) {
             val h = Own.nextHlc(db, self, now)
             for (e in events) q(Own.eventChange(e, h))
         }
-        for (r in db.hoursOf(self)) if (r.hourStart >= before && r.hlc != null) q(Own.hourChange(r, r.hlc!!))
-        for (s in db.sessionsOf(self)) if (s.start >= before && s.hlc != null) q(Own.sessionChange(s, s.hlc!!))
+        for (r in db.hoursOf(self)) {
+            if (r.hourStart < before) continue
+            val x = if (stale(r.hlc)) r.copy(hlc = Own.nextHlc(db, self, now)).also(db::putHour) else r
+            x.hlc?.let { q(Own.hourChange(x, it)) }
+        }
+        for (s in db.sessionsOf(self)) {
+            if (s.start < before) continue
+            val x = if (stale(s.hlc)) s.copy(hlc = Own.nextHlc(db, self, now)).also(db::putSession) else s
+            x.hlc?.let { q(Own.sessionChange(x, it)) }
+        }
         Own.stampPending(db, self, now)
     }
 
