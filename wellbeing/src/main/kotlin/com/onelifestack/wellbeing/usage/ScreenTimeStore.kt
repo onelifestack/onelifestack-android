@@ -1,8 +1,12 @@
 package com.onelifestack.wellbeing.usage
 
 import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.core.sync.SessionRec
 import com.onelifestack.core.sync.SyncDb
+import com.onelifestack.core.sync.UsageHourRec
 
 /**
  * The rows screen time keeps, as a dumb store: Room + SQLCipher on the phone, maps in the tests. Every rule about
@@ -29,6 +33,37 @@ interface LocalStore : SyncDb {
 
     /** Reminder events at or after [from] (the reminder checks read two days, not every event ever). */
     fun eventsFrom(from: Long): List<com.onelifestack.core.sync.EventRec> = allEvents().filter { it.at >= from }
+
+    // ---- everyday sync (sync/EverydaySync.kt, sync/ReKey.kt, sync/Retention.kt): plain row operations, the rules
+    // about which rows are Kotlin's
+
+    /** One device's usage hours, sessions and reminder events (re-key, history backfill). */
+    fun hoursOf(deviceId: String): List<UsageHourRec> = allHours().filter { it.deviceId == deviceId }
+    fun sessionsOf(deviceId: String): List<SessionRec> = allSessions().filter { it.deviceId == deviceId }
+    fun eventsOf(deviceId: String): List<EventRec> = allEvents().filter { it.deviceId == deviceId }
+
+    fun deleteHour(deviceId: String, appId: String, hourStart: Long)
+    fun deleteSession(id: String)
+    fun deleteDevice(deviceId: String)
+    fun deleteEvent(id: String)
+    fun deleteFields(table: FieldTable, id: String)
+    fun deleteKv(key: String)
+
+    /** Puts [c] in place of the outbox change at [seq], keeping its place in the order. */
+    fun replaceOutbox(seq: Long, c: Change)
+    fun deleteOutbox(seq: Long)
+
+    /** Usage hours, sessions, app_meta and device_meta (every device's) with no stamp or one ≤ [hlc]. */
+    fun dropStampedUpTo(hlc: String)
+
+    /** Reminder events (every device's) at or before [at]. */
+    fun dropEventsUpTo(at: Long)
+
+    /** Usage hours with hourStart, sessions with start, reminder events with at before [before] (every device's). */
+    fun dropOlderThan(before: Long)
+
+    /** Empties every everyday table (the synced ones, this phone's pickups) and the outbox. */
+    fun clearEveryday()
 }
 
 /**

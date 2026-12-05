@@ -1,0 +1,358 @@
+package com.onelifestack.wellbeing.sync
+
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.Hlc
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.contract.JsonArray
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
+import com.onelifestack.core.net.ApiError
+import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.FieldTable
+import com.onelifestack.core.sync.RecordMerge
+import com.onelifestack.wellbeing.usage.LocalStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.ZoneId
+
+/**
+ * One round's outcome. [pulled]: log items fetched; [pushed]: changes the server accepted; [skipped]: changes it
+ * skipped (already in the log, or stamped below the wipe point) plus those dropped here as unsendable; [changed]:
+ * something pulled changed a row; [paused]: sync is off (here or on the server); [unlinked]: the server no longer
+ * knows this device (register again: [Everyday.ensureDevice]).
+ */
+data class RoundResult(
+    val paused: Boolean = false,
+    val pulled: Int = 0,
+    val pushed: Int = 0,
+    val skipped: Int = 0,
+    val changed: Boolean = false,
+    val unlinked: Boolean = false,
+)
+
+/**
+ * Everyday sync of My Digital Well Being (plan p2a; the web's `wellbeing/sync.ts`, rule for rule). One round:
+ *   choice   the person's sync choice (kv `everyday.sync`) off: nothing at all, not even a call
+ *   list     the account's devices: this one missing = unlinked; its sync off = paused (no pull, no push)
+ *   pull     the account's plain change log after the cursor (kv `everyday.cursor`), page by page, each merged
+ *            ([RecordMerge]) with the cursor, the clock and the wipe point in one transaction ([take])
+ *   prune    rows past the server's 13-month line ([Retention])
+ *   push     the outbox in batches the server takes ([batches]); each batch leaves the outbox only once the server
+ *            answered it, so a round killed half-way sends the rest next time and never a batch twice
+ * A 404 on a push = unlinked; a 409 `sync_paused` anywhere = paused, the outbox kept. Anything else is thrown.
+ *   clock    moves up to the stamps received (at most a day ahead: one bad clock can't drag ours for good) and to the
+ *            account's wipe point however far ahead it is: the server skips any change stamped below it
+ *   wipe     a wipe point newer than the last one seen (kv `everyday.wipedAt`) deletes every local everyday row and
+ *            unsent change stamped at or before it ([forgetBefore]), once per wipe point
+ * One round at a time, and never while the device is being set up or everything deleted ([Everyday.lock]).
+ */
+class EverydaySync(
+    private val db: LocalStore,
+    private val api: EverydayApi,
+    private val deviceId: String,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val phoneZone: () -> ZoneId = ZoneId::systemDefault,
+) {
+    suspend fun round(): RoundResult = Everyday.lock.withLock { run() }
+
+    private suspend fun run(): RoundResult {
+        var res = RoundResult()
+        if (!db.tx { Everyday.syncChoice(db) }) return res.copy(paused = true)
+        val mine = api.devices().find { it.id == deviceId } ?: return res.copy(unlinked = true)
+        if (!mine.sync) return res.copy(paused = true)
+        try {
+            // ---- pull ----
+            var cursor = db.tx { db.kv(Everyday.CURSOR)?.toLongOrNull() } ?: 0L
+            while (true) {
+                val page = api.pull(cursor)
+                val (changed, next) = take(page, cursor)
+                res = res.copy(changed = res.changed || changed, pulled = res.pulled + page.items.size)
+                if (page.items.isEmpty() || !page.more || next == cursor) break
+                cursor = next
+            }
+
+            db.tx { Retention.prune(db, now(), Retention.zone(db, phoneZone())) }
+
+            // ---- push ----
+            while (true) {
+                val rows = db.tx { db.outbox(Outgoing.MAX_CHANGES) }
+                if (rows.isEmpty()) break
+                val (dropped, groups) = Outgoing.batches(rows)
+                res = res.copy(skipped = res.skipped + dropped)
+                for (g in groups) {
+                    if (g.changes.isNotEmpty()) {
+                        val r = try {
+                            api.push(deviceId, g.changes)
+                        } catch (e: ApiError) {
+                            // only a push names this device: there a 404 means the server doesn't know it (unlinked)
+                            if (e.status == 404) return res.copy(unlinked = true)
+                            throw e
+                        }
+                        res = res.copy(pushed = res.pushed + r.accepted, skipped = res.skipped + r.skipped)
+                    }
+                    db.tx { db.dropOutbox(g.upTo) }
+                }
+            }
+        } catch (e: ApiError) {
+            if (Everyday.isSyncPaused(e)) return res.copy(paused = true) // switched off since the list: outbox kept
+            throw e
+        }
+        return res
+    }
+
+    /** Merges one page and moves the cursor, the clock and the wipe point, in one transaction. */
+    private fun take(page: EverydayPage, cursor: Long): Pair<Boolean, Long> {
+        val last = maxOf(cursor, page.items.maxOfOrNull { it.seq } ?: cursor)
+        val stamp = maxStamp(page.items.map { it.change }, now())
+        val wipedAt = page.wipedAt?.takeIf { Everyday.SERVER_HLC.matches(it) }
+        val changed = db.tx {
+            var ch = false
+            for (it in page.items) ch = RecordMerge.apply(db, listOf(it.change)) || ch
+            if (stamp != null) Everyday.raiseClock(db, stamp)
+            if (wipedAt != null) {
+                val known = db.kv(Everyday.WIPED)
+                if (known == null || Hlc.compare(wipedAt, known) > 0) {
+                    db.setKv(Everyday.WIPED, wipedAt)
+                    // followed however far ahead it is: the server skips every change stamped below it
+                    Everyday.raiseClock(db, wipedAt)
+                    forgetBefore(db, wipedAt)
+                }
+            }
+            if (last != cursor) db.setKv(Everyday.CURSOR, last.toString())
+            ch
+        }
+        return changed to last
+    }
+
+    companion object {
+        private const val DAY = 24 * 60 * 60 * 1000L
+        private val STAMP = Regex("^\\d{13}-\\d{4}-.*")
+
+        /**
+         * The largest stamp in received changes (change hlc and reminder/settings field `h`s) at most a day ahead of
+         * [now] (the web's `maxStamp`), or null.
+         */
+        fun maxStamp(changes: List<Change>, now: Long): String? {
+            var best: String? = null
+            fun take(h: String?) {
+                if (h == null || !STAMP.matches(h) || h.substring(0, 13).toLong() > now + DAY) return
+                if (best == null || Hlc.compare(h, best!!) > 0) best = h
+            }
+            for (c in changes) {
+                take(c.hlc)
+                val b = c.body as? JsonObject ?: continue
+                if (c.t == "reminder" || c.t == "settings") for (f in b.fields.values) take(((f as? JsonObject)?.get("h") as? JsonString)?.value)
+            }
+            return best
+        }
+
+        /**
+         * Deletes this phone's everyday data stamped at or before [wipedAt] (a "delete everything" seen in the log):
+         * usage hours, sessions, app_meta and device_meta by their hlc (a row with none is older than any stamp); a
+         * reminder or settings row when no field was stamped after it; reminder events, which keep no stamp, by
+         * their time against the wipe's; and unsent changes so stamped (the server would skip them anyway).
+         */
+        fun forgetBefore(db: LocalStore, wipedAt: String) {
+            db.dropStampedUpTo(wipedAt)
+            for (table in FieldTable.entries) {
+                for ((id, fields) in db.allFields(table)) {
+                    if (fields.values.none { Hlc.compare(it.h, wipedAt) > 0 }) db.deleteFields(table, id)
+                }
+            }
+            db.dropEventsUpTo(wipedAt.substring(0, 13).toLong())
+            for ((seq, c) in db.outbox(Int.MAX_VALUE)) if (Hlc.compare(c.hlc, wipedAt) <= 0) db.deleteOutbox(seq)
+        }
+    }
+}
+
+/** The server's batch rules (`POST /api/everyday/changes`), so a change it would refuse never jams the outbox. */
+object Outgoing {
+    const val MAX_CHANGES = 500
+
+    /** 900 KiB of JSON a batch, a little room left for the encoding. */
+    const val MAX_BYTES = 900 * 1024 - 1024
+    const val MAX_ID = 512
+    private val HLC = Regex("^\\d{13}-\\d{4}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+    /** Why the server would refuse the whole batch over [c], or null. */
+    fun problem(c: Change): String? = when {
+        c.t !in Change.TYPES -> "unknown type"
+        c.id.isEmpty() || c.id.length > MAX_ID -> "bad id"
+        !HLC.matches(c.hlc) -> "bad hlc"
+        c.body !is JsonObject -> "body not an object"
+        '\u0000' in c.id || holdsNul(c.body) -> "holds a NUL character"
+        else -> null
+    }
+
+    private fun holdsNul(v: JsonValue?): Boolean = when (v) {
+        is JsonString -> '\u0000' in v.value
+        is JsonArray -> v.items.any(::holdsNul)
+        is JsonObject -> v.fields.any { (k, x) -> '\u0000' in k || holdsNul(x) }
+        else -> false
+    }
+
+    class Group(val upTo: Long, val changes: List<Change>)
+
+    /**
+     * Outbox rows as batches within the server's limits, each with the last outbox seq it covers. A change the server
+     * would refuse for good is dropped (counted), never sent; the last group may be empty (its rows all dropped) and
+     * still lets go of them.
+     */
+    fun batches(rows: List<Pair<Long, Change>>): Pair<Int, List<Group>> {
+        val groups = ArrayList<Group>()
+        var cur = ArrayList<Change>()
+        var bytes = 2
+        var dropped = 0
+        var upTo = 0L
+        for ((seq, c) in rows) {
+            val size = Json.stringify(c.toJson()).encodeToByteArray().size + 1
+            val bad = problem(c) ?: if (size + 2 > MAX_BYTES) "too big" else null
+            if (bad != null) {
+                dropped++
+            } else {
+                if (cur.isNotEmpty() && (cur.size >= MAX_CHANGES || bytes + size > MAX_BYTES)) {
+                    groups += Group(upTo, cur)
+                    cur = ArrayList()
+                    bytes = 2
+                }
+                cur += c
+                bytes += size
+            }
+            upTo = seq
+        }
+        groups += Group(upTo, cur)
+        return dropped to groups
+    }
+}
+
+/**
+ * This phone's everyday device on the account and the person's sync choice (the web's `wellbeing/session.ts`).
+ *   device   kv `everyday.device`: the id every push is from, adopted once its sync matches the person's choice
+ *   choice   kv `everyday.sync` ("on"/"off"), off until the person switches it on; a device unlinked from another
+ *            device sets it back to off (a lost phone stays paused)
+ */
+object Everyday {
+    const val DEVICE = "everyday.device"
+    const val SYNC = "everyday.sync"
+    const val CURSOR = "everyday.cursor"
+    const val WIPED = "everyday.wipedAt"
+    val SERVER_HLC = Regex("^\\d{13}-\\d{4}-server$")
+
+    /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
+    val lock = Mutex()
+
+    fun syncChoice(db: LocalStore): Boolean = db.kv(SYNC) == "on"
+
+    internal fun isSyncPaused(e: ApiError) = e.status == 409 && e.code == "sync_paused"
+
+    /** Raises this phone's clock (kv `st.hlc`) to [stamp] when that is later; never lowers it. */
+    fun raiseClock(db: LocalStore, stamp: String) {
+        val cur = db.kv(Own.HLC_KEY)
+        if (cur == null || Hlc.compare(stamp, cur) > 0) db.setKv(Own.HLC_KEY, stamp)
+    }
+
+    /**
+     * This phone's everyday device: this sign-in's device when it has one (with a token borrowed from the main app,
+     * the main app's), else a new keyless one, also after it was unlinked. A device new to this store gets the
+     * person's sync choice before it is adopted; adopting it re-keys every own row from the old id (the local UUID, or
+     * the previous server id) to it and queues the own history ([backfill]), all in one transaction. A stored device
+     * no longer on the account's list (unlinked from another device) sets the choice back to off first. Throws when
+     * the server can't be reached.
+     */
+    suspend fun ensureDevice(
+        db: LocalStore,
+        api: EverydayApi,
+        name: String,
+        now: () -> Long = System::currentTimeMillis,
+        phoneZone: ZoneId = ZoneId.systemDefault(),
+    ): String = lock.withLock {
+        val (stored, chosen) = db.tx { db.kv(DEVICE) to syncChoice(db) }
+        var want = chosen
+        val listed = api.devices()
+        var device = listed.find { it.current }
+        if (stored != null && listed.none { it.id == stored }) {
+            want = false
+            if (chosen) db.tx { db.setKv(SYNC, "off") }
+        }
+        if (device == null) {
+            device = try {
+                api.register(name)
+            } catch (e: ApiError) {
+                if (e.status != 409 || e.code != "already_registered") throw e
+                api.devices().find { it.current } ?: throw e // registered meanwhile (the main app, another start)
+            }
+        }
+        if (device.id != stored) {
+            if (device.sync != want) api.setSync(device.id, want)
+            val id = device.id
+            db.tx {
+                val old = stored ?: LocalDevice.id(db)
+                ReKey.reKey(db, old, id)
+                backfill(db, id, now(), Retention.zone(db, phoneZone))
+            }
+        }
+        device.id
+    }
+
+    /** Switches sync on or off for this device (the server's switch), and keeps the choice for a device added later. */
+    suspend fun setSync(db: LocalStore, api: EverydayApi, deviceId: String, on: Boolean) {
+        api.setSync(deviceId, on)
+        db.tx { db.setKv(SYNC, if (on) "on" else "off") }
+    }
+
+    /**
+     * "Delete everything" (the web's `clearLocalEveryday`): the server deletes the account's everyday data, then every
+     * local everyday table, the outbox, the cursor and the last wipe point seen are emptied, so the next round reads the
+     * log from its start, and the new wipe point is folded into the clock, so a change made next stamps after it even
+     * on a clock behind the server's. This phone's device id and its sync choice stay. Answers the wipe point.
+     */
+    suspend fun deleteEverything(db: LocalStore, api: EverydayApi): String = lock.withLock {
+        val wipedAt = api.deleteAll()
+        db.tx {
+            db.clearEveryday()
+            db.deleteKv(CURSOR)
+            db.deleteKv(WIPED)
+            if (SERVER_HLC.matches(wipedAt)) raiseClock(db, wipedAt)
+        }
+        wipedAt
+    }
+
+    /**
+     * Queues this phone's own history, which was never queued while it had no account device ([NoOutbox]): its usage
+     * hours, sessions and reminder events dated within the server's 13 months ([Retention]), its device_meta, the
+     * app_meta it stamped (made up or a category it picked), and every stamped reminder and settings field (one change
+     * per distinct stamp); then the fields kept unstamped ([Own.stampPending]). Each change carries the row's stored
+     * stamp; reminder events keep none, so they share one fresh stamp (the web's `snapshot`). A change already queued
+     * is not queued twice. Call in the re-key's transaction, after it.
+     */
+    fun backfill(db: LocalStore, self: String, now: Long, zone: ZoneId) {
+        val before = Retention.cutoff(now, zone)
+        val queued = db.outbox(Int.MAX_VALUE).map { (_, c) -> Triple(c.t, c.id, c.hlc) }.toHashSet()
+        fun q(c: Change) {
+            if (queued.add(Triple(c.t, c.id, c.hlc))) db.queue(c)
+        }
+        db.device(self)?.let { q(Own.deviceChange(it)) }
+        for (a in db.allApps()) {
+            val h = a.hlc ?: continue
+            if (h.length > 19 && h.substring(19) == self) q(Own.appChange(a, h))
+        }
+        for (table in listOf(FieldTable.SETTINGS, FieldTable.REMINDER)) {
+            for ((id, fields) in db.allFields(table)) for (c in fieldChanges(table.t, id, fields)) q(c)
+        }
+        val events = db.eventsOf(self).filter { it.at >= before }
+        if (events.isNotEmpty()) {
+            val h = Own.nextHlc(db, self, now)
+            for (e in events) q(Own.eventChange(e, h))
+        }
+        for (r in db.hoursOf(self)) if (r.hourStart >= before && r.hlc != null) q(Own.hourChange(r, r.hlc!!))
+        for (s in db.sessionsOf(self)) if (s.start >= before && s.hlc != null) q(Own.sessionChange(s, s.hlc!!))
+        Own.stampPending(db, self, now)
+    }
+
+    /** A field-stamped row as changes whose `hlc` is every field's `h` (one change per distinct stamp; none unstamped). */
+    private fun fieldChanges(t: String, id: String, fields: Map<String, Field>): List<Change> =
+        fields.filterValues { it.h.isNotEmpty() }.entries.groupBy { it.value.h }.toSortedMap().map { (h, fs) ->
+            Change(t, id, h, JsonObject(LinkedHashMap(fs.associate { (k, f) -> k to Own.fieldJson(f.v, h) })))
+        }
+}

@@ -1,6 +1,8 @@
 package com.onelifestack.wellbeing.usage
 
+import com.onelifestack.core.contract.Change
 import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.wellbeing.sync.MemorySyncDb
 import com.onelifestack.core.sync.SessionRec
 
@@ -20,6 +22,32 @@ class MemoryLocalStore : MemorySyncDb(), LocalStore {
     override fun sessionsBetween(from: Long, to: Long): List<SessionRec> =
         sessions.values.filter { it.end > from && it.start < to }.sortedBy { it.start }
     override fun allApps(): List<AppRec> = apps.values.sortedBy { it.appId }
+
+    // everyday sync (the interface methods added with it)
+    override fun deleteHour(deviceId: String, appId: String, hourStart: Long) { hours.remove("$deviceId|$appId|$hourStart") }
+    override fun deleteSession(id: String) { sessions.remove(id) }
+    override fun deleteDevice(deviceId: String) { devices.remove(deviceId) }
+    override fun deleteEvent(id: String) { events.remove(id) }
+    override fun deleteFields(table: FieldTable, id: String) { (if (table == FieldTable.REMINDER) reminders else settings).remove(id) }
+    override fun deleteKv(key: String) { kvs.remove(key) }
+    override fun replaceOutbox(seq: Long, c: Change) { if (seq in outboxRows) outboxRows[seq] = c }
+    override fun deleteOutbox(seq: Long) { outboxRows.remove(seq) }
+    private fun upTo(h: String?, max: String) = h == null || h <= max
+    override fun dropStampedUpTo(hlc: String) {
+        hours.values.removeAll { upTo(it.hlc, hlc) }
+        sessions.values.removeAll { upTo(it.hlc, hlc) }
+        apps.values.removeAll { upTo(it.hlc, hlc) }
+        devices.values.removeAll { upTo(it.hlc, hlc) }
+    }
+    override fun dropEventsUpTo(at: Long) { events.values.removeAll { it.at <= at } }
+    override fun dropOlderThan(before: Long) {
+        hours.values.removeAll { it.hourStart < before }
+        sessions.values.removeAll { it.start < before }
+        events.values.removeAll { it.at < before }
+    }
+    override fun clearEveryday() {
+        listOf(hours, sessions, apps, devices, pickupRows, reminders, settings, events, outboxRows).forEach { it.clear() }
+    }
 }
 
 /** The app's [ScreenTimeStore] over [MemoryLocalStore], with views and hooks for the tests. */
