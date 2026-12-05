@@ -514,13 +514,25 @@ class AppController(
         val b = browser ?: return
         // busy at once, on the caller's thread: onStart (which may run before or after this) then leaves it alone, so
         // the Sign in button never comes back mid-exchange (PR #10 review 3)
+        // a redirect delivered twice (two taps, two tabs): the first one is being handled, the code is good once
+        if (!exchanging.compareAndSet(false, true)) {
+            log("a second sign-in redirect while one is handled: ignored", null)
+            return
+        }
         val before = _screen.value
         val claimed = (before as? Screen.SignIn)?.takeIf { !it.busy }?.copy(busy = true, waiting = false)
             ?.takeIf { _screen.compareAndSet(before, it) }
         io({ e ->
             val s = _screen.value as? Screen.SignIn ?: Screen.SignIn(again = runCatching { flows.hasStoredRoot() }.getOrDefault(false), email)
             _screen.value = s.copy(busy = false, waiting = false, error = e)
-        }) {
+        }) { try { finishBrowserSignIn(b, redirect, before, claimed) } finally { exchanging.set(false) } }
+    }
+
+    /** A redirect is being handled ([browserReturned]); a second one, or a late 401 from elsewhere, leaves it alone. */
+    private val exchanging = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private suspend fun finishBrowserSignIn(b: BrowserSignIn, redirect: String, before: Screen, claimed: Screen?) {
+        run io@{
             starting?.join() // the start's own screen never lands over this one
             // a redirect this phone didn't ask for (a page's link, another app, an old one re-delivered after the
             // process died) leaves the screen alone
@@ -785,7 +797,7 @@ class AppController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: SecretsLost) {
-            runCatching { secrets.clear() }
+            runCatching { withContext(NonCancellable) { tokenLock.locked { secrets.clear() } } }
             accountGone()
             _screen.value = Screen.Lost
         } catch (e: FlowError) {
@@ -832,12 +844,22 @@ class AppController(
         secrets.get(Secrets.TOKEN) != null || secrets.get(Secrets.ROOT) != null
     }.getOrDefault(false)
 
-    /** The server ended this sign-in (even a refresh was refused): keep the root and device, sign in again. */
+    /**
+     * The server ended this sign-in (even a refresh was refused): keep the root and device, sign in again. A late 401
+     * from another call while a browser redirect is being handled ([exchanging]) leaves it alone (its tokens are the
+     * new ones); the redirect's own failure arrives after it ends.
+     */
     private suspend fun signedOut() {
-        cancelJobs()
-        // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
-        runCatching { tokenLock.locked { secrets.remove(Secrets.TOKEN, Secrets.REFRESH, Secrets.ACCESS_UNTIL) } }
-            .onFailure { if (it is CancellationException) throw it; log("token not removed", it) }
+        if (exchanging.get()) return
+        cancelJobs() // may cancel the very job this runs in (a claim, an approve): the rest must still happen
+        withContext(NonCancellable) {
+            // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
+            try {
+                tokenLock.locked { secrets.remove(Secrets.TOKEN, Secrets.REFRESH, Secrets.ACCESS_UNTIL) }
+            } catch (e: Exception) {
+                log("token not removed", e)
+            }
+        }
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
     }
 }

@@ -1,6 +1,43 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Phase 1b: PR #10 review fixes (feat/issue-11 on top of feat/issue-9 b73a75e, 2026-12-05)
+feat/issue-11 is a fast-forward of feat/issue-9 plus these commits, so it can update PR #10 as it is. The worker
+pushes; nothing was pushed from here.
+- **1 Keystore on the main thread:** building `TokenHolder` reads nothing. `state` is SignedOut until the first read
+  off main: `load()`, which `ScreenTimeService` starts on `Dispatchers.IO`, or any token asked for. `AccountClient`
+  reads its own sign-in through `load()`. Test: `buildingTheHolderReadsNothing`.
+- **2 Refresh cool-down:** after an `IOException`, 429 or 5xx, nothing more is sent for 30 s, doubling up to 8 min.
+  Inside that window a token with time left is still handed out; otherwise the call fails fast as offline. Success,
+  a refusal or a new sign-in resets it. Tests: `aFailedRefreshCoolsDownBeforeTheNextTry`,
+  `insideTheCoolDownATokenWithTimeLeftIsStillHandedOut`.
+- **3 Screen race:** `browserReturned` marks the sign-in screen busy at once (compare-and-set). `onStart` stops a wait
+  only when the screen isn't busy (`update {}`). A tap while busy is ignored, and a stray redirect restores the screen.
+- **4 Failed store after rotation:** the holder drops the sign-in and returns null instead of throwing. A 401 then
+  means "Sign in again" when the root is kept, not only while a token is stored. Tests:
+  `aFailedStoreAfterRotationSignsOutInsteadOfThrowing`, `aRotatedTokenThatCantBeStoredEndsAsA401` (through `Http`),
+  `aSignInDroppedMidCallGoesToSignInAgain`.
+- **5 Writes outside the lock:** `TokenLock` (the holder's refresh mutex). It covers `TokenHolder.store`,
+  `SignIn.complete`, `AccountFlows.keep` (its read and write as one step), `signedInAgain`, `joinedByPairing`,
+  `unlinked`, `finish`'s wipe, `AppController.signedOut`, sign-out, forget, the `SecretsLost` wipe and the sync job's
+  wipe. `AppModel` passes the holder. A refresh answer that lands after an unlocked wipe isn't stored.
+- **6 Comment:** `SignIn.complete` now says the redirect isn't kept: after a network failure the person signs in again.
+- **7 TTL:** a pending request lives 15 minutes. An expired one, or one from the first build without a time, is
+  refused with `expired` ("out of date, sign in again") and no code is traded.
+- **Review of these fixes** (android-reviewer on b73a75e..8c52bcc, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 A 401 in a claim/approve cancels its own job, then the lock wait threw: the spinner stayed | accepted | test first (`a401InAClaimWhileARefreshHoldsTheLockStillGoesToSignInAgain`): the removal runs `NonCancellable` |
+  | 2 A late 401 (root kept) reset the busy sign-in screen | accepted | test first (`aLate401LeavesTheExchangeUnderWayAlone`): `signedOut` waits out a redirect being handled |
+  | 3 Unlocked wipes could race a refresh's store | accepted | `unlinked`, `finish`, the `SecretsLost` and the sync job's wipes take the lock |
+  | 5 `keep` wrote an older access token over a refreshed one | accepted | test first (`keepingTheAccountLeavesANewerRefreshedTokenAlone`): a browser sign-in's tokens stay the holder's |
+  | 6 Inside a cool-down an ended session is said as "can't reach" | accepted as a trade-off | KDoc on `renew` |
+  | 7 A redirect delivered twice was exchanged twice | accepted | test first (`aRedirectDeliveredTwiceIsExchangedOnce`) |
+  | 4 `load()` can publish SignedIn just after a sign-out (until the next read; binder `state()` had it already) | deferred | follow-up |
+- **Ran here:** `:account:testDebugUnitTest :app:testDebugUnitTest --rerun-tasks` → BUILD SUCCESSFUL. `:account` ran 51
+  tests (SignIn and AccountClient under Robolectric) with 0 failed; the app ran 501 with 0 failed and 1 skipped (the
+  `OnboardingTest` skip that was already there). **Not run:** `loop gate`, lint, assembleRelease, any emulator or phone run.
+
 ## Phase 1b: sign in through accounts, once per phone (feat/issue-9, 2026-12-05)
 Branched from `develop` (6a438d6). Follows the web repo's plan `2026-12-04-p1b-android-account.md` and the accounts
 spec (sections 4.1, 8), read from the git-ignored `docs/vendor/` copy.

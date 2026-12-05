@@ -32,8 +32,13 @@ class FakeBrowser(private val server: FakeServerApi, private val secrets: Secret
     /** Holds the code exchange until completed (a slow network), so a test can act mid-exchange. */
     var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
+    /** Redirects taken to the code exchange. */
+    var completed = 0
+        private set
+
     override suspend fun complete(redirect: String): AccountState {
         if (!pending) throw SignInFailed(SignInFailed.NONE_PENDING) // as the real one: nothing was asked
+        completed++
         gate?.await()
         pending = false
         answer?.let { return it() }

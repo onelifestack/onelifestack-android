@@ -94,7 +94,7 @@ class AccountFlows(
         val r = try {
             writeCheckAsFirst(acc.token, acc.root)
         } catch (e: FlowError) {
-            secrets.clear()
+            tokenLock.locked { secrets.clear() }
             quietlyEnd(acc.token)
             throw FlowError(ACCOUNT_CHANGED, "This account was set up on another device meanwhile. Sign in again and use the recovery code from that device.")
         }
@@ -198,9 +198,7 @@ class AccountFlows(
         }
         if (other) throw FlowError(OTHER_ACCOUNT, "That's a different account from the one on this phone.")
         val t = TokenReply(token, user)
-        tokenLock.locked {
-            secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
-        }
+        tokenLock.locked { secrets.putAll(signInKept(t.token) + mapOf(Secrets.USER_ID to t.user.id.encodeToByteArray())) }
         // an unconfirmed code: the confirm step claims the account and registers this phone ([finish]), not a sign-in
         if (!codePending()) ensureRegistered(t.token, t.user.id)
     }
@@ -283,8 +281,8 @@ class AccountFlows(
         }
     }
 
-    private fun unlinked(): Nothing {
-        secrets.clear()
+    private suspend fun unlinked(): Nothing {
+        tokenLock.locked { secrets.clear() }
         throw FlowError("unlinked", "This phone was removed from your account. Sign in again to add it back.")
     }
 
@@ -308,18 +306,29 @@ class AccountFlows(
      */
     private suspend fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) = tokenLock.locked {
         val previous = secrets.getString(Secrets.USER_ID)
-        // the sign-in that brought [token] (its refresh token and expiry) survives the wipe of the old account
-        val signIn = listOf(Secrets.REFRESH, Secrets.ACCESS_UNTIL).mapNotNull { k -> secrets.get(k)?.let { k to it } }.toMap()
+        // the sign-in that brought [token] survives the wipe of the old account; [token] may be older than it
+        val signIn = signInKept(token)
         if (previous != null && previous != user.id) secrets.clear()
         secrets.putAll(
             signIn +
             mapOf(
                 Secrets.ROOT to root,
-                Secrets.TOKEN to token.encodeToByteArray(),
                 Secrets.USER_ID to user.id.encodeToByteArray(),
                 Secrets.EMAIL to user.email.encodeToByteArray(),
             ) + extra,
         )
+    }
+
+    /**
+     * The token values to write with [token], under the token lock. A browser sign-in (a refresh token is stored) is
+     * the token holder's: its access token, refresh token and expiry are kept as they are, since [token] (read when
+     * the sign-in finished) may be one the holder has refreshed since. An old device token or a pairing's is [token].
+     */
+    private fun signInKept(token: String): Map<String, ByteArray> {
+        val held = if (secrets.get(Secrets.REFRESH) == null) emptyMap() else {
+            listOf(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL).mapNotNull { k -> secrets.get(k)?.let { k to it } }.toMap()
+        }
+        return if (Secrets.ACCESS in held) held else held + (Secrets.TOKEN to token.encodeToByteArray())
     }
 
     private suspend fun quietlyEnd(token: String) {

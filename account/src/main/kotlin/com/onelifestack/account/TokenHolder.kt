@@ -102,7 +102,8 @@ class TokenHolder(
     /**
      * The API answered 401 to [failed]. If it is still the current token, refresh once; otherwise another caller
      * already did: take theirs. Null: signed out, or nothing to refresh with (the 401 stands). An `IOException` when
-     * the refresh can't be made now (offline, or cooling down after a failure).
+     * the refresh can't be made now (offline, or cooling down after a failure). A trade-off: inside a cool-down a
+     * session the server really ended is said as "can't reach" until the cool-down ends (at most 8 minutes).
      */
     suspend fun renew(failed: String): String? = lock.withLock {
         val c = current() ?: return@withLock null

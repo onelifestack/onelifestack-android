@@ -45,7 +45,7 @@ class SyncRunner(
     private val pendingChoice: () -> Boolean? = { null },
     private val choiceSent: () -> Unit = {},
     /** The account left this phone: delete the database and every Keystore-wrapped secret. */
-    private val wipe: () -> Unit,
+    private val wipe: suspend () -> Unit,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val transport: (String) -> Transport = { token -> ApiTransport(api, token) },
 ) {

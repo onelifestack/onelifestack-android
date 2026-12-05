@@ -134,7 +134,8 @@ class ScreenTimeService private constructor(
         pendingChoice = { Onboarding.pendingSyncChoice(secrets) },
         choiceSent = { secrets.remove(Onboarding.SYNC_PENDING) },
         wipe = {
-            secrets.clear() // every Keystore-wrapped value and the wrapping key
+            // every Keystore-wrapped value and the wrapping key; under the token lock, so a refresh can't bring one back
+            account.locked { secrets.clear() }
             reset(app)
         },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },

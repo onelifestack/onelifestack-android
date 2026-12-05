@@ -486,6 +486,84 @@ class AppControllerTest {
         assertTrue("signed out under the lock", lock.held > afterKeep)
     }
 
+    // ---- review of the PR #10 fixes ----
+
+    /**
+     * Fix review 1: a 401 in a claim cancels the claim's own job (signedOut → cancelJobs) and then waits for the token
+     * lock (a refresh in flight). The removal and "Sign in again" still happen; the spinner never stays.
+     */
+    @Test fun a401InAClaimWhileARefreshHoldsTheLockStillGoesToSignInAgain() = runTest {
+        signedInFirstDevice()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var slow = false
+        val lock = object : com.onelifestack.account.TokenLock {
+            override suspend fun <T> locked(block: () -> T): T {
+                if (slow) gate.await() // a refresh holds the lock
+                return block()
+            }
+        }
+        val refusing = object : ServerApi by server {
+            override suspend fun pairClaim(token: String, code: String, claimerCommit: String): PairClaimed =
+                throw com.onelifestack.android.net.ApiError(401, "unauthorized", "You're signed out. Sign in again.")
+        }
+        val c = AppController(
+            api = refusing, secrets = secrets, name = "Test phone", elapsedMs = { testScheduler.currentTime },
+            scope = backgroundScope, dispatcher = StandardTestDispatcher(testScheduler), browser = browser,
+            tokenLock = lock,
+        )
+        c.retryStart()
+        runCurrent()
+        slow = true
+        c.goTypeCode()
+        c.claimTyped("ABCD-2345")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue("was ${c.screen.value}", (c.screen.value as? Screen.SignIn)?.again == true)
+        assertEquals(null, secrets.get(Secrets.ACCESS))
+    }
+
+    /** Fix review 2: a late 401 from an earlier call never undoes a sign-in exchange under way. */
+    @Test fun aLate401LeavesTheExchangeUnderWayAlone() = runTest {
+        signedInFirstDevice()
+        val c = started()
+        server.sessions.clear()
+        c.goDevices()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        c.signInWithBrowser()
+        runCurrent()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        browser.gate = gate
+        c.browserReturned(FakeBrowser.REDIRECT)
+        runCurrent()
+        val busy = c.screen.value as Screen.SignIn
+        assertTrue(busy.busy)
+        c.loadDevices() // an earlier screen's call answers 401 now
+        runCurrent()
+        assertEquals(busy, c.screen.value)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Home)
+    }
+
+    /** Fix review 7: a redirect delivered twice is exchanged once. */
+    @Test fun aRedirectDeliveredTwiceIsExchangedOnce() = runTest {
+        val c = started()
+        c.signInWithBrowser()
+        runCurrent()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        browser.gate = gate
+        c.browserReturned(FakeBrowser.REDIRECT)
+        runCurrent()
+        c.browserReturned(FakeBrowser.REDIRECT)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, browser.completed)
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.ShowRecovery)
+    }
+
     @Test fun aFailedTokenRemovalOnSignOutDoesNotCrash() = runTest {
         signedInFirstDevice()
         val c = started()

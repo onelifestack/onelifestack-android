@@ -26,6 +26,28 @@ class AccountFlowsTest {
     private suspend fun AccountFlows.createAccount(email: String) = freshForEmptyAccount(signIn(email))!!
     private suspend fun AccountFlows.signInAgain(email: String) = signedInAgain(server.mint(email).token)
 
+    /**
+     * PR #10 fix review 5: the token holder refreshed while the person was on the code screen (a new access token,
+     * refresh token and expiry). Keeping the account never writes the older access token from the sign-in back over it.
+     */
+    @Test fun keepingTheAccountLeavesANewerRefreshedTokenAlone() = runTest {
+        val f = flows()
+        val a = server.addAccount("a@b.c")
+        a.check = AccountCheck.seal(root)
+        server.devices += FakeServerApi.Device("web-1", a.user.id, "", "", "web-session")
+        val s = f.signIn("a@b.c") // the sign-in's token, as the code screen holds it
+        val newer = server.mint("a@b.c").token // the holder refreshed meanwhile
+        secrets.putAll(mapOf(
+            Secrets.ACCESS to newer.encodeToByteArray(),
+            Secrets.REFRESH to "r2".encodeToByteArray(),
+            Secrets.ACCESS_UNTIL to "999".encodeToByteArray(),
+        ))
+        f.acceptCode(s, code)
+        assertEquals(newer, secrets.getString(Secrets.ACCESS))
+        assertEquals("r2", secrets.getString(Secrets.REFRESH))
+        assertEquals("999", secrets.getString(Secrets.ACCESS_UNTIL))
+    }
+
     @Test fun createAccountKeepsTheRootPendingThenRegistersAndWritesTheCheck() = runTest {
         val f = flows()
         val acc = f.createAccount("a@b.c")
