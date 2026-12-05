@@ -20,7 +20,9 @@ ksp = "2.2.20-2.0.3"
 room = "2.8.3"
 work = "2.11.2"
 sqlcipher = "4.20.0"
+robolectric = "4.16"
 [libraries]
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }

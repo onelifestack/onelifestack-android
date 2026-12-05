@@ -67,15 +67,13 @@ class FakeServerApi : ServerApi {
 
     override fun serverNowMs() = now
 
-    override suspend fun register(email: String, password: String, displayName: String, inviteToken: String?) {
-        calls += "register"
-        if (email in accounts) throw ApiError(409, "email_taken", "taken")
-        addAccount(email, password)
-    }
-
-    override suspend fun token(email: String, password: String, deviceName: String): TokenReply {
-        calls += "token"
-        val a = accounts[email]?.takeIf { it.password == password } ?: throw ApiError(401, "bad_credentials", "no")
+    /**
+     * The accounts server's browser sign-in (phase 1b): the account (made first if it is new, as the sign-in page
+     * offers) gets a new session, whose token the app's API accepts.
+     */
+    fun mint(email: String): TokenReply {
+        calls += "signIn"
+        val a = accounts[email] ?: addAccount(email)
         val t = "tok${++n}"
         sessions[t] = a.user.id
         return TokenReply(t, a.user)

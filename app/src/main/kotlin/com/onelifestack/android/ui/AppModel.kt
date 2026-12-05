@@ -1,6 +1,7 @@
 package com.onelifestack.android.ui
 
 import android.app.Application
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -34,14 +35,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         changed = { ScreenTimeService.syncSoon(app) },
     )
 
+    private val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80)
+
+    /** Phase 1b: the accounts sign-in page in the browser; the pending request is in Secrets, so a new [SignIn] reads it. */
+    private val browser = object : BrowserSignIn {
+        override suspend fun prepare(): Any = screenTime.signIn(deviceName).intent()
+        override suspend fun pending() = screenTime.signIn(deviceName).pending()
+        override suspend fun complete(redirect: String) = screenTime.signIn(deviceName).complete(redirect.toUri())
+        override suspend fun discard() {
+            screenTime.signIn(deviceName).cancel()
+            screenTime.account.signOut()
+        }
+    }
+
     val controller = AppController(
         api = screenTime.api,
         secrets = secrets,
-        name = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80),
+        browser = browser,
+        name = deviceName,
         elapsedMs = SystemClock::elapsedRealtime,
         scope = viewModelScope,
         dispatcher = Dispatchers.IO,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        tokenLock = screenTime.account, // the process's one refresh lock, for the controller's and flows' token writes
         onboarding = Onboarding(secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         onAccountGone = { ScreenTimeService.reset(app) },

@@ -4,7 +4,6 @@ import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.ServerCheck
 import com.onelifestack.android.net.ApiError
 import com.onelifestack.android.net.DeviceView
-import com.onelifestack.android.pairing.NewDeviceDriver
 
 /** Every screen of phase 2, as data (pure Kotlin: the rules below are JVM-tested). */
 sealed interface Screen {
@@ -14,7 +13,6 @@ sealed interface Screen {
     /** Reading the stored sign-in failed in a way that may pass (not a lost key): nothing is wiped. */
     data object StartFailed : Screen
     data class Welcome(val note: String? = null) : Screen
-    data class Create(val busy: Boolean = false, val error: String? = null) : Screen
 
     /**
      * A new account's recovery code, in 7 groups of 4, with Copy and Save recovery file. [confirmed]: shown again by
@@ -34,17 +32,23 @@ sealed interface Screen {
     ) : Screen {
         val code: String = acc.code
     }
-    data class SignIn(val again: Boolean, val email: String = "", val busy: Boolean = false, val error: String? = null) : Screen
+    /**
+     * Sign in through the browser (phase 1b). [again]: the server ended this phone's sign-in; it keeps its key and
+     * data. [waiting]: the browser is open (or was: returning without a redirect clears it).
+     */
+    data class SignIn(
+        val again: Boolean,
+        val email: String = "",
+        val busy: Boolean = false,
+        val error: String? = null,
+        val waiting: Boolean = false,
+    ) : Screen
 
     /** [empty]: the account has no devices and no check, so only "make a new code" is offered (ruling 2). */
     class EnterRecovery(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
         /** A typed code needs an account check to open (ruling 2): without one, the field could only ever fail. */
         val takesTypedCode: Boolean get() = signIn.check is ServerCheck.Blob
     }
-    data class ShowCode(val state: NewDeviceDriver.State, val error: String? = null) : Screen
-
-    /** The pairing delivered the root and token; this phone is storing and registering them. No Cancel. */
-    data object Finishing : Screen
 
     /**
      * [note]: something the person should know, e.g. this phone's key doesn't match the account. [today]: this
@@ -190,8 +194,7 @@ object Nav {
     }
 
     fun back(s: Screen, email: String): Back = when (s) {
-        // a sign-up or sign-in step is storing things: let it finish rather than leave it half done
-        is Screen.Create -> if (s.busy) Back.Stay else Back.To(Screen.Welcome())
+        // a sign-in step is storing things: let it finish rather than leave it half done.
         // Sign in again keeps the account on the phone: leaving it for Welcome needs "Use another account"
         is Screen.SignIn -> when {
             s.busy -> Back.Stay
@@ -211,9 +214,7 @@ object Nav {
         is Screen.AppDetail -> Back.To(Screen.Time(date = s.date))
         is Screen.EditReminder -> if (s.busy) Back.Stay else Back.To(Screen.Reminders())
         is Screen.RecoveryCodeShown -> Back.To(Screen.Settings())
-        // a joined account is being stored: leaving now would leave it half kept
-        Screen.Finishing -> Back.Stay
-        is Screen.ShowCode, is Screen.Lost -> Back.To(Screen.Welcome())
+        is Screen.Lost -> Back.To(Screen.Welcome())
         // every step after the first goes back one step, entries kept; the first (a QR or code join's name) leaves the app
         is Screen.Onboard -> when {
             s.busy -> Back.Stay

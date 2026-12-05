@@ -1,4 +1,4 @@
-package com.onelifestack.android.account
+package com.onelifestack.account
 
 /**
  * The stored values can no longer be read: the Keystore key that wraps them is gone or unusable (a factory reset of
@@ -24,7 +24,19 @@ interface Secrets {
 
     companion object {
         const val ROOT = "vault_root"
-        const val TOKEN = "bearer_token"
+
+        /** The access token (accounts, 15 minutes); before phase 1b a long-lived device token under the same name. */
+        const val ACCESS = "bearer_token"
+        const val TOKEN = ACCESS
+
+        /** The refresh token (365 days, rotated on every use: never sent twice). */
+        const val REFRESH = "refresh_token"
+
+        /** When [ACCESS] runs out, ms since the epoch (this phone's clock), as decimal text. */
+        const val ACCESS_UNTIL = "access_until"
+
+        /** A browser sign-in under way ([com.onelifestack.account.SignIn]): its state and verifier, as JSON. */
+        const val PENDING_SIGN_IN = "pending_sign_in"
         const val BOX_SEED = "device_box_seed"
         const val SIGN_SEED = "device_sign_seed"
         const val DEVICE_ID = "device_id"

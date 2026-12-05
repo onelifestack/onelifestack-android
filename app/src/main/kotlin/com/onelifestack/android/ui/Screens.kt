@@ -64,7 +64,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.onelifestack.android.pairing.NewDeviceDriver
 import com.onelifestack.android.pairing.QrImage
 
 /** Functional first (plan 4: polish later). Buttons are at least 48 dp tall; every screen scrolls for large fonts. */
@@ -94,11 +93,9 @@ private fun ScreenBody(model: AppController, screen: Screen) {
             Title("OneLifeStack")
             Body("Your screen time and reminders, kept private across your devices.")
             screen.note?.let { Error(it) }
-            Primary("Create account", onClick = model::goCreate)
-            Secondary("Sign in with another device", onClick = model::showCode)
-            Secondary("Sign in with email", onClick = model::goSignIn)
+            Primary("Sign in", onClick = model::signInWithBrowser)
+            Body("Sign in or create your OneLifeStack account in your browser. You sign in once on this phone.")
         }
-        is Screen.Create -> CreateForm(model, screen)
         is Screen.ShowRecovery -> ShowRecoveryCode(model, screen)
         is Screen.ConfirmRecovery -> ConfirmRecoveryForm(model, screen)
         is Screen.SignIn -> SignInForm(model, screen)
@@ -107,17 +104,9 @@ private fun ScreenBody(model: AppController, screen: Screen) {
             screen.empty -> NewCodeOnly(model, screen)
             else -> Page { // devices but no check: a typed code can't be checked (ruling 2)
                 Title("Your recovery code")
-                Body("Your code can't be checked yet, because this account has no recovery check. Add this phone from one of your other devices instead.")
-                Primary("Use another device instead") { model.back(); model.showCode() }
+                Body("Your code can't be checked yet, because this account has no recovery check. Open OneLifeStack on one of your other devices once (it sets the check), then sign in here again.")
                 BackButton(model)
             }
-        }
-        is Screen.ShowCode -> ShowCode(model, screen)
-        Screen.Finishing -> Page {
-            // no Cancel: the account is being stored on this phone
-            Title("Finishing")
-            Body("Adding this phone to your account. This takes a moment.")
-            Busy()
         }
         is Screen.Home -> HomeScreen(model, screen)
         is Screen.Onboard -> OnboardScreen(model, screen)
@@ -155,26 +144,6 @@ private fun ScreenBody(model: AppController, screen: Screen) {
                 Secondary("They don't match", onClick = model::back)
             }
         }
-    }
-}
-
-@Composable
-private fun CreateForm(model: AppController, s: Screen.Create) = Page {
-    var email by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var invite by rememberSaveable { mutableStateOf("") }
-    Title("Create account")
-    Field("Your name", name, { name = it })
-    Field("Email", email, { email = it }, KeyboardType.Email)
-    Field("Password (8 or more characters)", password, { password = it }, KeyboardType.Password, secret = true)
-    Field("Invite code (if you have one)", invite, { invite = it })
-    s.error?.let { Error(it) }
-    if (s.busy) Busy() else {
-        Primary("Create account", enabled = email.isNotBlank() && password.length >= 8 && name.isNotBlank()) {
-            model.create(email, password, name, invite)
-        }
-        TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
     }
 }
 
@@ -237,15 +206,14 @@ private fun ConfirmRecoveryForm(model: AppController, s: Screen.ConfirmRecovery)
 
 @Composable
 private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
-    var email by rememberSaveable(s.email) { mutableStateOf(s.email) }
-    var password by remember { mutableStateOf("") }
-    Title(if (s.again) "Sign in again" else "Sign in with email")
-    if (s.again) Body("Your sign-in ended. Sign in with your password; this phone keeps its data.")
-    Field("Email", email, { email = it }, KeyboardType.Email)
-    Field("Password", password, { password = it }, KeyboardType.Password, secret = true)
+    Title(if (s.again) "Sign in again" else "Sign in")
+    if (s.again) {
+        Body("Your sign-in ended${if (s.email.isNotBlank()) " for ${s.email}" else ""}. Sign in again in your browser; this phone keeps its data.")
+    }
+    if (s.waiting) Body("Finish signing in in your browser. You'll come back here when it's done.")
     s.error?.let { Error(it) }
     if (s.busy) Busy() else {
-        Primary("Sign in", enabled = email.isNotBlank() && password.isNotEmpty()) { model.signIn(s.again, email, password) }
+        Primary(if (s.waiting) "Open the sign-in page again" else "Sign in", onClick = model::signInWithBrowser)
         if (s.again) {
             var confirming by rememberSaveable { mutableStateOf(false) }
             if (!confirming) {
@@ -284,7 +252,6 @@ private fun EnterRecoveryForm(model: AppController, s: Screen.EnterRecovery) = P
     if (s.busy) Busy() else {
         Primary("Continue", enabled = typed.isNotBlank()) { model.enterCode(s, typed) }
         Secondary("Open recovery file") { open.launch(RecoveryFile.PICK_TYPES) }
-        Secondary("Use another device instead") { model.back(); model.showCode() }
         BackButton(model)
     }
 }
@@ -349,53 +316,6 @@ private class AndroidClip(private val app: Context) : ClipboardGuard.Clip {
 @Composable
 internal fun BackButton(model: AppController) =
     TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-
-@Composable
-private fun ShowCode(model: AppController, s: Screen.ShowCode) = Page {
-    when (val st = s.state) {
-        NewDeviceDriver.State.Starting -> {
-            Title("Sign in with another device")
-            if (s.error != null) {
-                Error(s.error)
-                Primary("Start again", onClick = model::showCode)
-            } else {
-                Busy()
-            }
-        }
-        is NewDeviceDriver.State.ShowCode -> {
-            Title("Sign in with another device")
-            Body("On a device that's already signed in, open Devices and scan this code, or type it in.")
-            Qr(st.qr)
-            Text(st.code, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace)
-            if (st.claimed) {
-                Body("Another device is using this code. Wait for the numbers.")
-                Busy()
-            } else {
-                Body("The code changes every 30 seconds.")
-            }
-        }
-        is NewDeviceDriver.State.Confirm -> {
-            Title("Check the numbers")
-            Body("Joining ${st.accountEmail}")
-            Digits(st.digits)
-            Body("Continue only if the other device shows the same numbers and this is your account.")
-            Primary("They match", onClick = model::confirmJoin)
-            Secondary("Cancel", onClick = model::back)
-        }
-        NewDeviceDriver.State.Expired -> {
-            Title("Code expired")
-            Body("No device finished adding this phone in 10 minutes.")
-            Primary("Show a new code", onClick = model::showCode)
-        }
-        NewDeviceDriver.State.Collecting -> {
-            Title("Waiting for the other device")
-            Body("Tap \"They match, add it\" on the other device.")
-            Body("Keep this screen open until it's done.")
-            Busy()
-        }
-    }
-    if (s.state !is NewDeviceDriver.State.Confirm) TextButton(onClick = model::back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-}
 
 @Composable
 private fun TypeCodeForm(model: AppController, s: Screen.TypeCode) = Page {

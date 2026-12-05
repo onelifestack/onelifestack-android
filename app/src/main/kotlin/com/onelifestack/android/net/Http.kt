@@ -65,11 +65,23 @@ class ServerClock(private val elapsedMs: () -> Long) {
 }
 
 /**
+ * Where bearer tokens come from (phase 1b: the account's [com.onelifestack.account.TokenHolder]). An access token
+ * lasts 15 minutes, so a caller's string may be stale: [fresh] swaps it for the holder's current one (refreshing near
+ * the end), and after a 401 [renew] refreshes once if it is still current. Either may throw an `IOException`.
+ */
+interface Bearers {
+    suspend fun fresh(token: String): String
+
+    /** Null: nothing to renew with (signed out, or an old device token); the 401 stands. */
+    suspend fun renew(failed: String): String?
+}
+
+/**
  * JSON over OkHttp, off the main thread (OkHttp's own threads), cancelled with the coroutine. No cookies are kept;
  * a bearer token or `X-Pair-Secret` is added only where a caller passes one. Redirects are never followed (a 3xx is
  * an error, so a secret header is never replayed to another place), and a reply body over [MAX_BODY] is refused.
  */
-class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
+class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock, private val bearers: Bearers? = null) {
     private val base = baseUrl.trimEnd('/')
 
     /** The client actually used: the caller's, with redirects off. */
@@ -91,6 +103,37 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
         tooLarge: String = "bad_reply",
     ): Reply {
         if (base.isEmpty()) throw ApiError(0, "no_server", "This build has no server set.")
+        val h = bearers
+        if (bearer == null || h == null) return sendOnce(method, path, body, bearer, headers, maxBody, tooLarge)
+        val first = try {
+            h.fresh(bearer)
+        } catch (e: IOException) {
+            throw networkError()
+        }
+        return try {
+            sendOnce(method, path, body, first, headers, maxBody, tooLarge)
+        } catch (e: ApiError) {
+            if (e.status != 401) throw e
+            // the access token ran out or was rotated by another caller: one retry with the renewed token
+            val renewed = try {
+                h.renew(first)
+            } catch (io: IOException) {
+                throw networkError()
+            }
+            if (renewed == null || renewed == first) throw e
+            sendOnce(method, path, body, renewed, headers, maxBody, tooLarge)
+        }
+    }
+
+    private suspend fun sendOnce(
+        method: String,
+        path: String,
+        body: JSONObject?,
+        bearer: String?,
+        headers: Map<String, String>,
+        maxBody: Long,
+        tooLarge: String,
+    ): Reply {
         val b = Request.Builder().url(base + path).header("Accept", "application/json")
         bearer?.let { b.header("Authorization", "Bearer $it") }
         headers.forEach { (k, v) -> b.header(k, v) }
@@ -110,9 +153,11 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock) {
                 Reply(r.code, parsed, r.headers)
             }
         } catch (e: IOException) {
-            throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
+            throw networkError()
         }
     }
+
+    private fun networkError() = ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
 
     private fun problem(r: Response, parsed: Any?): ApiError {
         val p = parsed as? JSONObject

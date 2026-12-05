@@ -19,7 +19,6 @@ class NavTest {
 
     @Test fun backStaysWhileASignUpOrSignInStepIsStoringThings() {
         for (s in listOf(
-            Screen.Create(busy = true),
             Screen.SignIn(again = false, busy = true),
             Screen.EnterRecovery(signIn, empty = false, busy = true),
             Screen.ConfirmRecovery(acc, busy = true),
@@ -73,9 +72,10 @@ class NavTest {
         }
     }
 
-    /** Review 2 (phase 2c): the join is storing the account; Back must not leave it half done. */
-    @Test fun backStaysWhileAJoinIsFinishing() {
-        assertSame(Nav.Back.Stay, Nav.back(Screen.Finishing, "a@b.c"))
+    /** Phase 1b: Back from the sign-in screen while the browser is open goes to Welcome; Lost goes there too. */
+    @Test fun backFromAWaitingSignInOrLostGoesToWelcome() {
+        assertEquals(Screen.Welcome(), target(Screen.SignIn(again = false, waiting = true)))
+        assertEquals(Screen.Welcome(), target(Screen.Lost))
     }
 
     /** Ruling 2 (phase 2c): an empty account offers only a fresh code, never a field for a typed one. */

@@ -9,6 +9,7 @@ import com.onelifestack.android.net.RebindBody
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
+import com.onelifestack.account.TokenLock
 import java.security.SecureRandom
 
 /** A step the person can act on (a refused code, another account's sign-in, a device that was unlinked). */
@@ -27,6 +28,9 @@ const val CODE_PENDING_TEXT = "Finish confirming your recovery code before addin
 /** [FlowError] code: a pairing would replace the account already on this phone. */
 const val ACCOUNT_ON_PHONE = "account_on_phone"
 
+/** [FlowError] code: the browser signed in to another account than the one this phone keeps. */
+const val OTHER_ACCOUNT = "other_account"
+
 /** What the account check write did (web `writeAccountCheck`). */
 enum class CheckResult { WRITTEN, PRESENT, MISMATCH }
 
@@ -42,6 +46,8 @@ class AccountFlows(
     private val localNowMs: () -> Long = System::currentTimeMillis,
     private val newRoot: () -> ByteArray = { ByteArray(16).also { SecureRandom().nextBytes(it) } },
     private val newKeys: () -> DeviceKeys = DeviceKeys::generate,
+    /** The token holder's refresh lock: every write here to the tokens takes it (PR #10 review 5). */
+    private val tokenLock: TokenLock = TokenLock.NONE,
 ) {
     /** A new account whose recovery code is shown and confirmed before the account is claimed with it. */
     class NewAccount(val token: String, val user: User, val root: ByteArray) {
@@ -55,22 +61,13 @@ class AccountFlows(
         override fun toString() = "PasswordSignIn(${reply.user.id})"
     }
 
-    // ---- Create account ------------------------------------------------------------------------------------------
-
-    /** `POST /register`, then `/token`, then [startFresh]. */
-    suspend fun createAccount(email: String, password: String, displayName: String, invite: String?): NewAccount {
-        api.register(email.trim(), password, displayName.trim(), invite)
-        val t = api.token(email.trim(), password, deviceName)
-        return startFresh(t.token, t.user)
-    }
-
     /**
      * An account with no devices and no check (just created, or a sign-up cut off before its code was kept): a fresh
      * root, stored at once and marked pending until its recovery code is confirmed. Leaving the code screen or losing
      * the process then never leaves an account whose code nobody saw ([pendingAccount] resumes it). The only place a
      * root is made: Back never comes here ([storedAccount] shows the same code again).
      */
-    fun startFresh(token: String, user: User): NewAccount {
+    suspend fun startFresh(token: String, user: User): NewAccount {
         val acc = NewAccount(token, user, newRoot())
         keep(acc.root, token, user, mapOf(Secrets.CODE_PENDING to byteArrayOf(1)))
         return acc
@@ -97,9 +94,9 @@ class AccountFlows(
         val r = try {
             writeCheckAsFirst(acc.token, acc.root)
         } catch (e: FlowError) {
-            secrets.clear()
+            tokenLock.locked { secrets.clear() }
             quietlyEnd(acc.token)
-            throw FlowError(ACCOUNT_CHANGED, "This account was set up on another device meanwhile. Sign in with that device instead.")
+            throw FlowError(ACCOUNT_CHANGED, "This account was set up on another device meanwhile. Sign in again and use the recovery code from that device.")
         }
         ensureRegistered(acc.token, acc.user.id)
         secrets.remove(Secrets.CODE_PENDING)
@@ -142,17 +139,15 @@ class AccountFlows(
         return writeCheck(token, StoredAccount.load(secrets)?.root ?: throw FlowError("no_account", "Nothing stored."))
     }
 
-    // ---- Sign in with email and the recovery code -----------------------------------------------------------------
+    // ---- Signed in through the browser, then the recovery code -----------------------------------------------------
 
-    /** Reads the devices and the check before this phone registers, so it never counts itself. */
-    suspend fun signIn(email: String, password: String): PasswordSignIn {
-        val t = api.token(email.trim(), password, deviceName)
-        return try {
-            PasswordSignIn(t, api.listDevices(t.token).size, api.getCheck(t.token))
-        } catch (e: Exception) {
-            quietlyEnd(t.token)
-            throw e
-        }
+    /**
+     * After the browser sign-in (phase 1b) on a phone with no account: who it is, then the devices and the check,
+     * read before this phone registers so it never counts itself. The caller ends the sign-in if this fails.
+     */
+    suspend fun signedIn(token: String): PasswordSignIn {
+        val user = api.me(token)
+        return PasswordSignIn(TokenReply(token, user), api.listDevices(token).size, api.getCheck(token))
     }
 
     /**
@@ -185,26 +180,25 @@ class AccountFlows(
      * An empty account (a sign-up cut off before its code was kept): a fresh code ([startFresh]), the only way in,
      * since a typed code needs a check to open (ruling 2).
      */
-    fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
+    suspend fun freshForEmptyAccount(s: PasswordSignIn): NewAccount? = if (isEmpty(s)) startFresh(s.reply.token, s.reply.user) else null
 
-    /** The person left the code step: end the sign-in the password opened. */
-    suspend fun abandon(s: PasswordSignIn) = quietlyEnd(s.reply.token)
-
-    /** The sign-in ended (401) but the root and device are kept: sign in with the password and re-bind. */
-    suspend fun signInAgain(email: String, password: String) {
+    /**
+     * The sign-in ended (401) but the root and device are kept: the browser signed in again ([token], already stored
+     * by the token holder); check it is the same account, then re-bind. Another account: [FlowError] `other_account`
+     * (the caller ends that sign-in and drops its tokens).
+     */
+    suspend fun signedInAgain(token: String) {
         val stored = StoredAccount.load(secrets) ?: throw FlowError("no_account", "Nothing to sign back in to.")
-        val t = api.token(email.trim(), password, deviceName)
+        val user = api.me(token)
         // a pairing join cut off before `me` has no user id yet: the email it was told then still guards
         val other = if (stored.userId != null) {
-            stored.userId != t.user.id
+            stored.userId != user.id
         } else {
-            stored.email != null && !stored.email.trim().equals(t.user.email.trim(), ignoreCase = true)
+            stored.email != null && !stored.email.trim().equals(user.email.trim(), ignoreCase = true)
         }
-        if (other) {
-            quietlyEnd(t.token)
-            throw FlowError("other_account", "That's a different account from the one on this phone.")
-        }
-        secrets.putAll(mapOf(Secrets.TOKEN to t.token.encodeToByteArray(), Secrets.USER_ID to t.user.id.encodeToByteArray()))
+        if (other) throw FlowError(OTHER_ACCOUNT, "That's a different account from the one on this phone.")
+        val t = TokenReply(token, user)
+        tokenLock.locked { secrets.putAll(signInKept(t.token) + mapOf(Secrets.USER_ID to t.user.id.encodeToByteArray())) }
         // an unconfirmed code: the confirm step claims the account and registers this phone ([finish]), not a sign-in
         if (!codePending()) ensureRegistered(t.token, t.user.id)
     }
@@ -234,8 +228,10 @@ class AccountFlows(
         if (hasStoredRoot()) throw FlowError(ACCOUNT_ON_PHONE, "This phone already has an account.")
         // The token is minted once: keep it with the root before any other call can fail. [extra] (how this phone
         // joined, for onboarding) is kept in the same write, so a cut-off join still knows it came by QR.
-        secrets.clear() // leftovers without a root (an old device id or keys)
-        secrets.putAll(extra + mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
+        tokenLock.locked {
+            secrets.clear() // leftovers without a root (an old device id or keys)
+            secrets.putAll(extra + mapOf(Secrets.ROOT to root, Secrets.TOKEN to token.encodeToByteArray(), Secrets.EMAIL to email.encodeToByteArray()))
+        }
         val user = api.me(token)
         keep(root, token, user.copy(email = user.email.ifEmpty { email }))
         ensureRegistered(token, user.id)
@@ -285,8 +281,8 @@ class AccountFlows(
         }
     }
 
-    private fun unlinked(): Nothing {
-        secrets.clear()
+    private suspend fun unlinked(): Nothing {
+        tokenLock.locked { secrets.clear() }
         throw FlowError("unlinked", "This phone was removed from your account. Sign in again to add it back.")
     }
 
@@ -305,19 +301,34 @@ class AccountFlows(
 
     /**
      * Stores the account. Anything left from another account (a device id, its keys, a re-bind time) is wiped first,
-     * or [ensureRegistered] would look for the old device in the new account and call this phone unlinked.
+     * or [ensureRegistered] would look for the old device in the new account and call this phone unlinked. The read of
+     * the sign-in it carries over and the write are one step under the token lock, so a refresh can't rotate between.
      */
-    private fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) {
+    private suspend fun keep(root: ByteArray, token: String, user: User, extra: Map<String, ByteArray> = emptyMap()) = tokenLock.locked {
         val previous = secrets.getString(Secrets.USER_ID)
+        // the sign-in that brought [token] survives the wipe of the old account; [token] may be older than it
+        val signIn = signInKept(token)
         if (previous != null && previous != user.id) secrets.clear()
         secrets.putAll(
+            signIn +
             mapOf(
                 Secrets.ROOT to root,
-                Secrets.TOKEN to token.encodeToByteArray(),
                 Secrets.USER_ID to user.id.encodeToByteArray(),
                 Secrets.EMAIL to user.email.encodeToByteArray(),
             ) + extra,
         )
+    }
+
+    /**
+     * The token values to write with [token], under the token lock. A browser sign-in (a refresh token is stored) is
+     * the token holder's: its access token, refresh token and expiry are kept as they are, since [token] (read when
+     * the sign-in finished) may be one the holder has refreshed since. An old device token or a pairing's is [token].
+     */
+    private fun signInKept(token: String): Map<String, ByteArray> {
+        val held = if (secrets.get(Secrets.REFRESH) == null) emptyMap() else {
+            listOf(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL).mapNotNull { k -> secrets.get(k)?.let { k to it } }.toMap()
+        }
+        return if (Secrets.ACCESS in held) held else held + (Secrets.TOKEN to token.encodeToByteArray())
     }
 
     private suspend fun quietlyEnd(token: String) {

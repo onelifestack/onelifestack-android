@@ -71,7 +71,7 @@ object CodeRule {
 
     /** The spec's copy for [BAD_CODE], whatever made the code wrong. */
     const val BAD_CODE_TEXT = "That code doesn't look right; check it and try again."
-    const val NO_CHECK_TEXT = "Your code can't be checked yet. Use another device instead."
+    const val NO_CHECK_TEXT = "Your code can't be checked yet. Open OneLifeStack on one of your other devices once, then try again."
 }
 
 /** Device re-bind proof (contract/README.md "Device re-bind"). */
