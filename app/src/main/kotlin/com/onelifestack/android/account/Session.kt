@@ -1,6 +1,6 @@
 package com.onelifestack.android.account
 
-import com.onelifestack.android.contract.DeviceKeys
+import com.onelifestack.core.contract.DeviceKeys
 
 /** What this phone holds for its account. [token] is null after the server ended the sign-in (a 401). */
 class StoredAccount(

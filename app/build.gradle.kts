@@ -67,13 +67,12 @@ android {
         compose = true
         buildConfig = true
     }
-    // The contract vector test runs on the JVM and on devices, so each device's own JCA (AES-GCM, HMAC) and the
-    // bundled BouncyCastle are checked against the shared vectors.
+    // The contract vector test (in :core) runs on the JVM and on devices, so each device's own JCA (AES-GCM, HMAC)
+    // and the bundled BouncyCastle are checked against the shared vectors.
     sourceSets {
-        getByName("test") { java.srcDir("src/sharedTest/kotlin") }
         getByName("androidTest") {
-            java.srcDir("src/sharedTest/kotlin")
-            resources.srcDir("src/test/resources")
+            java.srcDir("../core/src/sharedTest/kotlin")
+            resources.srcDir("../core/src/test/resources")
         }
     }
     lint { warningsAsErrors = false; abortOnError = true; disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable") }
@@ -84,6 +83,8 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 dependencies {
     // Phase 1b: browser sign-in, the token holder and the service other OneLifeStack apps bind (own module).
     implementation(project(":account"))
+    // Phase 2b: what this app shares with the screen-time and reminders app (contract, record merge, HTTP).
+    implementation(project(":core"))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))

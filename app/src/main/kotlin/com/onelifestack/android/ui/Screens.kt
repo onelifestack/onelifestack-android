@@ -16,8 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import com.onelifestack.android.contract.RecoveryCode
-import com.onelifestack.android.contract.RecoveryFile
+import com.onelifestack.core.contract.RecoveryCode
+import com.onelifestack.core.contract.RecoveryFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

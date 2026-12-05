@@ -2,9 +2,9 @@ package com.onelifestack.android.sync
 
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.StoredAccount
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Envelope
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Envelope
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.usage.LocalStore
 import kotlinx.coroutines.CancellationException

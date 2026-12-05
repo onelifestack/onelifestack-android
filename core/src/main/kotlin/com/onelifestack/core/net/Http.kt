@@ -1,6 +1,6 @@
-package com.onelifestack.android.net
+package com.onelifestack.core.net
 
-import com.onelifestack.android.account.Rebind
+import com.onelifestack.core.contract.Rebind
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback

@@ -1,16 +1,13 @@
 package com.onelifestack.android.account
 
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.contract.BadCode
-import com.onelifestack.android.contract.RecoveryCode
-import com.onelifestack.android.contract.RecoveryFile
-import com.onelifestack.android.contract.CannotOpen
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Ed25519Sig
-import com.onelifestack.android.contract.Sealed
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.contract.BadCode
+import com.onelifestack.core.contract.RecoveryCode
+import com.onelifestack.core.contract.RecoveryFile
+import com.onelifestack.core.contract.CannotOpen
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Ed25519Sig
+import com.onelifestack.core.contract.Sealed
 
 /**
  * What `GET /api/account/vault-check` said. Only a definite "there is none" is [None]; a failed request must not be
@@ -72,29 +69,6 @@ object CodeRule {
     /** The spec's copy for [BAD_CODE], whatever made the code wrong. */
     const val BAD_CODE_TEXT = "That code doesn't look right; check it and try again."
     const val NO_CHECK_TEXT = "Your code can't be checked yet. Open OneLifeStack on one of your other devices once, then try again."
-}
-
-/** Device re-bind proof (contract/README.md "Device re-bind"). */
-object Rebind {
-    /** Base64 Ed25519 over `ols-rebind|<userId>|<deviceId>|<atMs>`. */
-    fun proof(signSeed: ByteArray, userId: String, deviceId: String, atMs: Long): String {
-        require('|' !in userId && '|' !in deviceId) { "bad_id" }
-        return B64.encode(Ed25519Sig.sign(signSeed, "ols-rebind|$userId|$deviceId|$atMs".encodeToByteArray()))
-    }
-
-    /**
-     * The server's clock from an HTTP `Date` header (the proof's `at` must be within 5 minutes of it), or null.
-     * Whole seconds only, and the server accepts only an `at` above the last accepted one: use it to correct the
-     * local clock's offset, not as `at` itself, or two re-binds in the same second collide.
-     */
-    fun serverTimeMs(dateHeader: String?): Long? {
-        if (dateHeader == null) return null
-        return try {
-            ZonedDateTime.parse(dateHeader.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
-        } catch (e: DateTimeParseException) {
-            null
-        }
-    }
 }
 
 /**

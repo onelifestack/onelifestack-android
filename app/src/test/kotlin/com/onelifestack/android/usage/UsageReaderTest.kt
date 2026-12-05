@@ -1,5 +1,6 @@
 package com.onelifestack.android.usage
 
+import com.onelifestack.core.contract.Categories
 import com.onelifestack.android.usage.UsageEvent.Type.PAUSED
 import com.onelifestack.android.usage.UsageEvent.Type.RESUMED
 import com.onelifestack.android.usage.UsageEvent.Type.SCREEN_OFF
@@ -383,7 +384,7 @@ class UsageReaderTest {
         assertEquals(4, store.sessionRows.size)
         val hours = store.db.outboxRows.values.filter { it.t == "usage_hour" }
         assertEquals(1, hours.size)
-        assertEquals(1200L, ((hours.single().body as com.onelifestack.android.contract.JsonObject)["seconds"] as com.onelifestack.android.contract.JsonNumber).value)
+        assertEquals(1200L, ((hours.single().body as com.onelifestack.core.contract.JsonObject)["seconds"] as com.onelifestack.core.contract.JsonNumber).value)
         assertEquals(4, store.db.outboxRows.values.count { it.t == "session" })
     }
 

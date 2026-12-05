@@ -1,7 +1,7 @@
 package com.onelifestack.android.pairing
 
-import com.onelifestack.android.contract.CannotOpen
-import com.onelifestack.android.contract.Pairing
+import com.onelifestack.core.contract.CannotOpen
+import com.onelifestack.core.contract.Pairing
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import java.security.SecureRandom
 

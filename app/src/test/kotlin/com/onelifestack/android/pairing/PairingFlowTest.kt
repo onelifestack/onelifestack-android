@@ -1,6 +1,6 @@
 package com.onelifestack.android.pairing
 
-import com.onelifestack.android.contract.Pairing
+import com.onelifestack.core.contract.Pairing
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -1,4 +1,4 @@
-package com.onelifestack.android.net
+package com.onelifestack.core.net
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -24,9 +24,22 @@ class HttpBearerTest {
         }
     }
 
+    /** A plain in-memory [com.onelifestack.account.Secrets] (the app's tests have their own, which core can't see). */
+    private class MapSecrets : com.onelifestack.account.Secrets {
+        private val values = LinkedHashMap<String, ByteArray>()
+        override fun get(name: String): ByteArray? = values[name]?.copyOf()
+        override fun putAll(values: Map<String, ByteArray>) {
+            values.forEach { (k, v) -> this.values[k] = v.copyOf() }
+        }
+        override fun remove(vararg names: String) {
+            names.forEach { values.remove(it) }
+        }
+        override fun clear() = values.clear()
+    }
+
     /** Secrets whose writes fail on demand, as `SecretStore` does when its commit fails. */
     private class FailingWrites(
-        private val inner: com.onelifestack.android.account.MemorySecrets = com.onelifestack.android.account.MemorySecrets(),
+        private val inner: MapSecrets = MapSecrets(),
     ) : com.onelifestack.account.Secrets by inner {
         var failWrites = false
         override fun putAll(values: Map<String, ByteArray>) {

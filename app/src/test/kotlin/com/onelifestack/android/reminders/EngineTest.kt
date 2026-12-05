@@ -2,8 +2,8 @@ package com.onelifestack.android.reminders
 
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
-import com.onelifestack.android.sync.EventRec
-import com.onelifestack.android.sync.SessionRec
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.SessionRec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

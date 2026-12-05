@@ -1,11 +1,13 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.Change
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.DeviceKeys
-import com.onelifestack.android.contract.Envelope
-import com.onelifestack.android.contract.Json
-import com.onelifestack.android.contract.JsonString
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.DeviceKeys
+import com.onelifestack.core.contract.Envelope
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.contract.JsonString
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.usage.MemoryLocalStore

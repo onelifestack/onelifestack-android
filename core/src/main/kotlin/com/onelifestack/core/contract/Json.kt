@@ -1,4 +1,4 @@
-package com.onelifestack.android.contract
+package com.onelifestack.core.contract
 
 /**
  * The JSON the contract seals: ECMAScript `JSON.stringify` output, byte for byte (contract/README.md, "JSON rules").

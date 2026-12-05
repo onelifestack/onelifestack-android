@@ -1,14 +1,23 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.Change
-import com.onelifestack.android.contract.Hlc
-import com.onelifestack.android.contract.JsonNull
-import com.onelifestack.android.contract.JsonNumber
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
+import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.FieldTable
+import com.onelifestack.core.sync.SyncDb
+import com.onelifestack.core.sync.RecordMerge
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.Hlc
+import com.onelifestack.core.contract.JsonNull
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.android.insights.Insights
-import com.onelifestack.android.usage.Categories
+import com.onelifestack.core.contract.Categories
 
 /**
  * What this phone writes itself: each write stamps a fresh HLC (kv `st.hlc`, never backwards) and queues its change

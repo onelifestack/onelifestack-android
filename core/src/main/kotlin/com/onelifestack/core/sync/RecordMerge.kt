@@ -1,13 +1,13 @@
-package com.onelifestack.android.sync
+package com.onelifestack.core.sync
 
-import com.onelifestack.android.contract.Change
-import com.onelifestack.android.contract.Hlc
-import com.onelifestack.android.contract.JsonNull
-import com.onelifestack.android.contract.JsonNumber
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
-import com.onelifestack.android.usage.Categories
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.Hlc
+import com.onelifestack.core.contract.JsonNull
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
+import com.onelifestack.core.contract.Categories
 
 /**
  * Applies changes received from other devices (contract/RECORDS.md "Merge rules"; the web's `sync/merge.ts`, rule for

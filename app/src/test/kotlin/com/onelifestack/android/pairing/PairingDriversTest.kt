@@ -1,7 +1,7 @@
 package com.onelifestack.android.pairing
 
 import com.onelifestack.android.FakeServerApi
-import com.onelifestack.android.contract.B64
+import com.onelifestack.core.contract.B64
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -156,9 +156,9 @@ class PairingDriversTest {
         var down = false
         val flaky = object : com.onelifestack.android.net.ServerApi by server {
             override suspend fun pairCreate(newPub: ByteArray, name: String, replaces: kotlin.Pair<String, String>?) =
-                if (down) { calls++; throw com.onelifestack.android.net.ApiError(0, "network", "offline") } else server.pairCreate(newPub, name, replaces)
+                if (down) { calls++; throw com.onelifestack.core.net.ApiError(0, "network", "offline") } else server.pairCreate(newPub, name, replaces)
             override suspend fun pairPoll(id: String, secret: String) =
-                if (down) { calls++; throw com.onelifestack.android.net.ApiError(0, "network", "offline") } else server.pairPoll(id, secret)
+                if (down) { calls++; throw com.onelifestack.core.net.ApiError(0, "network", "offline") } else server.pairPoll(id, secret)
         }
         val nd = NewDeviceDriver(flaky, "New phone", { testScheduler.currentTime }) { states += it }
         val joined = async { nd.run() }
@@ -217,7 +217,7 @@ class PairingDriversTest {
                 return server.pairCreate(newPub, name, replaces)
             }
             override suspend fun pairPoll(id: String, secret: String): com.onelifestack.android.net.PairPoll =
-                throw com.onelifestack.android.net.ApiError(410, "expired", "gone")
+                throw com.onelifestack.core.net.ApiError(410, "expired", "gone")
         }
         val nd = NewDeviceDriver(gone, "New phone", { testScheduler.currentTime }) { states += it }
         val joined = async { runCatching { nd.run() } }

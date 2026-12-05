@@ -1,6 +1,14 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.Change
+import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.FieldTable
+import com.onelifestack.core.sync.SyncDb
+import com.onelifestack.core.contract.Change
 
 /** [SyncDb] in memory: a transaction that throws leaves every map as it was, like Room's. */
 open class MemorySyncDb : SyncDb {

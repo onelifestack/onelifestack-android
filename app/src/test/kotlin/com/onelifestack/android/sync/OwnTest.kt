@@ -1,5 +1,6 @@
 package com.onelifestack.android.sync
 
+import com.onelifestack.core.sync.AppRec
 import com.onelifestack.android.usage.MemoryLocalStore
 import org.junit.Assert.assertEquals
 import org.junit.Test

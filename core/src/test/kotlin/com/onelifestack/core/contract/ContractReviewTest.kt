@@ -1,4 +1,4 @@
-package com.onelifestack.android.contract
+package com.onelifestack.core.contract
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

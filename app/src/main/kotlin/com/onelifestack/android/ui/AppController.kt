@@ -13,9 +13,9 @@ import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.account.SecretsLost
 import com.onelifestack.android.account.Session
 import com.onelifestack.android.account.StoredAccount
-import com.onelifestack.android.contract.BadCode
-import com.onelifestack.android.contract.RecoveryFile
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.BadCode
+import com.onelifestack.core.contract.RecoveryFile
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.usage.Today
 import com.onelifestack.android.net.ServerApi

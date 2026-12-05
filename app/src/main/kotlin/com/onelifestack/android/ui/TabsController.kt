@@ -1,13 +1,13 @@
 package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
-import com.onelifestack.android.contract.RecoveryCode
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
+import com.onelifestack.core.contract.RecoveryCode
 import com.onelifestack.android.insights.Filter
 import com.onelifestack.android.insights.Insights
 import com.onelifestack.android.insights.Ranges
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.onboarding.Onboarding
@@ -42,7 +42,7 @@ interface TabsData {
     val version: String
 
     /** Every reminder event kept here (the export; the screens read two days). */
-    fun allEvents(): List<com.onelifestack.android.sync.EventRec>
+    fun allEvents(): List<com.onelifestack.core.sync.EventRec>
 }
 
 /**

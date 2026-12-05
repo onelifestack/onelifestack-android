@@ -1,4 +1,4 @@
-package com.onelifestack.android.contract
+package com.onelifestack.core.contract
 
 import java.io.InputStream
 import java.nio.ByteBuffer

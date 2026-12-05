@@ -1,9 +1,9 @@
-package com.onelifestack.android.sync
+package com.onelifestack.core.sync
 
-import com.onelifestack.android.contract.Change
-import com.onelifestack.android.contract.Hlc
-import com.onelifestack.android.contract.Json
-import com.onelifestack.android.contract.JsonString
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.Hlc
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.contract.JsonString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

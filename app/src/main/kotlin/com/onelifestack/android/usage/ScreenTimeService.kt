@@ -18,14 +18,14 @@ import com.onelifestack.account.Discovery
 import com.onelifestack.account.HttpTokenEndpoint
 import com.onelifestack.account.SignIn
 import com.onelifestack.account.TokenHolder
-import com.onelifestack.android.net.Bearers
-import com.onelifestack.android.net.Http
+import com.onelifestack.core.net.Bearers
+import com.onelifestack.core.net.Http
 import com.onelifestack.android.net.OlsApi
 import com.onelifestack.android.net.ServerApi
-import com.onelifestack.android.net.ServerClock
+import com.onelifestack.core.net.ServerClock
 import com.onelifestack.android.account.StoredAccount
-import com.onelifestack.android.contract.DataKey
-import com.onelifestack.android.contract.Presence
+import com.onelifestack.core.contract.DataKey
+import com.onelifestack.core.contract.Presence
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.reminders.Due
 import com.onelifestack.android.reminders.ReminderAlarm
@@ -165,7 +165,7 @@ class ScreenTimeService private constructor(
             if (acc != null && token != null && me != null) {
                 try {
                     api.putPresence(token, Presence.seal(DataKey.derive(acc.root), me, p))
-                } catch (e: com.onelifestack.android.net.ApiError) {
+                } catch (e: com.onelifestack.core.net.ApiError) {
                     if (e.status != 409) throw e // 409 sync_paused: nothing to tell
                 }
             }

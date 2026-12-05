@@ -1,7 +1,7 @@
 package com.onelifestack.android.pairing
 
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.PairCreated
 import com.onelifestack.android.net.ServerApi
 import kotlinx.coroutines.CompletableDeferred

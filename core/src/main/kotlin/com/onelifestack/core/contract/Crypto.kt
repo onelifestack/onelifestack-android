@@ -1,4 +1,4 @@
-package com.onelifestack.android.contract
+package com.onelifestack.core.contract
 
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters

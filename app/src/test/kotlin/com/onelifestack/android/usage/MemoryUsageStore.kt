@@ -1,8 +1,8 @@
 package com.onelifestack.android.usage
 
-import com.onelifestack.android.sync.AppRec
+import com.onelifestack.core.sync.AppRec
 import com.onelifestack.android.sync.MemorySyncDb
-import com.onelifestack.android.sync.SessionRec
+import com.onelifestack.core.sync.SessionRec
 
 /** [LocalStore] in memory (the synced rows of [MemorySyncDb] plus the reader's own). */
 class MemoryLocalStore : MemorySyncDb(), LocalStore {

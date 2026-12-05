@@ -1,10 +1,10 @@
 package com.onelifestack.android.insights
 
-import com.onelifestack.android.sync.AppRec
-import com.onelifestack.android.sync.DeviceRec
-import com.onelifestack.android.sync.SessionRec
-import com.onelifestack.android.sync.UsageHourRec
-import com.onelifestack.android.usage.Categories
+import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.DeviceRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.core.contract.Categories
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime

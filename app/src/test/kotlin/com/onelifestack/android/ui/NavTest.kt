@@ -2,7 +2,7 @@ package com.onelifestack.android.ui
 
 import com.onelifestack.android.account.AccountFlows
 import com.onelifestack.android.account.ServerCheck
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.TokenReply
 import com.onelifestack.android.net.User
 import com.onelifestack.android.onboarding.Onboarding.Step

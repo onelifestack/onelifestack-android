@@ -3,7 +3,7 @@ package com.onelifestack.android.ui
 import android.content.Context
 import com.onelifestack.android.BuildConfig
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.JsonValue
+import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.onboarding.Onboarding

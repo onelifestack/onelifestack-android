@@ -1,7 +1,10 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.JsonBool
-import com.onelifestack.android.contract.JsonString
+import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.FieldTable
+import com.onelifestack.core.sync.RecordMerge
+import com.onelifestack.core.contract.JsonBool
+import com.onelifestack.core.contract.JsonString
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.onboarding.Starters
 import com.onelifestack.android.usage.MemoryLocalStore
@@ -22,7 +25,7 @@ class SyncedRemindersTest {
     private val water = Starters.ALL.first { it.id == "starter-water" }
 
     /** Another device's edit of [field], merged here with a stamp newer than anything this phone wrote. */
-    private fun peerEdit(id: String, field: String, v: com.onelifestack.android.contract.JsonValue) {
+    private fun peerEdit(id: String, field: String, v: com.onelifestack.core.contract.JsonValue) {
         val cur = LinkedHashMap(db.fields(FieldTable.REMINDER, id)!!)
         cur[field] = Field(v, "9999999999999-0000-bbbbbbbb-0000-4000-8000-000000000002")
         db.putFields(FieldTable.REMINDER, id, cur)
@@ -38,7 +41,7 @@ class SyncedRemindersTest {
         val now = reminders.all().single()
         assertEquals("Water, from the web", now.title)
         assertEquals(false, now.on)
-        val sent = (db.outboxRows.values.drop(queued).single().body as com.onelifestack.android.contract.JsonObject).fields.keys
+        val sent = (db.outboxRows.values.drop(queued).single().body as com.onelifestack.core.contract.JsonObject).fields.keys
         assertEquals(setOf("on"), sent)
     }
 
@@ -91,9 +94,9 @@ class SyncedRemindersTest {
         RecordMerge.apply(
             db,
             listOf(
-                com.onelifestack.android.contract.Change(
+                com.onelifestack.core.contract.Change(
                     "settings", Own.SETTINGS_ID, h,
-                    com.onelifestack.android.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), h)),
+                    com.onelifestack.core.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), h)),
                 ),
             ),
         )
@@ -133,9 +136,9 @@ class SyncedRemindersTest {
         RecordMerge.apply(
             db,
             listOf(
-                com.onelifestack.android.contract.Change(
+                com.onelifestack.core.contract.Change(
                     "settings", Own.SETTINGS_ID, old,
-                    com.onelifestack.android.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), old)),
+                    com.onelifestack.core.contract.JsonObject.of("timezone" to Own.fieldJson(JsonString("Asia/Kolkata"), old)),
                 ),
             ),
         )

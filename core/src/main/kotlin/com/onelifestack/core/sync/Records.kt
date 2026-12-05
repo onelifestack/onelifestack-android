@@ -1,11 +1,11 @@
-package com.onelifestack.android.sync
+package com.onelifestack.core.sync
 
-import com.onelifestack.android.contract.Change
-import com.onelifestack.android.contract.Json
-import com.onelifestack.android.contract.JsonNumber
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
-import com.onelifestack.android.contract.JsonValue
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.contract.JsonValue
 
 /*
  * The synced screen-time records (contract/RECORDS.md) as this phone stores them, and the narrow store the merge and

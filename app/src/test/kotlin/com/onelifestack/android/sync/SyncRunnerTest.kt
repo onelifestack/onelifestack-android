@@ -3,9 +3,8 @@ package com.onelifestack.android.sync
 import com.onelifestack.android.FakeServerApi
 import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.DeviceKeys
-import com.onelifestack.android.contract.Rand
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.DeviceKeys
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.DeviceView
 import com.onelifestack.android.net.ServerApi
 import com.onelifestack.android.onboarding.MemoryReminders
@@ -30,6 +29,9 @@ import java.time.Instant
  */
 class SyncRunnerTest {
     private fun t(iso: String) = Instant.parse(iso).toEpochMilli()
+
+    // (the contract's own `Rand` is internal to :core)
+    private fun randomBytes(n: Int) = ByteArray(n).also { java.security.SecureRandom().nextBytes(it) }
 
     private val relay = FakeRelay(5, bearer = true)
     private val server = FakeServerApi()
@@ -57,8 +59,8 @@ class SyncRunnerTest {
         var transport: Transport = relay.transportFor(id)
 
         init {
-            val box = Rand.bytes(32)
-            val sign = Rand.bytes(32)
+            val box = randomBytes(32)
+            val sign = randomBytes(32)
             keys = DeviceKeys.fromSeeds(box, sign)
             secrets.putAll(
                 mapOf(

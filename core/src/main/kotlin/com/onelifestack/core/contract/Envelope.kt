@@ -1,4 +1,4 @@
-package com.onelifestack.android.contract
+package com.onelifestack.core.contract
 
 /** Source of IV bytes. Production uses fresh random bytes; tests pass the vectors' fixed IV. */
 typealias IvSource = (Int) -> ByteArray

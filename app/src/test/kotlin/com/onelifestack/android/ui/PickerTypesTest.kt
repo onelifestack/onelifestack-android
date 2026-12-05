@@ -1,6 +1,6 @@
 package com.onelifestack.android.ui
 
-import com.onelifestack.android.contract.RecoveryFile
+import com.onelifestack.core.contract.RecoveryFile
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test

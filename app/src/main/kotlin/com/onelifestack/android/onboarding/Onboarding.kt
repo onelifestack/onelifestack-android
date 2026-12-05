@@ -1,13 +1,13 @@
 package com.onelifestack.android.onboarding
 
 import com.onelifestack.android.account.Secrets
-import com.onelifestack.android.contract.Json
-import com.onelifestack.android.contract.JsonArray
-import com.onelifestack.android.contract.JsonBool
-import com.onelifestack.android.contract.JsonNull
-import com.onelifestack.android.contract.JsonNumber
-import com.onelifestack.android.contract.JsonObject
-import com.onelifestack.android.contract.JsonString
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.contract.JsonArray
+import com.onelifestack.core.contract.JsonBool
+import com.onelifestack.core.contract.JsonNull
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
+import com.onelifestack.core.contract.JsonString
 
 /** A reminder (web `model.ts` `Reminder`, RECORDS.md field names), as onboarding stores it locally. */
 data class Reminder(

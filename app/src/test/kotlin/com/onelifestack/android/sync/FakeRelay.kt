@@ -1,9 +1,9 @@
 package com.onelifestack.android.sync
 
-import com.onelifestack.android.contract.B64
-import com.onelifestack.android.contract.Envelope
-import com.onelifestack.android.contract.Json
-import com.onelifestack.android.net.ApiError
+import com.onelifestack.core.contract.B64
+import com.onelifestack.core.contract.Envelope
+import com.onelifestack.core.contract.Json
+import com.onelifestack.core.net.ApiError
 import com.onelifestack.android.net.DeviceView
 
 /**

@@ -1,5 +1,6 @@
 package com.onelifestack.android.usage
 
+import com.onelifestack.core.contract.Categories
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
