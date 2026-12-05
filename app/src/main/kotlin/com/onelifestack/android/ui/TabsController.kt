@@ -59,7 +59,7 @@ class TabsController(
     private val io: (onError: (String) -> Unit, block: suspend () -> Unit) -> Job,
     private val email: () -> String,
     /** This phone was unlinked here (by its own Unlink): the app wipes and goes to Welcome. */
-    private val removedHere: () -> Unit,
+    private val removedHere: suspend () -> Unit,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
 ) {
     private fun token() = secrets.getString(Secrets.TOKEN) ?: throw ApiError(401, "unauthorized", "You're signed out.")

@@ -29,14 +29,19 @@ pushes; nothing was pushed from here.
   |---|---|---|
   | 1 A 401 in a claim/approve cancels its own job, then the lock wait threw: the spinner stayed | accepted | test first (`a401InAClaimWhileARefreshHoldsTheLockStillGoesToSignInAgain`): the removal runs `NonCancellable` |
   | 2 A late 401 (root kept) reset the busy sign-in screen | accepted | test first (`aLate401LeavesTheExchangeUnderWayAlone`): `signedOut` waits out a redirect being handled |
-  | 3 Unlocked wipes could race a refresh's store | accepted | `unlinked`, `finish`, the `SecretsLost` and the sync job's wipes take the lock |
+  | 3 Unlocked wipes could race a refresh's store | accepted | `unlinked`, `finish`, `removedHere` (Devices → unlink this phone), the `SecretsLost` and the sync job's wipes take the lock. Still unlocked: `Session.start`'s wipe of a lost key and `joinedByPairing`'s pre-clear (inside its own lock) |
   | 5 `keep` wrote an older access token over a refreshed one | accepted | test first (`keepingTheAccountLeavesANewerRefreshedTokenAlone`): a browser sign-in's tokens stay the holder's |
   | 6 Inside a cool-down an ended session is said as "can't reach" | accepted as a trade-off | KDoc on `renew` |
   | 7 A redirect delivered twice was exchanged twice | accepted | test first (`aRedirectDeliveredTwiceIsExchangedOnce`) |
   | 4 `load()` can publish SignedIn just after a sign-out (until the next read; binder `state()` had it already) | deferred | follow-up |
 - **Ran here:** `:account:testDebugUnitTest :app:testDebugUnitTest --rerun-tasks` → BUILD SUCCESSFUL. `:account` ran 51
   tests (SignIn and AccountClient under Robolectric) with 0 failed; the app ran 501 with 0 failed and 1 skipped (the
-  `OnboardingTest` skip that was already there). **Not run:** `loop gate`, lint, assembleRelease, any emulator or phone run.
+  `OnboardingTest` skip that was already there). Then `:account:testDebugUnitTest :app:testDebugUnitTest
+  :app:compileDebugAndroidTestKotlin :app:lintDebug :account:lintDebug :app:assembleRelease` → BUILD SUCCESSFUL (lint:
+  no errors; warnings not compared). **Red first:** the four follow-up tests were seen failing before their fix. The
+  first batch's account tests were red only as compile errors, and the first batch's app tests were never run before
+  their fix. **Not run:** `loop gate` (needed approval, refused here), any emulator or phone run.
+- **Not reviewed:** the last two commits (the follow-up fixes and these cleanups) came after the reviewer's range.
 
 ## Phase 1b: sign in through accounts, once per phone (feat/issue-9, 2026-12-05)
 Branched from `develop` (6a438d6). Follows the web repo's plan `2026-12-04-p1b-android-account.md` and the accounts

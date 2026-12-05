@@ -75,7 +75,7 @@ class AppController(
             email = { email },
             removedHere = {
                 accountGone()
-                runCatching { secrets.clear() }
+                runCatching { tokenLock.locked { secrets.clear() } }
                 _screen.value = Screen.Welcome(REMOVED_HERE)
             },
             log = log,
@@ -512,13 +512,13 @@ class AppController(
      */
     fun browserReturned(redirect: String) {
         val b = browser ?: return
-        // busy at once, on the caller's thread: onStart (which may run before or after this) then leaves it alone, so
-        // the Sign in button never comes back mid-exchange (PR #10 review 3)
         // a redirect delivered twice (two taps, two tabs): the first one is being handled, the code is good once
         if (!exchanging.compareAndSet(false, true)) {
             log("a second sign-in redirect while one is handled: ignored", null)
             return
         }
+        // busy at once, on the caller's thread: onStart (which may run before or after this) then leaves it alone, so
+        // the Sign in button never comes back mid-exchange (PR #10 review 3)
         val before = _screen.value
         val claimed = (before as? Screen.SignIn)?.takeIf { !it.busy }?.copy(busy = true, waiting = false)
             ?.takeIf { _screen.compareAndSet(before, it) }
@@ -532,14 +532,14 @@ class AppController(
     private val exchanging = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private suspend fun finishBrowserSignIn(b: BrowserSignIn, redirect: String, before: Screen, claimed: Screen?) {
-        run io@{
+        run {
             starting?.join() // the start's own screen never lands over this one
             // a redirect this phone didn't ask for (a page's link, another app, an old one re-delivered after the
             // process died) leaves the screen alone
             if (!b.pending()) {
                 log("a sign-in redirect with nothing pending: ignored", null)
                 if (claimed != null) _screen.compareAndSet(claimed, before) // as it was, unless it moved on meanwhile
-                return@io
+                return
             }
             val again = flows.hasStoredRoot()
             _screen.value = Screen.SignIn(again, email, busy = true)
@@ -558,7 +558,7 @@ class AppController(
             }
             if (state !is com.onelifestack.account.AccountState.SignedIn) {
                 _screen.value = Screen.SignIn(again, email, error = SIGN_IN_CANCELLED)
-                return@io
+                return
             }
             val token = secrets.getString(Secrets.TOKEN) ?: throw FlowError("signed_out", SIGN_IN_REFUSED)
             if (again) {
@@ -573,7 +573,7 @@ class AppController(
                 if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
                 _screen.value = if (pending != null) Screen.ShowRecovery(pending) else home()
                 if (pending == null) refreshHome()
-                return@io
+                return
             }
             val s = try {
                 flows.signedIn(token)
@@ -850,7 +850,10 @@ class AppController(
      * new ones); the redirect's own failure arrives after it ends.
      */
     private suspend fun signedOut() {
-        if (exchanging.get()) return
+        if (exchanging.get()) {
+            log("a 401 while a sign-in redirect is handled: left to it", null)
+            return
+        }
         cancelJobs() // may cancel the very job this runs in (a claim, an approve): the rest must still happen
         withContext(NonCancellable) {
             // a failed commit leaves a dead token behind; the next call answers 401 again, which is harmless
