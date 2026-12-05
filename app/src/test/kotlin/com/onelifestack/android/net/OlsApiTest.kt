@@ -226,12 +226,15 @@ class OlsApiTest {
         for (u in urls) assertTrue(u, u.isEmpty() || u.startsWith("https://"))
     }
 
-    /** Phase 1b: the accounts issuer is https too (or unset, as in release until the owner sets it). */
-    @Test fun everyBuildsAccountsUrlIsHttpsOrEmpty() {
+    /**
+     * Phase 1b: the accounts issuer is https too (or unset). Its host is never written in this public repository:
+     * debug takes it from a Gradle property (checked https there), release has none.
+     */
+    @Test fun everyBuildsAccountsUrlIsHttpsOrEmptyAndNotInTheRepo() {
+        assertTrue(com.onelifestack.android.BuildConfig.ACCOUNTS_URL.let { it.isEmpty() || it.startsWith("https://") })
         val gradle = java.io.File("build.gradle.kts").readText()
-        val urls = Regex("""buildConfigField\("String",\s*"ACCOUNTS_URL",\s*"\\"([^"\\]*)\\""\)""").findAll(gradle).map { it.groupValues[1] }.toList()
-        assertEquals("debug and release each set one", 2, urls.size)
-        for (u in urls) assertTrue(u, u.isEmpty() || u.startsWith("https://"))
+        val values = Regex("""buildConfigField\("String",\s*"ACCOUNTS_URL",\s*"\\"([^"\\]*)\\""\)""").findAll(gradle).map { it.groupValues[1] }.toList()
+        assertEquals("debug and release each set one", listOf("\$debugAccountsUrl", ""), values)
     }
 
     @Test fun theVaultCheckReadsNoneOrABlobAndAConflictingPutIsFalse() = runBlocking {
