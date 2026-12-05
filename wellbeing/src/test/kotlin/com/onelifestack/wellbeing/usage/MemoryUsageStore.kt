@@ -45,6 +45,7 @@ class MemoryLocalStore : MemorySyncDb(), LocalStore {
         sessions.values.removeAll { it.start < before }
         events.values.removeAll { it.at < before }
     }
+    override fun clearPickups() { pickupRows.clear() }
     override fun clearEveryday() {
         listOf(hours, sessions, apps, devices, pickupRows, reminders, settings, events, outboxRows).forEach { it.clear() }
     }

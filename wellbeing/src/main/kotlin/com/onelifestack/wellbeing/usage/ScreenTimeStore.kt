@@ -62,6 +62,9 @@ interface LocalStore : SyncDb {
     /** Usage hours with hourStart, sessions with start, reminder events with at before [before] (every device's). */
     fun dropOlderThan(before: Long)
 
+    /** This phone's pickups (they carry no stamp: a wipe takes them all). */
+    fun clearPickups()
+
     /** Empties every everyday table (the synced ones, this phone's pickups) and the outbox. */
     fun clearEveryday()
 }

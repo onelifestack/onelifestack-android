@@ -312,6 +312,7 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
         dao.dropSessionsStartedBefore(before)
         dao.dropEventsBefore(before)
     }
+    override fun clearPickups() = dao.clearPickups()
     override fun clearEveryday() {
         dao.clearHours(); dao.clearSessions(); dao.clearApps(); dao.clearDevices(); dao.clearPickups()
         dao.clearReminders(); dao.clearSettings(); dao.clearEvents(); dao.clearOutbox()

@@ -127,7 +127,7 @@ class EverydaySync(
 
     companion object {
         private const val DAY = 24 * 60 * 60 * 1000L
-        private val STAMP = Regex("^\\d{13}-\\d{4}-.*")
+        private val STAMP = Regex("^[0-9]{13}-[0-9]{4}-.*")
 
         /**
          * The largest stamp in received changes (change hlc and reminder/settings field `h`s) at most a day ahead of
@@ -151,10 +151,13 @@ class EverydaySync(
          * Deletes this phone's everyday data stamped at or before [wipedAt] (a "delete everything" seen in the log):
          * usage hours, sessions, app_meta and device_meta by their hlc (a row with none is older than any stamp); a
          * reminder or settings row when no field was stamped after it; reminder events, which keep no stamp, by
-         * their time against the wipe's; and unsent changes so stamped (the server would skip them anyway).
+         * their time against the wipe's; this phone's pickups, which keep no stamp either (as "delete everything" here
+         * does), so the next device_meta doesn't publish them again; and unsent changes so stamped (the server would
+         * skip them anyway).
          */
         fun forgetBefore(db: LocalStore, wipedAt: String) {
             db.dropStampedUpTo(wipedAt)
+            db.clearPickups()
             for (table in FieldTable.entries) {
                 for ((id, fields) in db.allFields(table)) {
                     if (fields.values.none { Hlc.compare(it.h, wipedAt) > 0 }) db.deleteFields(table, id)
@@ -173,7 +176,7 @@ object Outgoing {
     /** 900 KiB of JSON a batch, a little room left for the encoding. */
     const val MAX_BYTES = 900 * 1024 - 1024
     const val MAX_ID = 512
-    private val HLC = Regex("^\\d{13}-\\d{4}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    private val HLC = Regex("^[0-9]{13}-[0-9]{4}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
     /** Why the server would refuse the whole batch over [c], or null. */
     fun problem(c: Change): String? = when {
@@ -237,7 +240,7 @@ object Everyday {
     const val SYNC = "everyday.sync"
     const val CURSOR = "everyday.cursor"
     const val WIPED = "everyday.wipedAt"
-    val SERVER_HLC = Regex("^\\d{13}-\\d{4}-server$")
+    val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
     /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
     val lock = Mutex()
@@ -253,12 +256,12 @@ object Everyday {
     }
 
     /**
-     * This phone's everyday device: this sign-in's device when it has one (with a token borrowed from the main app,
-     * the main app's), else a new keyless one, also after it was unlinked. A device new to this store gets the
-     * person's sync choice before it is adopted; adopting it re-keys every own row from the old id (the local UUID, or
-     * the previous server id) to it and queues the own history ([backfill]), all in one transaction. A stored device
-     * no longer on the account's list (unlinked from another device) sets the choice back to off first. Throws when
-     * the server can't be reached.
+     * Makes sure this phone has a device on the account and answers its id. Order: the listed device marked `current`
+     * (with a borrowed main-app token that is the main app's); else `register`; a 409 `already_registered` there
+     * means one appeared meanwhile, so the list is read again. If the stored id is missing from the list (unlinked
+     * elsewhere), the choice is set to off before anything else. A device id not yet stored gets the switch set to the
+     * choice, then, in one transaction: [ReKey] from the old id (local UUID or previous server id) and [backfill].
+     * Network failures are thrown.
      */
     suspend fun ensureDevice(
         db: LocalStore,
@@ -302,10 +305,10 @@ object Everyday {
     }
 
     /**
-     * "Delete everything" (the web's `clearLocalEveryday`): the server deletes the account's everyday data, then every
-     * local everyday table, the outbox, the cursor and the last wipe point seen are emptied, so the next round reads the
-     * log from its start, and the new wipe point is folded into the clock, so a change made next stamps after it even
-     * on a clock behind the server's. This phone's device id and its sync choice stay. Answers the wipe point.
+     * "Delete everything": `DELETE /api/everyday` first; then, locally, the everyday tables and the outbox are emptied,
+     * the cursor and last-seen wipe point removed (the next pull starts at seq 0), and the answered wipe point raises
+     * the clock, so the next own stamp is above it whatever this phone's wall time. Device id and sync choice are
+     * kept. Answers the wipe point.
      */
     suspend fun deleteEverything(db: LocalStore, api: EverydayApi): String = lock.withLock {
         val wipedAt = api.deleteAll()

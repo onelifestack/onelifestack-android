@@ -140,6 +140,7 @@ class EverydaySyncTest {
         a.hour("com.old")
         a.round()
         a.hour("com.stale") // made offline, before the wipe: never sent
+        a.db.putPickups("2026-12-05", 5)
         // another device deletes everything; the server's clock is a minute ahead of this phone's
         serverNow = now + 60_000
         val wipedAt = Everyday.deleteEverything(Phone("b").also { it.join() }.db, server.client("b"))
@@ -152,6 +153,7 @@ class EverydaySyncTest {
         assertNull("stamped before the wipe: gone here too", a.db.hour(a.id, "com.old", hour))
         assertNull(a.db.hour(a.id, "com.stale", hour))
         assertNotNull("stamped after it: kept", a.db.hour(a.id, "com.new", hour))
+        assertTrue("this phone's pickups go with everything else", a.db.pickupRows.isEmpty())
         assertEquals("only the new change is sent", 1, r.pushed)
         assertEquals(listOf("com.new"), server.log.map { ((it.change.body as JsonObject)["appId"] as JsonString).value })
 
@@ -159,7 +161,7 @@ class EverydaySyncTest {
         val stale = Change("usage_hour", "${a.id}|com.x|$hour", "${(now - 600_000).toString().padStart(13, '0')}-0000-${a.id}", JsonObject.of())
         assertEquals(PushResult(0, 1), a.api.push(a.id, listOf(stale)))
 
-        // the clock behind the server again: a new change still stamps after the wipe point and is kept
+        // a later change is stamped after the wipe point and sent (the fold itself: deleteEverything…, wipedAtFolded…)
         now -= 120_000
         a.hour("com.later")
         assertTrue(a.db.hour(a.id, "com.later", hour)!!.hlc!! > wipedAt)
