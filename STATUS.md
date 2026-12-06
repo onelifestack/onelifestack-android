@@ -26,6 +26,15 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   waits for a cold start when the device id comes late (accepted, fixed by the job); 3 a failing guess blocks the last
   step (accepted, fixed); 4 PAIRED untested (accepted: checked the merge, a joiner's guess can beat the creator's,
   so PAIRED no longer guesses; test added).
+- **Review 2** (android-reviewer on 49624b65..e32e6744):
+  | Finding | Label | Why |
+  |---|---|---|
+  | 1 A join cut off between `acceptCode` and `beginOnboarding(PAIRED)` restarts as ACCOUNT (starters step and zone guess) | rejected here, open for the owner | older than this branch (`Onboarding.record` is unused); needs its own issue |
+  | 2 A joined phone on an account with no zone stays on UTC | rejected (deliberate) | the cost of not letting a joiner's guess win; Settings offers "Use this phone's time zone" |
+  | 3 The starters-saved branch could still block on a failed guess | accepted, fixed | test extended |
+  | 4 The job wiring has no test | rejected | Android code; only a Robolectric test would cover it (Robolectric still waits on the owner's yes) |
+  | 5 The job's guess plans no sync round | rejected | lowest stamp; the next round sends it, and the tick right after arms locally |
+  | 6 A failed guess at onboarding's end isn't logged | rejected | start and the job retry it and log |
 - **#17:** merges without conflicts (`git merge-tree`); wellbeing `AppController` changes only its DONE branch in `start()`
   (one call, wrapped and logged); `ScreenTimeService` uses a qualified name so no import line collides.
 - **Run:** `:app` and `:wellbeing` `testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run (refused to the

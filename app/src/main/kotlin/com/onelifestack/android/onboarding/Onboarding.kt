@@ -179,7 +179,7 @@ class Onboarding(
     fun startersChosen(on: Set<String>?): Step {
         if (on != null) {
             reminders.put(Starters.ALL.map { it.copy(on = it.id in on) })
-            zone()?.let(reminders::zoneIfUnset)
+            runCatching { guessZone() } // the starters follow this zone at once; a failure is retried (zoneIfDone)
         }
         return go(Step.STARTERS)
     }

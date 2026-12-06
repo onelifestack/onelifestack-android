@@ -120,6 +120,13 @@ class OnboardingTest {
         assertEquals(Step.DONE, o.syncSkipped())
         assertEquals(Step.DONE, o.step())
         assertTrue(Onboarding.finished(s))
+        // starters saved: the guess right after them fails too, and the step still moves on
+        val o2 = Onboarding(MemorySecrets(), 34, broken, zone = { "Asia/Kolkata" })
+        o2.begin(Onboarding.Path.ACCOUNT)
+        o2.named("Phone")
+        o2.usageDone()
+        o2.notificationsDone()
+        assertEquals(Step.SYNC, o2.startersChosen(setOf("starter-water")))
     }
 
     /** Issue #20: a phone that ended onboarding before the fix gets the zone at start; never before onboarding ends. */
