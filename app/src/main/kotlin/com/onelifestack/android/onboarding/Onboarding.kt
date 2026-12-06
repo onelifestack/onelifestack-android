@@ -131,8 +131,9 @@ class Onboarding(
     private fun go(from: Step, extra: Map<String, ByteArray> = emptyMap()): Step {
         val next = after(from)
         // onboarding ends however it ends (starters saved or skipped, either path): reminders follow this phone's zone
-        // unless one is set (issue #20: skipped, it stayed "UTC" and reminders fired on UTC hours)
-        if (next == Step.DONE) zone()?.let(reminders::zoneIfUnset)
+        // unless one is set (issue #20: skipped, it stayed "UTC" and reminders fired on UTC hours). Only a guess: a
+        // failure never keeps onboarding from ending, since every start and reminder check retry it ([zoneIfDone]).
+        if (next == Step.DONE) runCatching { zone()?.let(reminders::zoneIfUnset) }
         secrets.putAll(extra + (STEP to next.name.encodeToByteArray()))
         return next
     }
@@ -152,9 +153,9 @@ class Onboarding(
 
     /**
      * Once onboarding is over, reminders follow this phone's zone unless one is stored (a guess with the lowest stamp,
-     * so a zone the account already has wins when sync brings it). Called at every start: a phone that ended
-     * onboarding before issue #20's fix never runs [go] again, and the device id the guess is stamped with may only
-     * arrive after onboarding ends (registration finishes later), so a start is where it is written. Idempotent.
+     * so a zone the account already has wins when sync brings it). Called at every start and before every reminder
+     * check: a phone that ended onboarding before issue #20's fix never runs [go] again, and the device id the guess is
+     * stamped with may only arrive after onboarding ends (registration finishes later). Idempotent.
      */
     fun zoneIfDone() {
         if (step() == Step.DONE) zone()?.let(reminders::zoneIfUnset)

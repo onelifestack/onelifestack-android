@@ -21,6 +21,7 @@ import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.reminders.phoneInUse
 import com.onelifestack.wellbeing.sync.LocalDevice
 import com.onelifestack.wellbeing.sync.NoOutbox
+import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.ui.AppController
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -100,6 +101,10 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). Not before onboarding. */
     suspend fun remindersNow(read: Boolean): List<Due> {
         if (!Onboarding.finished(secrets)) return emptyList()
+        // the job, not only an app open: an install from before #20 gets this phone's zone, so this check already arms
+        // in it (a guess; nothing once a zone is stored)
+        runCatching { SyncedReminders(::store, ::deviceId, System::currentTimeMillis).zoneIfUnset(ZoneId.systemDefault().id) }
+            .onFailure { Log.w(TAG, "zone not set", it) }
         if (read) {
             try {
                 readNow()

@@ -33,6 +33,7 @@ import com.onelifestack.android.reminders.ReminderNotifier
 import com.onelifestack.android.reminders.ReminderRunner
 import com.onelifestack.android.reminders.phoneInUse
 import com.onelifestack.android.sync.SyncRunner
+import com.onelifestack.android.sync.SyncedReminders
 import com.onelifestack.android.ui.AppController
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -180,6 +181,12 @@ class ScreenTimeService private constructor(
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). */
     suspend fun remindersNow(read: Boolean): List<Due> {
         if (secrets.get(Secrets.ROOT) == null || !Onboarding.finished(secrets)) return emptyList()
+        // the job, not only an app open: an install from before #20, or one whose device id came after onboarding,
+        // gets this phone's zone, so this check already arms in it (a guess; nothing once a zone is stored)
+        runCatching {
+            SyncedReminders(::store, { secrets.getString(Secrets.DEVICE_ID) }, System::currentTimeMillis)
+                .zoneIfUnset(ZoneId.systemDefault().id)
+        }.onFailure { Log.w(TAG, "zone not set", it) }
         if (read) {
             try {
                 reader().read()

@@ -98,6 +98,17 @@ class ExistingInstallZoneTest {
         assertEquals(1, changes)
     }
 
+    /**
+     * Issue #20 review 1: the app may never be opened after the update; the 15-minute job's check
+     * (`ScreenTimeService.remindersNow`: the guess, then the tick) arms in the phone's zone on its own.
+     */
+    @Test fun theJobsCheckAloneArmsInThePhonesZone() {
+        existingInstall()
+        SyncedReminders({ db }, { me }, { t }).zoneIfUnset(kolkata) // as remindersNow, with no app open
+        runBlocking { runner.tick() }
+        assertEquals(inKolkata, armed.last())
+    }
+
     @Test fun startBeforeOnboardingIsOverWritesNoZone() = runTest {
         secrets.putAll(mapOf(Onboarding.STEP to Onboarding.Step.STARTERS.name.encodeToByteArray()))
         started()
@@ -125,6 +136,20 @@ class ExistingInstallZoneTest {
         c.start()
         advanceUntilIdle()
         assertEquals(Screen.Home(), c.screen.value)
+    }
+
+    /** Issue #20 review 3: the zone guess failing never keeps onboarding from ending (start and the job retry it). */
+    @Test fun aFailedZoneGuessStillEndsOnboarding() {
+        val broken = object : com.onelifestack.wellbeing.onboarding.ReminderStore {
+            override fun put(reminders: List<Reminder>) = Unit
+            override fun all() = emptyList<Reminder>()
+            override fun zoneIfUnset(zone: String) = throw IllegalStateException("store closed")
+        }
+        val o = Onboarding(secrets, 34, broken, zone = { kolkata })
+        o.usageDone()
+        o.notificationsDone()
+        assertEquals(Onboarding.Step.DONE, o.startersChosen(null))
+        assertTrue(Onboarding.finished(secrets))
     }
 
     /**

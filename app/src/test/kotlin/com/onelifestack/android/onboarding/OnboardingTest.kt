@@ -89,6 +89,34 @@ class OnboardingTest {
         assertTrue(skipped.rows.isEmpty())
     }
 
+    /** Issue #20 review 4: a joined phone (no starters, no sync step) also ends on this phone's zone, as a guess. */
+    @Test fun aJoinedPhoneAlsoEndsOnThisPhonesZone() {
+        val r = MemoryReminders()
+        val o = Onboarding(MemorySecrets(), 34, r, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.PAIRED)
+        o.named("Tablet")
+        o.usageDone()
+        assertEquals(Step.DONE, o.notificationsDone())
+        assertEquals("Asia/Kolkata", r.zone)
+    }
+
+    /** Issue #20 review 3: the zone guess failing never keeps onboarding from ending (start and the job retry it). */
+    @Test fun aFailedZoneGuessStillEndsOnboarding() {
+        val s = MemorySecrets()
+        val broken = object : ReminderStore by MemoryReminders() {
+            override fun zoneIfUnset(zone: String) = throw IllegalStateException("database closed")
+        }
+        val o = Onboarding(s, 34, broken, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.named("Phone")
+        o.usageDone()
+        o.notificationsDone()
+        o.startersChosen(null)
+        assertEquals(Step.DONE, o.syncSkipped())
+        assertEquals(Step.DONE, o.step())
+        assertTrue(Onboarding.finished(s))
+    }
+
     /** Issue #20: a phone that ended onboarding before the fix gets the zone at start; never before onboarding ends. */
     @Test fun zoneIfDoneWritesOnlyOnceOnboardingIsOver() {
         val r = MemoryReminders()
