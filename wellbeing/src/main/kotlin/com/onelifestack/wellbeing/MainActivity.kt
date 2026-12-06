@@ -1,5 +1,7 @@
 package com.onelifestack.wellbeing
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.onelifestack.account.AccountClient
+import com.onelifestack.account.SignIn
 import com.onelifestack.wellbeing.ui.AppController
 import com.onelifestack.wellbeing.ui.AppModel
 import com.onelifestack.wellbeing.ui.AppScreens
@@ -39,9 +43,23 @@ class MainActivity : ComponentActivity() {
             model.launches.collect { l ->
                 when (l) {
                     AppController.Launch.USAGE_ACCESS_SETTINGS -> openUsageAccess(this@MainActivity)
+                    AppController.Launch.MAIN_APP -> openMainApp()
                 }
             }
         }
+        // this app's own sign-in (no main app): the accounts page in the browser (a Custom Tab where it has them)
+        lifecycleScope.launch {
+            model.browserLaunch.collect { i ->
+                try {
+                    startActivity(i as Intent)
+                } catch (_: ActivityNotFoundException) {
+                    model.browserMissing()
+                }
+            }
+        }
+        // a recreated activity (after process death) or a launch from Recents gets the old redirect again: not taken
+        val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        if (fresh) takeRedirect(intent)
         setContent {
             MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
                 Scaffold { inner ->
@@ -52,9 +70,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Back from system settings: Usage Access may have been turned on meanwhile (AppController.onStart).
+    // Back from system settings: Usage Access may have been turned on meanwhile; back from the main app: signed in
+    // there meanwhile (AppController.onStart).
     override fun onStart() {
         super.onStart()
         model.onStart()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeRedirect(intent)
+    }
+
+    /**
+     * The sign-in page's redirect, forwarded by [com.onelifestack.wellbeing.account.SignInRedirectActivity]. Taken
+     * once: the data is cleared so a recreated activity doesn't complete it twice.
+     */
+    private fun takeRedirect(i: Intent?) {
+        val data = i?.data ?: return
+        if (data.scheme != SignIn.REDIRECT_URI.substringBefore(':')) return
+        i.data = null
+        model.browserReturned(data.toString())
+    }
+
+    /** "Sign in" with the main app installed: it holds the phone's sign-in, so it opens. */
+    private fun openMainApp() {
+        val i = packageManager.getLaunchIntentForPackage(AccountClient.HOLDER_PACKAGE) ?: return
+        try {
+            startActivity(i)
+        } catch (_: ActivityNotFoundException) {
+            // removed meanwhile: Settings, read again on return, offers this app's own sign-in
+        }
     }
 }

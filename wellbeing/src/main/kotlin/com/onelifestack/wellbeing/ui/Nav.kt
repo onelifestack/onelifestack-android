@@ -111,7 +111,12 @@ object Everyday {
     const val FOOT = "Sync is off until you turn it on. With it on, we keep your screen time and reminders for 13 months."
 }
 
-/** What Settings shows (read off the main thread). */
+/**
+ * What Settings shows (read off the main thread). [signedIn]: the phone's account (the main app's sign-in, or this
+ * app's own); signed out, "Sync & data" offers Sign in instead of the switch. [holder]: the main app holds the phone's
+ * sign-in, so signing in happens there. [syncNote]: a notice kept for Settings
+ * ([com.onelifestack.wellbeing.sync.EverydayRunner.REMOVED]).
+ */
 data class SettingsView(
     val timezone: String,
     val timezoneSet: Boolean,
@@ -119,7 +124,13 @@ data class SettingsView(
     val quiet: QuietHours,
     val syncOn: Boolean,
     val version: String,
+    val signedIn: Boolean = true,
+    val holder: Boolean = false,
+    val syncNote: String? = null,
 )
+
+/** The phone's account as Settings needs it: signed in or not, and whether the main app holds the sign-in. */
+data class AccountView(val signedIn: Boolean, val holder: Boolean)
 
 /** Durations as Home writes them. */
 object TimeText {

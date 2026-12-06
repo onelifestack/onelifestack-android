@@ -4,9 +4,11 @@ import android.content.Context
 import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.wellbeing.BuildConfig
 import com.onelifestack.wellbeing.onboarding.Reminder
+import com.onelifestack.wellbeing.sync.Everyday
 import com.onelifestack.wellbeing.sync.Own
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.usage.ScreenTimeService
+import kotlinx.coroutines.CancellationException
 import java.time.ZoneId
 import java.util.UUID
 
@@ -38,9 +40,20 @@ class AndroidTabsData(
         val db = service.store()
         db.tx { Own.settings(db, me, patch, now()) }
         ScreenTimeService.checkSoon(app) // the check re-arms reminders under the new quiet hours or zone
+        ScreenTimeService.syncSoon(app) // and the change goes up (with sync on)
     }
 
     override fun syncOn() = service.syncOn()
+    override fun syncNotice() = Everyday.notice(service.store())
+
+    /** The account as last known; unreadable (a Keystore failure) counts as signed out, so Settings offers Sign in. */
+    override suspend fun account(): AccountView = try {
+        service.accountView()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AccountView(signedIn = false, holder = false)
+    }
     override fun newId() = UUID.randomUUID().toString()
     override val version: String = BuildConfig.VERSION_NAME
 }

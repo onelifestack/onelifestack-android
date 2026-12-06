@@ -1,0 +1,254 @@
+package com.onelifestack.wellbeing.ui
+
+import com.onelifestack.core.contract.JsonValue
+import com.onelifestack.core.net.ApiError
+import com.onelifestack.wellbeing.MemorySecrets
+import com.onelifestack.wellbeing.onboarding.MemoryReminders
+import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.onboarding.Reminder
+import com.onelifestack.wellbeing.reminders.ReminderRunner
+import com.onelifestack.wellbeing.sync.AccountSettings
+import com.onelifestack.wellbeing.sync.Everyday as Sync
+import com.onelifestack.wellbeing.sync.EverydayRunner
+import com.onelifestack.wellbeing.sync.FakeEverydayServer
+import com.onelifestack.wellbeing.sync.LocalDevice
+import com.onelifestack.wellbeing.sync.NoOutbox
+import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.wellbeing.usage.MemoryLocalStore
+import com.onelifestack.wellbeing.usage.Today
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * Settings → Sync & data with the real runner over the in-memory server: Sign in first (the main app's, or this app's
+ * own in the browser), then the switch: on reaches the server in order (register, the switch, a push), a failure or a
+ * server that never answers leaves it off and says so, off switches the server off, and a phone removed from the
+ * account is told.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SyncSettingsTest {
+    private val now = Instant.parse("2026-12-05T10:00:00Z").toEpochMilli()
+    private val server = FakeEverydayServer { now }
+    private val db = MemoryLocalStore()
+    private val store = NoOutbox(db)
+    private val api = server.client("phone")
+    private val runner = EverydayRunner({ store }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") })
+
+    private var account = AccountView(signedIn = true, holder = false)
+
+    private inner class Data : TabsData {
+        override fun now() = this@SyncSettingsTest.now
+        override fun phoneZone() = "UTC"
+        override fun selfId() = LocalDevice.id(store)
+        override fun usage(from: Long, to: Long) = UsageRows()
+        override fun snapshot() = ReminderRunner.Snapshot(emptyList(), emptyList(), AccountSettings())
+        override fun upcoming() = emptyMap<String, Long>()
+        override fun saveReminder(before: Reminder?, after: Reminder) = true
+        override fun deleteReminder(id: String) = Unit
+        override fun saveSettings(patch: Map<String, JsonValue>) = Unit
+        override fun syncOn() = store.tx { Sync.syncChoice(store) }
+        override fun syncNotice() = Sync.notice(store)
+        override suspend fun account() = this@SyncSettingsTest.account
+        override fun newId() = "new-1"
+        override val version = "0.1.0"
+    }
+
+    private class Phone : AppController.ScreenTime {
+        override fun hasAccess() = true
+        override suspend fun refresh(): Today? = null
+    }
+
+    /** This app's own sign-in, faked: the browser's "intent" is a string; the redirect signs in unless [declined]. */
+    private inner class OwnSignIn : AppController.Account {
+        var started = 0
+        var cancelled = 0
+        var declined = false
+        override suspend fun startSignIn(): Any? {
+            started++
+            return if (account.holder) null else "browser-intent"
+        }
+
+        override suspend fun finishSignIn(redirect: String): Boolean {
+            if (declined) return false
+            account = account.copy(signedIn = true)
+            return true
+        }
+
+        override suspend fun cancelSignIn() { cancelled++ }
+    }
+
+    private val signIn = OwnSignIn()
+    private val launched = ArrayList<AppController.Launch>()
+    private val browser = ArrayList<Any>()
+
+    private suspend fun TestScope.settings(): AppController {
+        val c = AppController(
+            scope = this,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
+            screenTime = Phone(),
+            tabsData = Data(),
+            turnOnSync = runner::turnOn,
+            turnOffSync = runner::turnOff,
+            account = signIn,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
+        c.start()
+        advanceUntilIdle()
+        repeat(3) { c.skipStep(); advanceUntilIdle() }
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        return c
+    }
+
+    private val AppController.settings get() = screen.value as Screen.Settings
+
+    private fun history() {
+        store.tx { Own.hour(store, LocalDevice.id(store), "com.a", now - 3_600_000, 600, now) }
+    }
+
+    private suspend fun TestScope.turnOn(c: AppController) {
+        c.syncSwitch(true)
+        c.syncConfirm()
+        advanceUntilIdle()
+    }
+
+    // ---- signed in: the switch ----
+
+    @Test fun confirmingReachesTheServerInOrderAndShowsSyncOn() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+
+        val log = server.callLog.filter { it in setOf("register", "setSync:on", "push") }
+        assertEquals(listOf("register", "setSync:on", "push"), log)
+        val s = c.settings
+        assertTrue(s.view!!.syncOn)
+        assertFalse(s.syncAsk)
+        assertNull(s.error)
+        assertEquals(Everyday.PRIVACY, s.syncText)
+        assertEquals(1, server.log.size)
+    }
+
+    @Test fun aFailedTurnOnLeavesSyncOffAndSaysSo() = runTest {
+        history()
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        val c = settings()
+        turnOn(c)
+
+        val s = c.settings
+        assertFalse("the choice went back to off", Sync.syncChoice(db))
+        assertFalse(s.view!!.syncOn)
+        assertFalse("the switch doesn't look on", s.syncAsk)
+        assertFalse(s.busy)
+        assertEquals(AppController.SYNC_FAILED, s.error)
+        assertEquals(Everyday.OFF, s.syncText)
+    }
+
+    @Test fun aServerThatNeverAnswersEndsInTheSameError() = runTest {
+        history()
+        server.hang = true
+        val c = settings()
+        turnOn(c) // advanceUntilIdle runs the virtual clock past the round's limit
+
+        val s = c.settings
+        assertFalse(Sync.syncChoice(db))
+        assertFalse(s.busy)
+        assertEquals(AppController.SYNC_FAILED, s.error)
+        server.hang = false
+        Sync.deleteEverything(db, api) // the lock was let go
+    }
+
+    @Test fun switchingOffStopsSyncAndTheServerSwitch() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        val id = db.kv(Sync.DEVICE)!!
+        c.syncSwitch(false)
+        advanceUntilIdle()
+
+        assertFalse(Sync.syncChoice(db))
+        assertFalse(server.dev(id).sync)
+        assertFalse(c.settings.view!!.syncOn)
+        assertEquals(Everyday.OFF, c.settings.syncText)
+    }
+
+    @Test fun aPhoneRemovedFromTheAccountIsToldInSettings() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        val old = db.kv(Sync.DEVICE)!!
+        server.unlink(old) // removed from another device
+        runner.round() // the job's next round finds it
+
+        c.goTab(Tab.HOME)
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        val v = c.settings.view!!
+        assertFalse(v.syncOn)
+        assertEquals(EverydayRunner.REMOVED, v.syncNote)
+        assertTrue("registered again under a new id", db.kv(Sync.DEVICE) != old)
+
+        turnOn(c) // on again: the notice goes
+        assertNull(c.settings.view!!.syncNote)
+        assertTrue(c.settings.view!!.syncOn)
+    }
+
+    // ---- signed out: Sign in first ----
+
+    @Test fun signedOutSettingsOffersSignInNotTheSwitch() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        val c = settings()
+        val v = c.settings.view!!
+        assertFalse(v.signedIn)
+        c.syncSwitch(true)
+        assertFalse("no privacy copy, no switch, while signed out", c.settings.syncAsk)
+    }
+
+    @Test fun withTheMainAppSignInOpensIt() = runTest {
+        account = AccountView(signedIn = false, holder = true)
+        val c = settings()
+        c.signIn()
+        advanceUntilIdle()
+        assertEquals(listOf(AppController.Launch.MAIN_APP), launched)
+        assertTrue(browser.isEmpty())
+    }
+
+    @Test fun withoutTheMainAppSignInOpensTheBrowserAndTheRedirectSignsIn() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        val c = settings()
+        c.signIn()
+        advanceUntilIdle()
+        assertEquals(listOf<Any>("browser-intent"), browser)
+
+        c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
+        advanceUntilIdle()
+        val s = c.settings
+        assertTrue(s.view!!.signedIn)
+        assertEquals(AppController.SIGNED_IN, s.note)
+    }
+
+    @Test fun noBrowserSwitchesTheRedirectOffAgain() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        val c = settings()
+        c.signIn()
+        advanceUntilIdle()
+        c.browserMissing()
+        advanceUntilIdle()
+        assertEquals(1, signIn.cancelled)
+        assertEquals(AppController.NO_BROWSER, c.settings.error)
+    }
+}
