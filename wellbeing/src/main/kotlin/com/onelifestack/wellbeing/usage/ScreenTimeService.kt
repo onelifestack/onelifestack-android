@@ -322,9 +322,15 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         private const val SOON = "check-soon"
         private const val SYNC_SOON = "sync-soon"
 
-        /** A local change (a reminder answered or edited, quiet hours): one read and reminder check soon. */
+        /**
+         * A local change (a reminder answered or edited, quiet hours): one read and reminder check soon, no round
+         * ([UsageWorker.CHECK_ONLY]: a later change REPLACEs this job, which would stop a round half-way; "sync soon"
+         * sends the change).
+         */
         fun checkSoon(context: Context) {
-            val req = androidx.work.OneTimeWorkRequestBuilder<UsageWorker>().build()
+            val req = androidx.work.OneTimeWorkRequestBuilder<UsageWorker>()
+                .setInputData(androidx.work.Data.Builder().putBoolean(UsageWorker.CHECK_ONLY, true).build())
+                .build()
             WorkManager.getInstance(context).enqueueUniqueWork(SOON, androidx.work.ExistingWorkPolicy.REPLACE, req)
         }
 
@@ -355,13 +361,18 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result = try {
         val s = ScreenTimeService.get(applicationContext)
         s.readAndCheck()
-        s.syncNow()
+        if (!inputData.getBoolean(CHECK_ONLY, false)) s.syncNow()
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // WorkManager stopped the job: not a failure (the transaction rolls back)
     } catch (e: Exception) { // the next period tries again; never retry-storm
         Log.w("MyDigitalWellBeing", "usage read failed", e)
         Result.success()
+    }
+
+    companion object {
+        /** Input of the one-off check ([ScreenTimeService.checkSoon]): read and check only, no round. */
+        const val CHECK_ONLY = "checkOnly"
     }
 }
 

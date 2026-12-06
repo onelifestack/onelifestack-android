@@ -469,7 +469,7 @@ internal fun EditReminderScreen(model: AppController, s: Screen.EditReminder) = 
         }
         s.errors["days"]?.let { Error(it) }
     }
-    // no device list in this version (no account): a reminder's devices are kept as they are
+    // no device list here (the account's devices aren't read): a reminder's devices are kept as they are
     Section("More") {
         CheckRow("Show a Done button and count it on Home", f.markDone) { f = f.copy(markDone = it) }
         SwitchRow("On", f.on) { f = f.copy(on = it) }
@@ -540,7 +540,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         v.syncNote?.let { Error(it) }
         if (!v.signedIn) {
             // sync needs the account: the main app's sign-in when it is installed, else this app's own
-            Body(Everyday.OFF)
+            Body(s.syncText)
             if (v.holder) {
                 Body("Sign in in OneLifeStack on this phone, then come back here to turn sync on.")
                 if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)

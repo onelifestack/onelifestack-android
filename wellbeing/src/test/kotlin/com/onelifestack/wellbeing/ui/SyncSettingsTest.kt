@@ -218,6 +218,40 @@ class SyncSettingsTest {
         assertFalse("no privacy copy, no switch, while signed out", c.settings.syncAsk)
     }
 
+    @Test fun signedOutWithSyncChosenSaysNothingIsSent() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        account = AccountView(signedIn = false, holder = false) // the sign-in ended (e.g. removed elsewhere: 401)
+        c.goTab(Tab.HOME)
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        assertEquals("not \"Sync is off\" while the choice is on", Everyday.SIGNED_OUT, c.settings.syncText)
+    }
+
+    @Test fun aSecondRedirectWhileOneIsHandledIsIgnored() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        var finished = 0
+        val slow = object : AppController.Account by signIn {
+            override suspend fun finishSignIn(redirect: String): Boolean {
+                finished++
+                kotlinx.coroutines.delay(1_000) // the code being traded
+                return signIn.finishSignIn(redirect)
+            }
+        }
+        val c = AppController(
+            scope = this, dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()), screenTime = Phone(), tabsData = Data(),
+            turnOnSync = runner::turnOn, turnOffSync = runner::turnOff, account = slow,
+        )
+        c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
+        c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
+        advanceUntilIdle()
+        assertEquals("the code is good once: only the first is completed", 1, finished)
+        assertEquals(AppController.SIGNED_IN, c.settings.note)
+        assertNull(c.settings.error)
+    }
+
     @Test fun withTheMainAppSignInOpensIt() = runTest {
         account = AccountView(signedIn = false, holder = true)
         val c = settings()

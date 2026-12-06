@@ -363,7 +363,7 @@ class AppController(
     fun signIn() {
         val s = _screen.value as? Screen.Settings ?: return
         val a = account ?: return
-        if (s.view?.signedIn != false || s.busy) return
+        if (s.view?.signedIn != false || s.busy || exchanging.get()) return
         _screen.value = s.copy(busy = true, note = null, error = null)
         io({ _screen.value = s.copy(busy = false, error = it) }) {
             val intent = a.startSignIn()
@@ -378,11 +378,24 @@ class AppController(
      */
     fun browserReturned(redirect: String) {
         val a = account ?: return
+        // a redirect delivered twice (two taps, two tabs): the first one is handled, the code is good once
+        if (!exchanging.compareAndSet(false, true)) {
+            log("a second sign-in redirect while one is handled: ignored", null)
+            return
+        }
+        (_screen.value as? Screen.Settings)?.let { _screen.value = it.copy(busy = true, note = null, error = null) }
         io({ tabs?.goSettings(error = SIGN_IN_FAILED) }) {
-            val signedIn = a.finishSignIn(redirect)
-            tabs?.goSettings(note = if (signedIn) SIGNED_IN else SIGN_IN_CANCELLED)
+            try {
+                val signedIn = a.finishSignIn(redirect)
+                tabs?.goSettings(note = if (signedIn) SIGNED_IN else SIGN_IN_CANCELLED)
+            } finally {
+                exchanging.set(false)
+            }
         }
     }
+
+    /** A redirect is being completed ([browserReturned]): Sign in and the return re-read leave Settings alone. */
+    private val exchanging = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** No browser on this phone to sign in with. */
     fun browserMissing() {
@@ -401,7 +414,7 @@ class AppController(
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
-            is Screen.Settings -> if (s.view?.signedIn == false && !s.busy) tabs?.goSettings()
+            is Screen.Settings -> if (s.view?.signedIn == false && !s.busy && !exchanging.get()) tabs?.goSettings()
             else -> Unit
         }
     }
@@ -421,6 +434,7 @@ class AppController(
     internal companion object {
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for My Digital Well Being, or skip this for now."
         const val USAGE_ON = "Usage Access is already on for My Digital Well Being. Tap \"I turned it on\" to go on."
+        /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
         const val SYNC_NOT_YET = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this phone."
         const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
         const val SIGNED_IN = "You're signed in. You can turn sync on below."

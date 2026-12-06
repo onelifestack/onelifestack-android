@@ -30,7 +30,8 @@ import java.io.File
 /**
  * My Digital Well Being's first open and its privacy rules, through the app controller with fakes:
  * - Usage Access is explained before the system settings page opens, and only this app's own grant counts;
- * - the sync switch shows the privacy copy first, and nothing turns sync on in this version;
+ * - the sync switch shows the privacy copy first, and nothing turns sync on without a turn-on wired (SyncSettingsTest
+ *   has the real one);
  * - the copy is verbatim, onboarding shows its foot, and the old "private" and encryption lines are nowhere.
  */
 @OptIn(ExperimentalCoroutinesApi::class)

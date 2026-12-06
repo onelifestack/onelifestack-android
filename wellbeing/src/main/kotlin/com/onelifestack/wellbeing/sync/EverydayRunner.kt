@@ -51,8 +51,9 @@ class EverydayRunner(
     }
 
     /**
-     * Turns sync off: the choice first (nothing is sent from now on, even by a round already running), then the
-     * server's switch, as far as it can be reached (the next turn-on sets it again anyway).
+     * Turns sync off: the choice first, at once (no round starts from now on; one already running finishes what it
+     * started), then the server's switch once that round is done, as far as it can be reached (the next turn-on sets
+     * it again anyway).
      */
     suspend fun turnOff() {
         val db = store()
