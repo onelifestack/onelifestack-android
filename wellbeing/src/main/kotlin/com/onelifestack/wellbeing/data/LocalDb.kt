@@ -214,6 +214,8 @@ abstract class LocalDb : RoomDatabase() {
                 close = { it.close() },
                 deleteFile = { app.deleteDatabase(FILE) },
                 newKey = { ByteArray(32).also { SecureRandom().nextBytes(it) } },
+                fileExists = { app.getDatabasePath(FILE).exists() },
+                reset = { HistoryReset(app).mark() },
             ).also { opener = it }
         }
 

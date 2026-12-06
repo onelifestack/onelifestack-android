@@ -57,6 +57,23 @@ class RetentionTest {
         assertEquals(listOf(before, before + 3_600_000), db.events.values.map { it.at }.sorted())
     }
 
+    @Test fun withSyncOffThePhoneStillPrunesInTheAccountsZone() {
+        val db = MemoryLocalStore()
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        db.tx { Own.settings(db, "0f8fad5b-d9cb-469f-a165-70867728950e", mapOf("timezone" to JsonString("Asia/Tokyo")), 1L) }
+        val now = ms("2026-12-05T12:00:00Z") // 21:00 in Tokyo; the first day kept there: 2025-11-06 (Tokyo)
+        val before = Retention.cutoff(now, tokyo)
+        assertEquals(ms("2025-11-05T15:00:00Z"), before)
+        for (start in listOf(before - 3_600_000, before)) {
+            db.putHour(UsageHourRec("a", "com.x", start, 60, null))
+            db.putSession(SessionRec("a|com.x|$start", "a", "com.x", start, start + 60_000, null))
+        }
+        assertEquals(null, db.kv(Everyday.SYNC)) // never synced
+        Retention.pruneHere(db, now, ZoneId.of("America/New_York"))
+        assertEquals(listOf(before), db.hours.values.map { it.hourStart })
+        assertEquals(listOf(before), db.sessions.values.map { it.start })
+    }
+
     @Test fun theZoneIsTheAccountsWhenSetElseThePhones() {
         val db = MemoryLocalStore()
         val phone = ZoneId.of("America/New_York")

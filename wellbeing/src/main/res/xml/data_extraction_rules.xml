@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing of this app leaves the phone by backup or device transfer: the database is encrypted under a Keystore key
+     that stays behind, so a copy could never be read (and would be reset on the other phone). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />
+        <exclude domain="database" />
         <exclude domain="sharedpref" path="wellbeing_db.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" />
+        <exclude domain="database" />
         <exclude domain="sharedpref" path="wellbeing_db.xml" />
     </device-transfer>
 </data-extraction-rules>

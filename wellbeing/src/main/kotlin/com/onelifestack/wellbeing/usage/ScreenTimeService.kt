@@ -11,7 +11,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.onelifestack.account.SecretStore
 import com.onelifestack.account.Secrets
+import com.onelifestack.wellbeing.data.HistoryReset
 import com.onelifestack.wellbeing.data.LocalDb
+import com.onelifestack.wellbeing.data.ResetOnLoss
 import com.onelifestack.wellbeing.data.RoomLocalStore
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
@@ -21,6 +23,7 @@ import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.reminders.phoneInUse
 import com.onelifestack.wellbeing.sync.LocalDevice
 import com.onelifestack.wellbeing.sync.NoOutbox
+import com.onelifestack.wellbeing.sync.Retention
 import com.onelifestack.wellbeing.ui.AppController
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -37,7 +40,10 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
      * This app's own Keystore-wrapped store (its own file and Keystore alias): the database key and onboarding's
      * progress. The account's tokens (Task 3) are kept apart, so signing out never takes the local data with it.
      */
-    val secrets: Secrets = SecretStore(app, SECRETS_FILE, SECRETS_ALIAS)
+    val secrets: Secrets = ResetOnLoss(SecretStore(app, SECRETS_FILE, SECRETS_ALIAS), reset = { historyReset.mark() })
+
+    /** Told once when this phone's history was reset (the Keystore key lost: [ResetOnLoss], [LocalDb]). */
+    val historyReset = HistoryReset(app)
 
     private val source = AndroidUsageSource(app)
     private val info = AppInfo(app)
@@ -95,6 +101,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         reader().read()
         val db = store()
         LocalDevice.meta(db, deviceId(), deviceName(), ZoneId.systemDefault().id, System.currentTimeMillis())
+        // the server's 13-month line, kept here too whether sync is on or not
+        Retention.pruneHere(db, System.currentTimeMillis(), ZoneId.systemDefault())
     }
 
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). Not before onboarding. */

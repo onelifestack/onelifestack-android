@@ -29,4 +29,12 @@ object Retention {
     fun prune(db: LocalStore, nowMs: Long, zone: ZoneId) {
         db.dropOlderThan(cutoff(nowMs, zone))
     }
+
+    /**
+     * The phone's own housekeeping, sync on or off (every read of screen time): [prune] in the account's zone when it
+     * has one, else [phone]'s, in one transaction.
+     */
+    fun pruneHere(db: LocalStore, nowMs: Long, phone: ZoneId) {
+        db.tx { prune(db, nowMs, zone(db, phone)) }
+    }
 }
