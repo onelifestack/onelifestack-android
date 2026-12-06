@@ -37,6 +37,10 @@ class SyncedReminders(
      * The guess may run before the first sync round brings in a zone another device set: it carries the lowest stamp
      * (as the web's `zoneIfUnset`, #776), so that real zone wins whenever it arrives. Settings' "Use this phone's time
      * zone" is the person's choice and keeps a real stamp.
+     *
+     * In this app [self] is never null (`ScreenTimeService.deviceId` makes the local id on first use), so the early
+     * return below can't drop the guess; a store without an id writes none and plans nothing (ExistingInstallZoneTest).
+     * A write calls [changed], which re-arms the reminders already armed in the new zone.
      */
     override fun zoneIfUnset(zone: String) {
         val me = self() ?: return
@@ -62,7 +66,8 @@ class SyncedReminders(
      * screen was read: the editor then says so, as the web does, instead of "Saved.".
      *
      * [phoneZone]: this phone's zone, written (as [zoneIfUnset]'s guess) when no reminder zone is stored yet, so a
-     * phone that finished onboarding without one (issue #16, before the fix) gets it on its first save.
+     * phone that finished onboarding without one (issue #16, before the fix) gets it on its first save, if app start
+     * ([Onboarding.zoneIfDone], issue #20) hasn't already. Skipped without a device id, as [zoneIfUnset].
      */
     fun save(before: Reminder?, after: Reminder, phoneZone: String? = null): Boolean {
         val next = changedFields(before, after)

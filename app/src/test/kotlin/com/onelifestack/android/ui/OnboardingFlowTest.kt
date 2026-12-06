@@ -431,7 +431,32 @@ class OnboardingFlowTest {
 
     private val st = FakeScreenTime()
 
-    private fun TestScope.controller(sdk: Int = 34, scope: CoroutineScope = backgroundScope, onAccountGone: () -> Unit = {}) = AppController(
+    /** Issue #20: skipping every step still leaves the reminders on this phone's zone (they fired on UTC hours). */
+    @Test fun skippingEveryStepLeavesRemindersOnThePhonesZone() = runTest {
+        val c = controller(zone = { "Asia/Kolkata" })
+        onHomeAfterSkipping(c)
+        assertTrue(c.screen.value is Screen.Home)
+        assertTrue(reminders.rows.isEmpty()) // no starters
+        assertEquals("Asia/Kolkata", reminders.zone)
+    }
+
+    /** Issue #20: a phone onboarded before the fix (starters skipped, no zone) gets the phone's zone at the next start. */
+    @Test fun anExistingInstallGetsThePhonesZoneAtTheNextStart() = runTest {
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        onHomeAfterSkipping(controller(scope = process1)) // the old build: no zone known
+        assertNull(reminders.zone)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        val c2 = controller(zone = { "Asia/Kolkata" })
+        assertTrue(c2.screen.value is Screen.Home)
+        assertEquals("Asia/Kolkata", reminders.zone)
+    }
+
+    private fun TestScope.controller(
+        sdk: Int = 34,
+        scope: CoroutineScope = backgroundScope,
+        onAccountGone: () -> Unit = {},
+        zone: () -> String? = { null },
+    ) = AppController(
         api = server,
         secrets = secrets,
         name = "Pixel 8",
@@ -439,7 +464,7 @@ class OnboardingFlowTest {
         scope = scope,
         dispatcher = StandardTestDispatcher(testScheduler),
         flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
-        onboarding = Onboarding(secrets, sdk, reminders),
+        onboarding = Onboarding(secrets, sdk, reminders, zone),
         screenTime = st,
         onAccountGone = onAccountGone,
         browser = browser,

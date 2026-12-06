@@ -74,6 +74,35 @@ class OnboardingTest {
         assertNull(skipped.zone)
     }
 
+    /** Issue #20: skipped starters (and any sync answer) still end onboarding on this phone's zone, as a guess. */
+    @Test fun onboardingEndsOnThisPhonesZoneEvenWithTheStartersSkipped() {
+        val skipped = MemoryReminders()
+        val o = Onboarding(MemorySecrets(), 34, skipped, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.named("Phone")
+        o.usageDone()
+        o.notificationsDone()
+        o.startersChosen(null)
+        assertNull(skipped.zone) // on the sync step: not over yet
+        assertEquals(Step.DONE, o.syncSkipped())
+        assertEquals("Asia/Kolkata", skipped.zone)
+        assertTrue(skipped.rows.isEmpty())
+    }
+
+    /** Issue #20: a phone that ended onboarding before the fix gets the zone at start; never before onboarding ends. */
+    @Test fun zoneIfDoneWritesOnlyOnceOnboardingIsOver() {
+        val r = MemoryReminders()
+        val s = MemorySecrets()
+        val o = Onboarding(s, 34, r, zone = { "Asia/Kolkata" })
+        o.zoneIfDone() // never onboarded here
+        o.begin(Onboarding.Path.PAIRED)
+        o.zoneIfDone()
+        assertNull(r.zone)
+        s.putAll(mapOf(Onboarding.STEP to Step.DONE.name.encodeToByteArray()))
+        o.zoneIfDone()
+        assertEquals("Asia/Kolkata", r.zone)
+    }
+
     @Test fun aNameMustBe1To80Characters() {
         val o = Onboarding(secrets, 34, reminders)
         o.begin(Onboarding.Path.ACCOUNT)

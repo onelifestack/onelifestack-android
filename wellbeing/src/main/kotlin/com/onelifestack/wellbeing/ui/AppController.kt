@@ -94,7 +94,11 @@ class AppController(
             if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
             step = s
             _screen.value = home()
-            if (s == Onboarding.Step.DONE) refreshHome()
+            if (s == Onboarding.Step.DONE) {
+                // an install that ended onboarding before #16's fix: its reminders follow this phone's zone (#20)
+                runCatching { onboarding.zoneIfDone() }.onFailure { log("zone not set", it) }
+                refreshHome()
+            }
         }
     }
 

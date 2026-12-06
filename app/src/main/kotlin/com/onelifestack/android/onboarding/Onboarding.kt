@@ -65,7 +65,7 @@ class Onboarding(
     private val secrets: Secrets,
     private val sdk: Int,
     private val reminders: ReminderStore,
-    /** This phone's time zone: a new account's starters follow it (else they'd fire on "UTC" hours). */
+    /** This phone's time zone: reminders follow it once onboarding ends (else they'd fire on "UTC" hours). */
     private val zone: () -> String? = { null },
 ) {
     enum class Step { NAME, USAGE, NOTIFICATIONS, STARTERS, SYNC, DONE }
@@ -130,6 +130,9 @@ class Onboarding(
 
     private fun go(from: Step, extra: Map<String, ByteArray> = emptyMap()): Step {
         val next = after(from)
+        // onboarding ends however it ends (starters saved or skipped, either path): reminders follow this phone's zone
+        // unless one is set (issue #20: skipped, it stayed "UTC" and reminders fired on UTC hours)
+        if (next == Step.DONE) zone()?.let(reminders::zoneIfUnset)
         secrets.putAll(extra + (STEP to next.name.encodeToByteArray()))
         return next
     }
@@ -146,6 +149,16 @@ class Onboarding(
     fun namePending(): Boolean = secrets.get(NAME_PENDING) != null
 
     fun nameSent() = secrets.remove(NAME_PENDING)
+
+    /**
+     * Once onboarding is over, reminders follow this phone's zone unless one is stored (a guess with the lowest stamp,
+     * so a zone the account already has wins when sync brings it). Called at every start: a phone that ended
+     * onboarding before issue #20's fix never runs [go] again, and the device id the guess is stamped with may only
+     * arrive after onboarding ends (registration finishes later), so a start is where it is written. Idempotent.
+     */
+    fun zoneIfDone() {
+        if (step() == Step.DONE) zone()?.let(reminders::zoneIfUnset)
+    }
 
     /** Usage Access answered (turned on, or skipped). */
     fun usageDone(): Step = go(Step.USAGE)
