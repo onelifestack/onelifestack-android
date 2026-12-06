@@ -1,10 +1,40 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Reminders: repair the UTC zone on existing installs, both apps (feat/issue-20 from develop b2387b2e, 2026-12-06)
+- **Existing installs (wellbeing):** a phone that ended onboarding with the starters skipped before #16 never runs
+  onboarding's last step again. `Onboarding.zoneIfDone()` (a guess with the lowest stamp, written only when no zone is
+  stored) now runs at app start once onboarding is DONE (`AppController.start`, before Home's read) and before every
+  reminder check of the 15-minute job (`ScreenTimeService.remindersNow`), so a phone whose app is never opened after
+  the update is fixed too. The write calls `changed` (`checkSoon`), which re-arms what was armed in the new zone.
+- **Main app:** had the same bug (`startersChosen` wrote the zone only when starters were saved). #17 does not turn
+  the main app's reminders off (its `app/` changes are pairing only, as of origin/feat/issue-15 a8b665f9), so it is
+  fixed here: onboarding writes the guess whenever it ends, either path; `beginOnboarding` (every start) and the job
+  repeat it once DONE. That also covers a phone whose device id (`Secrets.DEVICE_ID`, needed to stamp the guess)
+  arrives after onboarding ends, which `zoneIfUnset` otherwise skips silently.
+- **`self()` null (item 3):** in wellbeing it can't be (`ScreenTimeService.deviceId` makes the id on first use); a
+  comment says so and `withoutADeviceIdNoZoneIsGuessed` pins the skip. In the main app it can, and start/job retry.
+- **Onboarding's end:** a failed zone guess no longer fails the last step (both apps), since start and the job retry.
+- **Tests (failed first, then passed):** `ExistingInstallZoneTest` (start: `upcoming()` moves 13:30Z → 08:00Z;
+  armed reminders re-armed after the first zone write, once; the job's check alone; nothing before DONE; a stored
+  zone kept; a failed write still opens Home / still ends onboarding; no device id); main app `OnboardingTest`
+  (skip → sync → DONE sets the zone; PAIRED; `zoneIfDone`; failed guess) and `OnboardingFlowTest` (skip everything;
+  an existing install at the next start). The worker wiring itself is Android code, not JVM-tested.
+- **Review** (android-reviewer on origin/develop..49624b65): 1 job never repairs (accepted, fixed); 2 main app zone
+  waits for a cold start when the device id comes late (accepted, fixed by the job); 3 a failing guess blocks the last
+  step (accepted, fixed); 4 PAIRED untested (accepted, test added). None open.
+- **#17:** merges without conflicts (`git merge-tree`); wellbeing `AppController` changes only its DONE branch in `start()`
+  (one call, wrapped and logged); `ScreenTimeService` uses a qualified name so no import line collides.
+- **Run:** `:app` and `:wellbeing` `testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run (refused to the
+  worker):** `loop gate android`, `loop similar` (searched by hand: no other zone-write site), adb, so no emulator
+  pass: the zone line at 360 dp / largest font / dark / TalkBack and `dumpsys alarm` in Asia/Kolkata are still owed.
+
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
   Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it
   ends, before DONE is stored. `SyncedReminders.save(.., phoneZone)` fills it in on the first save if none is stored.
+  (Existing installs: #16 alone left them on UTC until a reminder save; feat/issue-20 repairs them at start and in
+  the job, and fixes the main app's twin.)
   The Reminders screen shows "Reminder times follow <zone>." from the same snapshot the engine and "Next at" use.
 - **Tests:** `SkippedStartersZoneTest` (the armed instant is 08:00Z for 13:30 Kolkata) failed first, then passed.
   `OnboardingStepsTest` pinned "skipped stores no zone" (the bug); that assertion is reversed.
@@ -20,7 +50,7 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   | 5 An unreadable stored zone isn't replaced by a save | rejected | deliberate (issue #4 review) |
   | 6 Say where to change the zone | rejected | tried "You can change it in Settings.", then dropped: Settings offers the change only when the zone differs from the phone's, so the line would usually be false |
 - **Main app twin:** `app/.../onboarding/Onboarding.kt` `startersChosen` has the same `if (on != null)` zone write.
-  Not fixed here (out of scope); needs its own issue.
+  Not fixed here (out of scope); fixed in feat/issue-20.
 - **Run:** `:wellbeing:testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run:** `loop gate`, `loop similar`
   (both refused to the worker), the emulator check with Asia/Kolkata (adb refused).
 

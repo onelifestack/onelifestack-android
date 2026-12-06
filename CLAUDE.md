@@ -9,9 +9,13 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+feat/issue-20 (from develop): existing installs left on UTC by the skipped starters are repaired at app start and
+before every job reminder check (`Onboarding.zoneIfDone`), and re-armed; the main app's twin bug is fixed the same
+way. JVM-tested, lint and builds pass; gate, `loop similar`, adb and the Asia/Kolkata emulator pass (360 dp, largest
+font, dark, TalkBack, `dumpsys alarm`) not run (refused). See STATUS.md.
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
-end + first save set it; zone line on Reminders). JVM-tested; gate, `loop similar` and the Asia/Kolkata emulator pass
-not run (refused). The main app's `startersChosen` has the same bug: needs an issue. See STATUS.md.
+end + first save set it; zone line on Reminders). Installs onboarded before it stayed on UTC until a reminder save:
+fixed by feat/issue-20.
 feat/issue-11 (= feat/issue-9 + fixes): the PR #10 review fixes (token holder off main, refresh cool-down, token
 writes under the refresh lock, busy sign-in screen, failed store → "Sign in again", pending TTL 15 min). It
 fast-forwards PR #10. JVM and Robolectric tests pass; there's no device pass yet. See STATUS.md.
