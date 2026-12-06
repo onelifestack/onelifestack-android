@@ -379,7 +379,12 @@ internal fun RemindersScreen(model: AppController, s: Screen.Reminders) = Page {
         }
     }
     Small("Clock reminders show on this phone; screen-use reminders show while you're using it.")
+    // the zone the times above and the alarms are in (Settings → Time zone changes it)
+    s.timezone?.let { Small(zoneLine(it, s.timezoneSet)) }
 }
+
+/** "Reminder times follow Asia/Kolkata." (Settings' wording). */
+internal fun zoneLine(zone: String, set: Boolean) = "Reminder times follow $zone${if (set) "" else " (not chosen yet)"}."
 
 @Composable
 internal fun EditReminderScreen(model: AppController, s: Screen.EditReminder) = Page {
@@ -528,7 +533,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         if (!s.busy) Secondary("Save quiet hours") { tabs.saveQuietHours(from, to) }
     }
     Section("Time zone") {
-        Body("Reminder times follow ${v.timezone}${if (v.timezoneSet) "" else " (not chosen yet)"}.")
+        Body(zoneLine(v.timezone, v.timezoneSet))
         if (v.timezone != v.phoneZone && !s.busy) Secondary("Use this phone's time zone (${v.phoneZone})", onClick = tabs::useThisZone)
     }
     Section("Sync & data") {

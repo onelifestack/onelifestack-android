@@ -120,8 +120,11 @@ class TabsController(
         show(Screen.Reminders(note = note))
         io({ show(Screen.Reminders(error = it)) }) {
             val snap = data.snapshot()
-            val rows = RemindersModel.rows(snap.reminders, snap.events, data.upcoming(), data.now(), snap.settings.timezone)
-            if (current() is Screen.Reminders) show(Screen.Reminders(rows, RemindersModel.addable(snap.reminders), note = note))
+            val st = snap.settings // the zone the engine schedules in: the "Next at" times and the line under them
+            val rows = RemindersModel.rows(snap.reminders, snap.events, data.upcoming(), data.now(), st.timezone)
+            if (current() is Screen.Reminders) {
+                show(Screen.Reminders(rows, RemindersModel.addable(snap.reminders), note = note, timezone = st.timezone, timezoneSet = st.timezoneSet))
+            }
         }
     }
 

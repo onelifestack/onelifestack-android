@@ -65,7 +65,7 @@ class Onboarding(
     private val secrets: Secrets,
     private val sdk: Int,
     private val reminders: ReminderStore,
-    /** This phone's time zone: the starters follow it (else they'd fire on "UTC" hours). */
+    /** This phone's time zone: reminders follow it once onboarding ends (else they'd fire on "UTC" hours). */
     private val zone: () -> String? = { null },
 ) {
     enum class Step { USAGE, NOTIFICATIONS, STARTERS, DONE }
@@ -109,6 +109,10 @@ class Onboarding(
 
     private fun go(from: Step): Step {
         val next = after(from)
+        // onboarding ends however it ends (starters saved or skipped): reminders follow this phone's zone unless one is
+        // set (issue #16: skipped, it stayed "UTC" and a 13:30 reminder fired at 19:00 in Kolkata). Written before DONE
+        // is stored, so a crash between the two can't leave onboarding over without a zone.
+        if (next == Step.DONE) zone()?.let(reminders::zoneIfUnset)
         secrets.putAll(mapOf(STEP to next.name.encodeToByteArray()))
         return next
     }
@@ -120,11 +124,8 @@ class Onboarding(
 
     /** The starters the person kept on (by id); none stored when skipped. */
     fun startersChosen(on: Set<String>?): Step {
-        if (on != null) {
-            reminders.put(Starters.ALL.map { it.copy(on = it.id in on) })
-            zone()?.let(reminders::zoneIfUnset)
-        }
-        return go(Step.STARTERS)
+        if (on != null) reminders.put(Starters.ALL.map { it.copy(on = it.id in on) })
+        return go(Step.STARTERS) // sets the zone (the last step)
     }
 
     companion object {

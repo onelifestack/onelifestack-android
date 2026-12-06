@@ -73,10 +73,16 @@ class OnboardingStepsTest {
         val o = Onboarding(secrets, 34, reminders, zone = { "Asia/Kolkata" })
         o.startersChosen(setOf("starter-water"))
         assertEquals("Asia/Kolkata", reminders.zone)
-        // skipped: nothing is stored, the zone included
+        // issue #16: skipped stores no starters, but the zone is still the phone's (else reminders made later fire on
+        // UTC hours); was "skipped stores no zone", which was the bug
         val skipped = MemoryReminders()
         Onboarding(MemorySecrets(), 34, skipped, zone = { "Asia/Kolkata" }).startersChosen(null)
-        assertNull(skipped.zone)
+        assertTrue(skipped.rows.isEmpty())
+        assertEquals("Asia/Kolkata", skipped.zone)
+        // a zone already there is kept
+        val set = MemoryReminders().apply { zone = "Europe/Berlin" }
+        Onboarding(MemorySecrets(), 34, set, zone = { "Asia/Kolkata" }).startersChosen(null)
+        assertEquals("Europe/Berlin", set.zone)
     }
 
     /**
