@@ -8,16 +8,17 @@ import java.time.ZoneId
 import java.util.UUID
 
 /**
- * This phone before any account (Task 2): its device id is a random UUID made once and kept in the store's kv, and
- * every own row (sessions, usage hours, device_meta, reminder events) and HLC is stamped with it. Task 3 re-keys it to
- * the id the server gives.
+ * This phone's device id. Before any account it is a random UUID made once and kept in the store's kv ([KEY]), and
+ * every own row (sessions, usage hours, device_meta, reminder events) and HLC is stamped with it. Once the server gave
+ * one ([Everyday.ensureDevice]), every own row is re-keyed to it ([ReKey]) and it is the id ([Everyday.DEVICE]); the
+ * local one stays stored but is no longer used.
  */
 object LocalDevice {
     const val KEY = "everyday.localDevice"
 
-    /** The id, made on first use. */
+    /** The server's id when there is one, else the local id, made on first use. */
     fun id(db: SyncDb, newId: () -> String = { UUID.randomUUID().toString() }): String =
-        db.tx { db.kv(KEY) ?: newId().also { db.setKv(KEY, it) } }
+        db.tx { db.kv(Everyday.DEVICE) ?: db.kv(KEY) ?: newId().also { db.setKv(KEY, it) } }
 
     /** How many days of pickups this phone's `device_meta` carries (as the main app's sync round). */
     const val PICKUP_DAYS = 30L
@@ -38,10 +39,14 @@ object LocalDevice {
 }
 
 /**
- * Own writes stamp an HLC as ever, but nothing is queued for sending while there is no account device: Task 3 queues
- * the whole history when sync is switched on. The outbox table stays for it.
+ * Own writes stamp an HLC as ever, but nothing is queued for sending while there is no account device: the whole
+ * history is queued when the phone gets one ([Everyday.ensureDevice]). From then on (kv [Everyday.DEVICE] stored)
+ * every change is queued, whether sync is on or paused (paused just doesn't send).
  */
-class NoOutbox(private val inner: LocalStore, private val accountDevice: () -> Boolean = { false }) : LocalStore by inner {
+class NoOutbox(
+    private val inner: LocalStore,
+    private val accountDevice: () -> Boolean = { inner.kv(Everyday.DEVICE) != null },
+) : LocalStore by inner {
     override fun queue(c: Change) {
         if (accountDevice()) inner.queue(c)
     }

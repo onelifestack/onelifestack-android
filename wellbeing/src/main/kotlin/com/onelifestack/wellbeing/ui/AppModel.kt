@@ -33,6 +33,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         screenTime = screenTime,
         tabsData = AndroidTabsData(app, screenTime, reminders),
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        resetNotice = screenTime.historyReset,
     )
 
     init {

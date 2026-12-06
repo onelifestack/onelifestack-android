@@ -29,7 +29,35 @@ class AppController(
      */
     private val turnOnSync: (suspend () -> Unit)? = null,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
+    private val resetNotice: Notice? = null,
 ) {
+    /** A one-time notice kept off the screens' own state (read off the main thread). */
+    interface Notice {
+        fun pending(): Boolean
+        fun seen()
+    }
+
+    private val _historyReset = MutableStateFlow(false)
+
+    /** "Your history on this phone was reset" shows above every screen while true. */
+    val historyReset: StateFlow<Boolean> = _historyReset
+
+    @Volatile private var noticeDismissed = false
+
+    private fun readNotice() {
+        val n = resetNotice ?: return
+        if (noticeDismissed) return
+        _historyReset.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    /** "OK" under the notice: it never shows again (until another reset). */
+    fun dismissHistoryReset() {
+        noticeDismissed = true
+        _historyReset.value = false
+        io { resetNotice?.seen() }
+    }
+
     /** This phone's screen time, as Home needs it. */
     interface ScreenTime {
         /** This app's own Usage Access, asked of the system now (never a stored or another app's grant). */
@@ -92,6 +120,7 @@ class AppController(
             // back on the Usage Access step after the process died in settings: this app's grant may be there now
             if (s == Onboarding.Step.USAGE && screenTime.hasAccess()) s = onboarding.usageDone()
             if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
+            readNotice() // reading the store above is what finds a lost key
             step = s
             _screen.value = home()
             if (s == Onboarding.Step.DONE) refreshHome()
@@ -117,7 +146,11 @@ class AppController(
             val access = screenTime.hasAccess()
             usageOff = !access
             if (_screen.value is Screen.Home) _screen.value = home()
-            val t = screenTime.refresh()
+            val t = try {
+                screenTime.refresh()
+            } finally {
+                readNotice() // opening the database is what finds a file left without its key
+            }
             if (gen != homeReads.get()) return@io // a newer read is out (or has answered): this one is stale
             readFailed = false
             if (t != null) today = if (access) t else t.takeIf { it.totalSeconds > 0 }?.copy(pickups = null)
