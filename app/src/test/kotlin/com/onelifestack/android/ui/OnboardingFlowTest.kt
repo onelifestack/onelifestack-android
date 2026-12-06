@@ -54,6 +54,9 @@ class OnboardingFlowTest {
             return today
         }
 
+        var handed = false
+        override fun handedOver() = handed
+
         var syncs = 0
         var onSync: () -> SyncRunner.Outcome = { SyncRunner.Outcome.Done(RoundResult()) }
         override suspend fun sync(): SyncRunner.Outcome {
@@ -153,6 +156,35 @@ class OnboardingFlowTest {
         runCurrent()
         assertTrue((c.screen.value as Screen.SignIn).again)
         assertNotNull(secrets.get(Secrets.ROOT))
+    }
+
+    /**
+     * p2b Task 4: once My Digital Well Being has imported, Home points there, reads no screen time, the bar has no
+     * Screen time or Reminders tab, and a stale tap on either lands on Home. The account's sync still runs.
+     */
+    @Test fun afterTheHandoverHomePointsToWellbeingAndTheTwoTabsAreGone() = runTest {
+        st.access = true
+        st.today = Today(LocalDate.parse("2026-12-01"), listOf(AppToday("com.a", "A", "Other", 900)), 900, 2, 0, Tracking.OK, 2)
+        val c = controller()
+        onHomeAfterSkipping(c)
+        assertTrue((c.screen.value as Screen.Home).today != null)
+        assertEquals(Tab.entries, Tab.shown(c.handedOver))
+        st.handed = true
+        val reads = st.reads
+        val syncs = st.syncs
+        c.onStart()
+        runCurrent()
+        val home = c.screen.value as Screen.Home
+        assertTrue(home.handedOver)
+        assertNull("no screen time on Home", home.today)
+        assertNull(home.summary)
+        assertEquals("no usage read", reads, st.reads)
+        assertTrue("the account still syncs", st.syncs > syncs)
+        assertEquals(listOf(Tab.HOME, Tab.DEVICES, Tab.SETTINGS), Tab.shown(c.handedOver))
+        c.goTab(Tab.TIME)
+        assertTrue((c.screen.value as Screen.Home).handedOver)
+        c.goTab(Tab.REMINDERS)
+        assertTrue((c.screen.value as Screen.Home).handedOver)
     }
 
     /** Review follow-up 5 (PR #13): an older read that answers last never replaces a newer one on Home. */

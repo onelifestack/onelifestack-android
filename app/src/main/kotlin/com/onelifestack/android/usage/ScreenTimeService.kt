@@ -14,6 +14,10 @@ import com.onelifestack.android.account.SecretStore
 import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
+import com.onelifestack.android.handover.HandedOver
+import com.onelifestack.android.handover.HandoverExport
+import com.onelifestack.android.handover.HandoverProvider
+import com.onelifestack.core.handover.Handover
 import com.onelifestack.account.Discovery
 import com.onelifestack.account.HttpTokenEndpoint
 import com.onelifestack.account.SignIn
@@ -99,6 +103,46 @@ class ScreenTimeService private constructor(
 
     private fun store() = RoomLocalStore(LocalDb.get(app, secrets))
 
+    /**
+     * My Digital Well Being imported this phone's screen time and reminders and is still installed (p2b Task 4): this
+     * app then reads no usage and shows no reminder, and Home points there. Reads a file: off the main thread.
+     */
+    private val handedOverMark = HandedOver.of(app)
+
+    override fun handedOver(): Boolean = handedOverMark.active()
+
+    /** This phone's device id while an account is here; null otherwise (nothing to hand over, no database opened). */
+    private fun ownDevice(): String? = if (secrets.get(Secrets.ROOT) == null) null else secrets.getString(Secrets.DEVICE_ID)
+
+    /** What [HandoverProvider] answers the wellbeing app from. */
+    val handover: HandoverProvider.Source = object : HandoverProvider.Source {
+        override fun state(): Handover.State {
+            val handed = handedOverMark.active()
+            val me = ownDevice() ?: return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = false, handedOver = handed)
+            val db = store()
+            // the rule remindersNow and ReminderRunner.tick keep: shown here once onboarded, until handed over
+            val on = !handed && Onboarding.finished(secrets)
+            return Handover.State(
+                remindersOn = on,
+                reminderIds = if (on) HandoverExport.shownReminderIds(db) else emptySet(),
+                hasData = HandoverExport.hasData(db, me),
+                handedOver = handed,
+            )
+        }
+
+        override fun page(kind: Handover.Kind, after: String?): String {
+            val me = ownDevice() ?: return Handover.pageJson(emptyList(), null)
+            return HandoverExport.page(store(), me, kind, after)
+        }
+
+        override fun imported() {
+            handedOverMark.mark()
+            // no alarm left armed and no reminder of this app left up; the next tick finds it handed over anyway
+            runCatching { ReminderAlarm.arm(app, null) }.onFailure { Log.w(TAG, "alarm not cancelled", it) }
+            runCatching { ReminderNotifier.dismissAll(app) }.onFailure { Log.w(TAG, "reminders not cleared", it) }
+        }
+    }
+
     /** Over the current database; a new one after [reset]. */
     private fun reader(): UsageReader = current ?: synchronized(this) {
         current ?: UsageReader(
@@ -175,12 +219,13 @@ class ScreenTimeService private constructor(
         arm = { ReminderAlarm.arm(app, it) },
         changed = { planSync?.invoke() ?: syncSoon(app) },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        handedOver = ::handedOver,
     )
 
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). */
     suspend fun remindersNow(read: Boolean): List<Due> {
         if (secrets.get(Secrets.ROOT) == null || !Onboarding.finished(secrets)) return emptyList()
-        if (read) {
+        if (read && !handedOver()) {
             try {
                 reader().read()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -205,6 +250,7 @@ class ScreenTimeService private constructor(
     /** Reads what's new, then today. Null while no account is on this phone (nothing to count for). */
     override suspend fun refresh(): Today? {
         if (secrets.get(Secrets.ROOT) == null) return null
+        if (handedOver()) return null // counted by My Digital Well Being now
         val r = reader()
         r.read()
         return r.today()
@@ -231,7 +277,7 @@ class ScreenTimeService private constructor(
     /** One read, one sync round (others' events and edits arrive), then one reminder check, for the job. */
     suspend fun readAndSync() {
         if (secrets.get(Secrets.ROOT) == null) return
-        try {
+        if (!handedOver()) try { // handed over: My Digital Well Being counts this phone's use
             reader().read()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

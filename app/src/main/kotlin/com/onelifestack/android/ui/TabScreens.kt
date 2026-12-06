@@ -78,8 +78,8 @@ import java.time.LocalDate
 
 /** The bottom bar of a signed-in phone. Text glyphs as icons: no icon library (no new dependency). */
 @Composable
-internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar {
-    for (t in Tab.entries) {
+internal fun TabBar(current: Tab, onPick: (Tab) -> Unit, handedOver: Boolean = false) = NavigationBar {
+    for (t in Tab.shown(handedOver)) {
         NavigationBarItem(
             selected = t == current,
             onClick = { onPick(t) },
@@ -703,6 +703,6 @@ internal fun WithTabBar(screen: Screen, model: AppController, content: @Composab
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 640.dp)) { content() }
         }
-        if (bar && tab != null) TabBar(tab, model::goTab)
+        if (bar && tab != null) TabBar(tab, model::goTab, model.handedOver)
     }
 }

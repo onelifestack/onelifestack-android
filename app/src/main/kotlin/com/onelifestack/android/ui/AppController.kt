@@ -95,6 +95,12 @@ class AppController(
 
         /** One reminder check (after the round: events from other devices are in). */
         suspend fun checkReminders() = Unit
+
+        /**
+         * My Digital Well Being imported this phone's screen time and reminders and is installed (p2b Task 4): Home
+         * points there, and the Screen time and Reminders tabs are gone. Reads a file: off the main thread.
+         */
+        fun handedOver(): Boolean = false
     }
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -116,8 +122,16 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return onboard(s)
+        if (handedOver) return Screen.Home(email, homeNote, handedOver = true)
         return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet, summary)
     }
+
+    /**
+     * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), read with
+     * each Home read: the bar drops Screen time and Reminders, Home points there.
+     */
+    @Volatile var handedOver = false
+        private set
 
     /** How this phone's onboarding began (cached off the main thread with [step]). */
     @Volatile private var path = Onboarding.Path.ACCOUNT
@@ -220,6 +234,12 @@ class AppController(
             readFailed = true
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }) {
+            handedOver = runCatching { st.handedOver() }.onFailure { log("handover not read", it) }.getOrDefault(handedOver)
+            if (handedOver) {
+                (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+                syncNow() // the account's other data still syncs
+                return@io
+            }
             val t = st.refresh()
             if (gen != homeReads.get()) return@io // a newer read is out (or has answered): this one is stale
             val access = st.hasAccess()
@@ -679,8 +699,9 @@ class AppController(
                 refreshHome()
             }
             Tab.DEVICES -> goDevices()
-            Tab.TIME -> t?.goTime()
-            Tab.REMINDERS -> t?.goReminders()
+            // handed over to My Digital Well Being: these two are gone (a stale tap lands on Home)
+            Tab.TIME -> if (handedOver) _screen.value = home() else t?.goTime()
+            Tab.REMINDERS -> if (handedOver) _screen.value = home() else t?.goReminders()
             Tab.SETTINGS -> t?.goSettings()
         }
     }
