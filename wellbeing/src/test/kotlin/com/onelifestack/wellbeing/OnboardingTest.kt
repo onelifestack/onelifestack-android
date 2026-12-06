@@ -30,7 +30,8 @@ import java.io.File
 /**
  * My Digital Well Being's first open and its privacy rules, through the app controller with fakes:
  * - Usage Access is explained before the system settings page opens, and only this app's own grant counts;
- * - the sync switch shows the privacy copy first, and nothing turns sync on in this version;
+ * - the sync switch shows the privacy copy first, and nothing turns sync on without a turn-on wired (SyncSettingsTest
+ *   has the real one);
  * - the copy is verbatim, onboarding shows its foot, and the old "private" and encryption lines are nowhere.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,6 +78,37 @@ class OnboardingTest {
     }
 
     private fun AppController.now() = screen.value
+
+    // ---- a lost Keystore key: told once ----
+
+    private class Flag(var on: Boolean) : AppController.Notice {
+        var seen = 0
+        override fun pending() = on
+        override fun seen() { on = false; seen++ }
+    }
+
+    @Test fun aResetHistoryIsToldOnceUntilDismissed() = runTest {
+        val flag = Flag(on = true)
+        val c = AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, MemoryReminders()), phone, Data(), resetNotice = flag)
+        assertFalse(c.historyReset.value)
+        c.start()
+        advanceUntilIdle()
+        assertTrue(c.historyReset.value)
+        c.dismissHistoryReset()
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+        assertEquals(1, flag.seen)
+        c.start() // the next open: not again
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+    }
+
+    @Test fun noResetNoNotice() = runTest {
+        val c = AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, MemoryReminders()), phone, Data(), resetNotice = Flag(on = false))
+        c.start()
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+    }
 
     // ---- Usage Access: the reason first, then the settings page ----
 

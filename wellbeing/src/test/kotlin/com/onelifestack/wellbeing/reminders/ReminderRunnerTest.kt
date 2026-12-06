@@ -54,7 +54,7 @@ class ReminderRunnerTest {
         assertEquals(d, shown)
         assertEquals(1, events("fired").size)
         assertEquals(me, events("fired").single().deviceId)
-        assertEquals(1, queued("reminder_event").size) // this store queues; the app's (NoOutbox) keeps it for Task 3
+        assertEquals(1, queued("reminder_event").size) // this store queues; the app's (NoOutbox) only once the phone has an account device
         assertEquals(1, changes)
         assertEquals(at(11, 0), armed.last())
     }

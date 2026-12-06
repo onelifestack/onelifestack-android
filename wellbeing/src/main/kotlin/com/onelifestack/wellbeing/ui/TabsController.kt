@@ -29,6 +29,12 @@ interface TabsData {
     fun deleteReminder(id: String)
     fun saveSettings(patch: Map<String, JsonValue>)
     fun syncOn(): Boolean
+
+    /** A notice about sync kept for Settings (a phone removed from the account), or null. */
+    fun syncNotice(): String? = null
+
+    /** The phone's account (binding the main app's account service, or this app's own sign-in). Signed in by default. */
+    suspend fun account(): AccountView = AccountView(signedIn = true, holder = false)
     fun newId(): String
     val version: String
 }
@@ -172,12 +178,16 @@ class TabsController(
 
     // ---- Settings ----
 
-    fun goSettings(note: String? = null, syncAsk: Boolean = false) {
-        show(Screen.Settings(note = note, syncAsk = syncAsk))
+    fun goSettings(note: String? = null, syncAsk: Boolean = false, error: String? = null) {
+        show(Screen.Settings(note = note, syncAsk = syncAsk, error = error))
         io({ show(Screen.Settings(error = it)) }) {
             val st = data.snapshot().settings
-            val view = SettingsView(st.timezone, st.timezoneSet, data.phoneZone(), st.quietHours, data.syncOn(), data.version)
-            if (current() is Screen.Settings) show(Screen.Settings(view, note, syncAsk = syncAsk))
+            val acc = data.account()
+            val view = SettingsView(
+                st.timezone, st.timezoneSet, data.phoneZone(), st.quietHours, data.syncOn(), data.version,
+                signedIn = acc.signedIn, holder = acc.holder, syncNote = data.syncNotice(),
+            )
+            if (current() is Screen.Settings) show(Screen.Settings(view, note, error = error, syncAsk = syncAsk))
         }
     }
 

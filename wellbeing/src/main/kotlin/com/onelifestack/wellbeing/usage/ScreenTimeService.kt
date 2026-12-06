@@ -2,6 +2,7 @@ package com.onelifestack.wellbeing.usage
 
 import android.content.Context
 import android.os.Build
+import androidx.core.net.toUri
 import android.os.SystemClock
 import android.util.Log
 import androidx.work.CoroutineWorker
@@ -9,9 +10,22 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.onelifestack.account.AccountClient
+import com.onelifestack.account.AccountState
+import com.onelifestack.account.Discovery
+import com.onelifestack.account.HttpTokenEndpoint
 import com.onelifestack.account.SecretStore
 import com.onelifestack.account.Secrets
+import com.onelifestack.account.SignIn
+import com.onelifestack.account.TokenHolder
+import com.onelifestack.core.net.Bearers
+import com.onelifestack.core.net.Http
+import com.onelifestack.core.net.ServerClock
+import com.onelifestack.wellbeing.BuildConfig
+import com.onelifestack.wellbeing.account.OwnRedirect
+import com.onelifestack.wellbeing.data.HistoryReset
 import com.onelifestack.wellbeing.data.LocalDb
+import com.onelifestack.wellbeing.data.ResetOnLoss
 import com.onelifestack.wellbeing.data.RoomLocalStore
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
@@ -19,31 +33,107 @@ import com.onelifestack.wellbeing.reminders.ReminderAlarm
 import com.onelifestack.wellbeing.reminders.ReminderNotifier
 import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.reminders.phoneInUse
+import com.onelifestack.wellbeing.sync.Everyday
+import com.onelifestack.wellbeing.sync.EverydayApi
+import com.onelifestack.wellbeing.sync.EverydayRunner
+import com.onelifestack.wellbeing.sync.HttpEverydayApi
 import com.onelifestack.wellbeing.sync.LocalDevice
 import com.onelifestack.wellbeing.sync.NoOutbox
+import com.onelifestack.wellbeing.sync.Ping
+import com.onelifestack.wellbeing.sync.Retention
+import com.onelifestack.wellbeing.ui.AccountView
 import com.onelifestack.wellbeing.ui.AppController
+import okhttp3.OkHttpClient
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /**
- * The one screen-time reader and reminder host of this process, shared by the app (on open), the 15-minute job and the
- * reminder receivers, so their reads never overlap ([UsageReader] is single-flight; the store's version check covers
- * anything else). No account and no network in this version: everything stays on this phone.
+ * The one screen-time reader, reminder host and everyday sync of this process, shared by the app (on open), the
+ * 15-minute job, "sync soon" and the reminder receivers, so their reads never overlap ([UsageReader] is single-flight;
+ * the store's version check covers anything else) and their rounds never either ([EverydayRunner]). Nothing leaves the
+ * phone until the person signs in and turns sync on in Settings.
  */
 class ScreenTimeService private constructor(context: Context) : AppController.ScreenTime {
     private val app = context.applicationContext
 
     /**
-     * This app's own Keystore-wrapped store (its own file and Keystore alias): the database key and onboarding's
-     * progress. The account's tokens (Task 3) are kept apart, so signing out never takes the local data with it.
+     * This app's own Keystore-wrapped store (its own file and Keystore alias): the database key, onboarding's progress,
+     * and this app's own sign-in when the main app is absent ([ownTokens]; the account's names only, which a sign-out
+     * removes one by one, so signing out never takes the local data with it). A lost Keystore key clears all of it.
      */
-    val secrets: Secrets = SecretStore(app, SECRETS_FILE, SECRETS_ALIAS)
+    val secrets: Secrets = ResetOnLoss(SecretStore(app, SECRETS_FILE, SECRETS_ALIAS), reset = { historyReset.mark() })
+
+    /** One HTTP client per process: every call ends after 30 s, redirects are never followed. */
+    private val client = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+
+    /** The accounts host's addresses, read once per process. */
+    private val discovery = Discovery(client, BuildConfig.ACCOUNTS_URL)
+
+    /**
+     * This app's own sign-in, used only when the main app (the phone's sign-in holder) is absent: one holder per
+     * process, so a refresh is never sent twice. Built without reading anything (this service is built on the main
+     * thread); its state is read off it ([AccountClient.connect]).
+     */
+    private val ownTokens = TokenHolder(secrets, tokenEndpoint = { HttpTokenEndpoint(client, discovery::endpoints) })
+
+    /** The phone's account: the main app's sign-in when it is installed (bound), else [ownTokens]. */
+    val account = AccountClient(app, ownTokens)
+
+    /**
+     * The account's server, with a fresh token from [account] for every call; after a 401 this app's own sign-in
+     * refreshes once, the main app's is asked again (it refreshes on its side).
+     */
+    private val api: EverydayApi = HttpEverydayApi(
+        Http(
+            BuildConfig.SERVER_URL, client, ServerClock(SystemClock::elapsedRealtime),
+            bearers = object : Bearers {
+                override suspend fun fresh(token: String) = token // just asked of the account for this call
+                override suspend fun renew(failed: String): String? =
+                    if (account.connect() == AccountClient.Source.OwnSignIn) ownTokens.renew(failed)
+                    else account.accessToken()?.takeIf { it != failed }
+            },
+        ),
+    ) { account.accessToken() }
+
+    /** Everyday sync: Settings turns it on or off, the job and "sync soon" run its rounds. */
+    val everyday = EverydayRunner(
+        store = ::store,
+        api = api,
+        deviceName = ::deviceName,
+        ping = { ping() },
+    )
+
+    /**
+     * This phone's presence for a round: in use (screen on and unlocked) since the app in front opened, or idle. A
+     * failed read (the database, the screen state) sends no ping rather than failing the round.
+     */
+    private fun ping(): Ping? = try {
+        val now = System.currentTimeMillis()
+        val db = store()
+        val open = db.tx { db.tracker()?.open(now) }
+        Ping.of(phoneInUse(app), open?.start, now)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "presence not read", e)
+        null
+    }
+
+    /** This app's own browser sign-in (the main app absent), named after this phone in the account's devices. */
+    private fun signIn() = SignIn(secrets, discovery::endpoints, ownTokens, deviceName())
+
+    /** Told once when this phone's history was reset (the Keystore key lost: [ResetOnLoss], [LocalDb]). */
+    val historyReset = HistoryReset(app)
 
     private val source = AndroidUsageSource(app)
     private val info = AppInfo(app)
     @Volatile private var current: UsageReader? = null
 
-    /** The database, looked up on every call; own writes stamp HLCs but queue nothing while there is no account. */
+    /**
+     * The database, looked up on every call; own writes stamp HLCs but queue nothing until the phone has an account
+     * device ([NoOutbox]).
+     */
     fun store(): LocalStore = NoOutbox(RoomLocalStore(LocalDb.get(app, secrets)))
 
     /** This phone's device id before any account (made once, kept in the store). Off the main thread. */
@@ -74,8 +164,20 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     val appInfo: AppInfo get() = info
 
-    /** Sync is off in this version (Task 3 wires it): clock reminders always show here, peers are ignored. */
-    fun syncOn(): Boolean = false
+    /**
+     * The person's sync choice (Settings). With it on, other devices' synced sessions count towards continuous use;
+     * there are no peers' pings yet (the reminder host has no presence routing), so clock reminders still show here.
+     * Off the main thread; unreadable counts as off.
+     */
+    fun syncOn(): Boolean = try {
+        val db = store()
+        db.tx { Everyday.syncChoice(db) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "sync choice not read", e)
+        false
+    }
 
     /** The phone's reminder host over the current database (looked up per call, like the reader). */
     val reminders = ReminderRunner(
@@ -87,14 +189,79 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         canShow = { ReminderNotifier.canShow(app) },
         notify = { ReminderNotifier.show(app, it) },
         arm = { ReminderAlarm.arm(app, it) },
+        changed = { syncSoon(app) }, // a reminder shown or answered: its event goes up soon
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
     )
+
+    // ---- the account ----
+
+    /** Settings' view of the account: binds the main app's account service when it is there, else reads this app's. */
+    suspend fun accountView(): AccountView {
+        val holder = account.connect() == AccountClient.Source.Holder
+        return AccountView(account.state() is AccountState.SignedIn, holder)
+    }
+
+    /**
+     * Settings' Sign in. The main app installed: null (it holds the phone's sign-in, so it opens). Absent: this app's
+     * own request is kept and its redirect switched on ([OwnRedirect]) until the browser comes back.
+     */
+    suspend fun startSignIn(): Any? {
+        if (account.connect() == AccountClient.Source.Holder) return null
+        OwnRedirect.set(app, true)
+        return try {
+            signIn().intent()
+        } catch (e: Exception) {
+            OwnRedirect.set(app, false)
+            throw e
+        }
+    }
+
+    /**
+     * The browser's redirect: true when signed in, false when declined. The redirect goes off again once no request is
+     * kept (a redirect that isn't this phone's leaves the real one waiting).
+     */
+    suspend fun finishSignIn(redirect: String): Boolean {
+        val s = signIn()
+        return try {
+            s.complete(redirect.toUri()) is AccountState.SignedIn
+        } finally {
+            if (!s.pending()) OwnRedirect.set(app, false)
+        }
+    }
+
+    /** No browser opened: the request and the redirect go. */
+    fun cancelSignIn() {
+        signIn().cancel()
+        OwnRedirect.set(app, false)
+    }
+
+    /**
+     * At start: this app's redirect stays on only while its own sign-in is under way and the main app is absent (the
+     * process may have died with it on, or the main app been installed since).
+     */
+    suspend fun tidySignIn() {
+        if (!signIn().pending() || account.connect() == AccountClient.Source.Holder) OwnRedirect.set(app, false)
+    }
+
+    /** One everyday round (the job, "sync soon"), when sync is on; not before onboarding. Failures are logged. */
+    suspend fun syncNow() {
+        if (!Onboarding.finished(secrets)) return
+        try {
+            everyday.round()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) { // the next period tries again
+            Log.w(TAG, "sync round failed", e)
+        }
+    }
 
     /** One read of this phone's use, then its own `device_meta` (pickups, counted until). */
     private suspend fun readNow() {
         reader().read()
         val db = store()
         LocalDevice.meta(db, deviceId(), deviceName(), ZoneId.systemDefault().id, System.currentTimeMillis())
+        // the server's 13-month line, kept here too whether sync is on or not
+        Retention.pruneHere(db, System.currentTimeMillis(), ZoneId.systemDefault())
     }
 
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). Not before onboarding. */
@@ -161,11 +328,28 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
         private const val WORK = "usage-read"
         private const val SOON = "check-soon"
+        private const val SYNC_SOON = "sync-soon"
 
-        /** A local change (a reminder answered or edited, quiet hours): one read and reminder check soon. */
+        /**
+         * A local change (a reminder answered or edited, quiet hours): one read and reminder check soon, no round
+         * ([UsageWorker.CHECK_ONLY]: a later change REPLACEs this job, which would stop a round half-way; "sync soon"
+         * sends the change).
+         */
         fun checkSoon(context: Context) {
-            val req = androidx.work.OneTimeWorkRequestBuilder<UsageWorker>().build()
+            val req = androidx.work.OneTimeWorkRequestBuilder<UsageWorker>()
+                .setInputData(androidx.work.Data.Builder().putBoolean(UsageWorker.CHECK_ONLY, true).build())
+                .build()
             WorkManager.getInstance(context).enqueueUniqueWork(SOON, androidx.work.ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /**
+         * A local change to send: one round soon (nothing when sync is off). Its own unique work, kept if one is
+         * already waiting or running (REPLACE would stop a round half-way, and a reminder shown inside the check job
+         * asks for this too); a change made while a round runs goes up with the next one.
+         */
+        fun syncSoon(context: Context) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(SYNC_SOON, androidx.work.ExistingWorkPolicy.KEEP, req)
         }
 
         /** The 15-minute read (WorkManager's shortest period). Kept if already scheduled; no input data. */
@@ -177,17 +361,33 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 }
 
 /**
- * Reads screen time and checks reminders every 15 minutes; a late run (Doze) catches up from the system's history. No
- * network.
+ * Reads screen time and checks reminders every 15 minutes, then, with sync on, one everyday round; a late run (Doze)
+ * catches up from the system's history. No network constraint (it would need another permission): offline, the round
+ * fails fast and the next period tries again.
  */
 class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
-        ScreenTimeService.get(applicationContext).readAndCheck()
+        val s = ScreenTimeService.get(applicationContext)
+        s.readAndCheck()
+        if (!inputData.getBoolean(CHECK_ONLY, false)) s.syncNow()
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // WorkManager stopped the job: not a failure (the transaction rolls back)
     } catch (e: Exception) { // the next period tries again; never retry-storm
         Log.w("MyDigitalWellBeing", "usage read failed", e)
         Result.success()
+    }
+
+    companion object {
+        /** Input of the one-off check ([ScreenTimeService.checkSoon]): read and check only, no round. */
+        const val CHECK_ONLY = "checkOnly"
+    }
+}
+
+/** "Sync soon" after a local change: one everyday round (nothing when sync is off). */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        ScreenTimeService.get(applicationContext).syncNow() // logs its own failure; the 15-minute job tries again
+        return Result.success()
     }
 }

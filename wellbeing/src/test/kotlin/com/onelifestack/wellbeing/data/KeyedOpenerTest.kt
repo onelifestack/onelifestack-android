@@ -18,6 +18,7 @@ class KeyedOpenerTest {
     private var file: ByteArray? = null // the key the file on disk was made with
     private var deletes = 0
     private var n = 0
+    private var resets = 0
     private val opener = KeyedOpener(
         name = LocalDb.KEY,
         open = { key ->
@@ -29,7 +30,48 @@ class KeyedOpenerTest {
         close = { it.open = false },
         deleteFile = { file = null; deletes++ },
         newKey = { ByteArray(32) { (++n).toByte() } },
+        fileExists = { file != null },
+        reset = { resets++ },
     )
+
+    @Test fun aFirstStartIsNoReset() {
+        opener.get(secrets)
+        opener.get(secrets)
+        assertEquals(0, resets)
+    }
+
+    @Test fun aFileLeftWithoutItsKeyIsAResetOnce() {
+        opener.get(secrets)
+        secrets.clear() // the Keystore key went, and the values it wrapped with it
+        opener.get(secrets)
+        assertEquals(1, resets) // the history on this phone was deleted: the person is told
+        opener.get(secrets)
+        assertEquals(1, resets)
+    }
+
+    @Test fun aKeyStoreThatCantBeReadIsClearedAndIsAReset() {
+        opener.get(secrets)
+        val lost = ResetOnLoss(LostSecrets(secrets), reset = { resets++ })
+        assertNull(lost.get("onboarding_step")) // unreadable: treated as gone, never thrown at the screens
+        assertEquals(1, resets)
+        val fresh = opener.get(lost)
+        assertTrue(fresh.open)
+        assertTrue(resets >= 1)
+        assertArrayEquals(fresh.key, secrets.get(LocalDb.KEY)) // a new key, readable again
+    }
+
+    /** A store whose wrapping key is gone: every read throws until it is cleared. */
+    private class LostSecrets(private val inner: MemorySecrets) : com.onelifestack.account.Secrets by inner {
+        private var lost = true
+        override fun get(name: String): ByteArray? {
+            if (lost) throw com.onelifestack.account.SecretsLost()
+            return inner.get(name)
+        }
+        override fun clear() {
+            inner.clear()
+            lost = false
+        }
+    }
 
     @Test fun theSameKeyKeepsTheSameDatabase() {
         val a = opener.get(secrets)

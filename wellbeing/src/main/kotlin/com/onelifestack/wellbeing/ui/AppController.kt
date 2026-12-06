@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /**
  * What every screen does, as pure Kotlin, so the JVM tests drive it with fakes and virtual time. [AppModel] only
- * builds it with the Android pieces. The main app's controller without the account: onboarding, Home and the tabs.
+ * builds it with the Android pieces: onboarding, Home, the tabs, and Settings' Sign in and sync switch.
  */
 class AppController(
     private val scope: CoroutineScope,
@@ -24,12 +24,62 @@ class AppController(
     /** Null: no tabs (tests of onboarding alone); the app always passes one. */
     tabsData: TabsData? = null,
     /**
-     * Turns everyday sync on, once its privacy copy was shown and confirmed. Null in this version: sync comes with the
-     * account (Task 3), so confirming leaves it off and says so.
+     * Turns everyday sync on, once its privacy copy was shown and confirmed ([com.onelifestack.wellbeing.sync.EverydayRunner.turnOn]:
+     * a failure leaves it off). Null (tests of the copy alone): confirming leaves it off and says so.
      */
     private val turnOnSync: (suspend () -> Unit)? = null,
+    /** Turns everyday sync off (the switch, while on). */
+    private val turnOffSync: (suspend () -> Unit)? = null,
+    /** Signing in from Settings; null: no Sign in (tests of the rest). */
+    private val account: Account? = null,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
+    private val resetNotice: Notice? = null,
 ) {
+    /**
+     * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
+     * opens; without it this app signs in itself in the browser (spec 8).
+     */
+    interface Account {
+        /**
+         * Starts a sign-in: the browser's `Intent` for this app's own sign-in (its redirect switched on meanwhile), or
+         * null when the main app holds the phone's sign-in (it opens instead). Off the main thread.
+         */
+        suspend fun startSignIn(): Any?
+
+        /** The browser's redirect (its URI as text): true when signed in, false when the person declined. Throws otherwise. */
+        suspend fun finishSignIn(redirect: String): Boolean
+
+        /** The browser couldn't open: the sign-in request and this app's redirect go. */
+        suspend fun cancelSignIn()
+    }
+
+    /** A one-time notice kept off the screens' own state (read off the main thread). */
+    interface Notice {
+        fun pending(): Boolean
+        fun seen()
+    }
+
+    private val _historyReset = MutableStateFlow(false)
+
+    /** "Your history on this phone was reset" shows above every screen while true. */
+    val historyReset: StateFlow<Boolean> = _historyReset
+
+    @Volatile private var noticeDismissed = false
+
+    private fun readNotice() {
+        val n = resetNotice ?: return
+        if (noticeDismissed) return
+        _historyReset.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    /** "OK" under the notice: it never shows again (until another reset). */
+    fun dismissHistoryReset() {
+        noticeDismissed = true
+        _historyReset.value = false
+        io { resetNotice?.seen() }
+    }
+
     /** This phone's screen time, as Home needs it. */
     interface ScreenTime {
         /** This app's own Usage Access, asked of the system now (never a stored or another app's grant). */
@@ -42,11 +92,19 @@ class AppController(
         suspend fun checkReminders() = Unit
     }
 
-    /** What the activity opens for the person: system pages, only ever after the screen that explains them. */
-    enum class Launch { USAGE_ACCESS_SETTINGS }
+    /**
+     * What the activity opens for the person: system pages, only ever after the screen that explains them, and the
+     * main app (Sign in there, from Settings).
+     */
+    enum class Launch { USAGE_ACCESS_SETTINGS, MAIN_APP }
 
     private val _launches = MutableSharedFlow<Launch>(extraBufferCapacity = 1)
     val launches: SharedFlow<Launch> = _launches
+
+    private val _browserLaunch = MutableSharedFlow<Any>(extraBufferCapacity = 1)
+
+    /** This app's own sign-in page for the activity to open (an `Intent`; [Account.startSignIn]). */
+    val browserLaunch: SharedFlow<Any> = _browserLaunch
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
     val screen: StateFlow<Screen> = _screen
@@ -87,16 +145,27 @@ class AppController(
     /** Reads where onboarding is (the Keystore: off the main thread), then shows that step or Home. */
     fun start() {
         _screen.value = Screen.Loading
-        io({ _screen.value = Screen.Home(readFailed = true) }) {
+        io({
+            _screen.value = Screen.Home(readFailed = true)
+            started.complete(Unit)
+        }) {
             var s = onboarding.step()
             // back on the Usage Access step after the process died in settings: this app's grant may be there now
             if (s == Onboarding.Step.USAGE && screenTime.hasAccess()) s = onboarding.usageDone()
             if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
+            readNotice() // reading the store above is what finds a lost key
             step = s
             _screen.value = home()
+            started.complete(Unit)
             if (s == Onboarding.Step.DONE) refreshHome()
         }
     }
+
+    /**
+     * The start's first screen is shown: a sign-in redirect that opened the app cold waits for it, so its result
+     * (Settings with "You're signed in") isn't replaced by Home.
+     */
+    private val started = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /** Bumped by every [refreshHome]: only the latest one's answer (or failure) reaches Home. */
     private val homeReads = java.util.concurrent.atomic.AtomicLong()
@@ -117,7 +186,11 @@ class AppController(
             val access = screenTime.hasAccess()
             usageOff = !access
             if (_screen.value is Screen.Home) _screen.value = home()
-            val t = screenTime.refresh()
+            val t = try {
+                screenTime.refresh()
+            } finally {
+                readNotice() // opening the database is what finds a file left without its key
+            }
             if (gen != homeReads.get()) return@io // a newer read is out (or has answered): this one is stale
             readFailed = false
             if (t != null) today = if (access) t else t.takeIf { it.totalSeconds > 0 }?.copy(pickups = null)
@@ -247,12 +320,23 @@ class AppController(
     // ---- Settings → Sync & data ----
 
     /**
-     * The sync switch. Turning it on never turns sync on by itself: it first shows the privacy copy
-     * ([Everyday.PRIVACY]) with a confirm ([syncConfirm]).
+     * The sync switch, signed in only. Turning it on never turns sync on by itself: it first shows the privacy copy
+     * ([Everyday.PRIVACY]) with a confirm ([syncConfirm]). Turning it off while on turns sync off at once.
      */
     fun syncSwitch(on: Boolean) {
         val s = _screen.value as? Screen.Settings ?: return
-        _screen.value = s.copy(syncAsk = on && s.view?.syncOn != true, note = null, error = null)
+        val v = s.view ?: return
+        if (!v.signedIn || s.busy) return
+        if (!on && v.syncOn) {
+            val off = turnOffSync ?: return
+            _screen.value = s.copy(busy = true, note = null, error = null)
+            io({ tabs?.goSettings(error = it) }) {
+                off()
+                tabs?.goSettings()
+            }
+            return
+        }
+        _screen.value = s.copy(syncAsk = on && !v.syncOn, note = null, error = null)
     }
 
     /** "Not now" under the privacy copy: sync stays as it was. */
@@ -261,27 +345,92 @@ class AppController(
         _screen.value = s.copy(syncAsk = false)
     }
 
-    /** Confirmed under the privacy copy, and only there. In this version sync stays off ([turnOnSync] is null). */
+    /**
+     * Confirmed under the privacy copy, and only there. A failed turn-on (no answer, refused, too slow) leaves sync off,
+     * and Settings, read again, says so ([SYNC_FAILED]).
+     */
     fun syncConfirm() {
         val s = _screen.value as? Screen.Settings ?: return
-        if (!s.syncAsk) return // never without the privacy copy shown first
+        if (!s.syncAsk || s.busy) return // never without the privacy copy shown first
         val on = turnOnSync
         if (on == null) {
             _screen.value = s.copy(syncAsk = false, note = SYNC_NOT_YET)
             return
         }
         _screen.value = s.copy(busy = true)
-        io({ _screen.value = s.copy(busy = false, error = it) }) {
+        io({ tabs?.goSettings(error = SYNC_FAILED) }) {
             on()
             tabs?.goSettings()
         }
     }
 
-    /** The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile. */
+    // ---- Settings → Sync & data: Sign in ----
+
+    /**
+     * "Sign in" (signed out only): the main app opens when it holds the phone's sign-in; otherwise this app's own
+     * sign-in page opens in the browser.
+     */
+    fun signIn() {
+        val s = _screen.value as? Screen.Settings ?: return
+        val a = account ?: return
+        if (s.view?.signedIn != false || s.busy || exchanging.get()) return
+        _screen.value = s.copy(busy = true, note = null, error = null)
+        io({ _screen.value = s.copy(busy = false, error = it) }) {
+            val intent = a.startSignIn()
+            if (intent == null) _launches.emit(Launch.MAIN_APP) else _browserLaunch.emit(intent)
+            _screen.value = s.copy(busy = false)
+        }
+    }
+
+    /**
+     * The browser came back to `com.onelifestack.app:/oauth2redirect` (forwarded by this app's redirect activity, also
+     * after the process died meanwhile). The request's `state` check refuses one this phone didn't ask for.
+     */
+    fun browserReturned(redirect: String) {
+        val a = account ?: return
+        // a redirect delivered twice (two taps, two tabs): the first one is handled, the code is good once
+        if (!exchanging.compareAndSet(false, true)) {
+            log("a second sign-in redirect while one is handled: ignored", null)
+            return
+        }
+        (_screen.value as? Screen.Settings)?.let { _screen.value = it.copy(busy = true, note = null, error = null) }
+        io({
+            scope.launch(dispatcher) {
+                started.await()
+                tabs?.goSettings(error = SIGN_IN_FAILED)
+            }
+        }) {
+            try {
+                val signedIn = a.finishSignIn(redirect)
+                started.await() // a cold start's first screen first, then the result over it
+                tabs?.goSettings(note = if (signedIn) SIGNED_IN else SIGN_IN_CANCELLED)
+            } finally {
+                exchanging.set(false)
+            }
+        }
+    }
+
+    /** A redirect is being completed ([browserReturned]): Sign in and the return re-read leave Settings alone. */
+    private val exchanging = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** No browser on this phone to sign in with. */
+    fun browserMissing() {
+        val a = account ?: return
+        io({ tabs?.goSettings(error = NO_BROWSER) }) {
+            a.cancelSignIn()
+            tabs?.goSettings(error = NO_BROWSER)
+        }
+    }
+
+    /**
+     * The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile; Settings
+     * while signed out is read again (the person may have signed in in the main app meanwhile).
+     */
     fun onStart() {
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
+            is Screen.Settings -> if (s.view?.signedIn == false && !s.busy && !exchanging.get()) tabs?.goSettings()
             else -> Unit
         }
     }
@@ -301,6 +450,12 @@ class AppController(
     internal companion object {
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for My Digital Well Being, or skip this for now."
         const val USAGE_ON = "Usage Access is already on for My Digital Well Being. Tap \"I turned it on\" to go on."
+        /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
         const val SYNC_NOT_YET = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this phone."
+        const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
+        const val SIGNED_IN = "You're signed in. You can turn sync on below."
+        const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
+        const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
+        const val NO_BROWSER = "There's no browser on this phone to sign in with."
     }
 }

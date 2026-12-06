@@ -16,8 +16,9 @@ import kotlinx.coroutines.sync.withLock
  * [Engine.dueOnPhone], and for each due slot records `fired` (a `reminder_event`) and shows the notification, then arms
  * the next check at [Engine.nextDue]. [act] records Done, Snooze or Skip from a notification action.
  *
- * Task 2 (the main app's runner, copied): no presence in this version (no account, no network), so there are never
- * peers and nothing is announced; it runs as the main app's "sync off" rule (clock reminders always show here).
+ * The main app's runner, copied, without presence routing: it never reads others' pings and announces nothing (the
+ * sync round sends this phone's ping), so there are never peers and clock reminders always show here. With sync on,
+ * other devices' synced sessions count towards continuous use.
  */
 class ReminderRunner(
     private val store: () -> LocalStore,
@@ -49,7 +50,7 @@ class ReminderRunner(
     suspend fun tick(): List<Due> {
         val me = self() ?: return emptyList()
         val sync = syncOn()
-        val peers = emptyList<PeerPresence>() // no presence without an account (Task 3)
+        val peers = emptyList<PeerPresence>() // no presence routing here (see the class note)
         val shown = mutex.withLock {
             val t = now()
             val input = input(me, t, sync, peers)

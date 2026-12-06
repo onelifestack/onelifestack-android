@@ -71,8 +71,16 @@ sealed interface Screen {
         val busy: Boolean = false,
         val syncAsk: Boolean = false,
     ) : Screen {
-        /** What "Sync & data" says: the privacy copy while it is asked, else on or off. */
-        val syncText: String get() = if (syncAsk || view?.syncOn == true) Everyday.PRIVACY else Everyday.OFF
+        /**
+         * What "Sync & data" says: the privacy copy while it is asked, else on or off. Signed out with sync chosen
+         * (the sign-in ended, e.g. this phone was removed elsewhere): nothing is sent until the person signs in again.
+         */
+        val syncText: String
+            get() = when {
+                view?.signedIn == false -> if (view?.syncOn == true) Everyday.SIGNED_OUT else Everyday.OFF
+                syncAsk || view?.syncOn == true -> Everyday.PRIVACY
+                else -> Everyday.OFF
+            }
     }
 
     /**
@@ -109,9 +117,17 @@ object Everyday {
     const val PRIVACY = "With sync on, your screen time and reminders are kept on our server, so your other devices can show them: which apps you used, when and for how long, on which device, and your reminders. We keep it for 13 months, then delete it. You can delete all of it at any time in Settings, under Sync & data."
     const val OFF = "Sync is off: your screen time and reminders stay on this device, and nothing is sent to our server."
     const val FOOT = "Sync is off until you turn it on. With it on, we keep your screen time and reminders for 13 months."
+
+    /** Signed out with sync chosen (new wording, for the owner's review). */
+    const val SIGNED_OUT = "You're signed out, so nothing is sent to our server. Sign in again to keep syncing."
 }
 
-/** What Settings shows (read off the main thread). */
+/**
+ * What Settings shows (read off the main thread). [signedIn]: the phone's account (the main app's sign-in, or this
+ * app's own); signed out, "Sync & data" offers Sign in instead of the switch. [holder]: the main app holds the phone's
+ * sign-in, so signing in happens there. [syncNote]: a notice kept for Settings
+ * ([com.onelifestack.wellbeing.sync.EverydayRunner.REMOVED]).
+ */
 data class SettingsView(
     val timezone: String,
     val timezoneSet: Boolean,
@@ -119,7 +135,13 @@ data class SettingsView(
     val quiet: QuietHours,
     val syncOn: Boolean,
     val version: String,
+    val signedIn: Boolean = true,
+    val holder: Boolean = false,
+    val syncNote: String? = null,
 )
+
+/** The phone's account as Settings needs it: signed in or not, and whether the main app holds the sign-in. */
+data class AccountView(val signedIn: Boolean, val holder: Boolean)
 
 /** Durations as Home writes them. */
 object TimeText {

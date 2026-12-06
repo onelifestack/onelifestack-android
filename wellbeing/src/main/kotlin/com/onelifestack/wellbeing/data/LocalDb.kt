@@ -30,8 +30,8 @@ import java.security.SecureRandom
 
 // The main app's local store for these tables (Task 2: copied, schema unchanged). Tables and columns follow the web's
 // store (st_*) and RECORDS.md field names; usage is integer seconds. `hlc` is the stamp of the change that wrote the
-// row (sync/Records.kt); null only for a row no change wrote yet. `st_outbox` stays for Task 3: nothing is queued
-// while there is no account device ([com.onelifestack.wellbeing.sync.NoOutbox]).
+// row (sync/Records.kt); null only for a row no change wrote yet. `st_outbox`: nothing is queued while there is no
+// account device ([com.onelifestack.wellbeing.sync.NoOutbox]); the history is queued when there is one.
 
 @Entity(tableName = "st_session", primaryKeys = ["id"])
 data class SessionEntity(
@@ -153,6 +153,37 @@ interface UsageDao {
     fun hoursBetween(from: Long, to: Long): List<UsageHourEntity>
     @Query("select * from st_reminder_event where at >= :from order by at, id") fun eventsFrom(from: Long): List<EventEntity>
     @Query("select * from st_session order by start, id") fun allSessions(): List<SessionEntity>
+
+    // everyday sync: re-key, wipe, retention, delete everything
+    @Query("select * from st_usage_hour where device_id = :d order by hour_start, app_id") fun hoursOf(d: String): List<UsageHourEntity>
+    @Query("select * from st_session where device_id = :d order by start, id") fun sessionsOf(d: String): List<SessionEntity>
+    @Query("select * from st_reminder_event where device_id = :d order by at, id") fun eventsOf(d: String): List<EventEntity>
+    @Query("delete from st_usage_hour where device_id = :d and app_id = :a and hour_start = :h") fun deleteHour(d: String, a: String, h: Long)
+    @Query("delete from st_session where id = :id") fun deleteSession(id: String)
+    @Query("delete from st_device where device_id = :id") fun deleteDevice(id: String)
+    @Query("delete from st_reminder_event where id = :id") fun deleteEvent(id: String)
+    @Query("delete from st_reminder where id = :id") fun deleteReminder(id: String)
+    @Query("delete from st_settings where id = :id") fun deleteSettings(id: String)
+    @Query("delete from st_kv where `key` = :key") fun deleteKv(key: String)
+    @Query("update st_outbox set change = :change where seq = :seq") fun replaceOutbox(seq: Long, change: String)
+    @Query("delete from st_outbox where seq = :seq") fun deleteOutbox(seq: Long)
+    @Query("delete from st_usage_hour where hlc is null or hlc <= :h") fun dropHoursStampedUpTo(h: String)
+    @Query("delete from st_session where hlc is null or hlc <= :h") fun dropSessionsStampedUpTo(h: String)
+    @Query("delete from st_app where hlc is null or hlc <= :h") fun dropAppsStampedUpTo(h: String)
+    @Query("delete from st_device where hlc <= :h") fun dropDevicesStampedUpTo(h: String)
+    @Query("delete from st_reminder_event where at <= :at") fun dropEventsUpTo(at: Long)
+    @Query("delete from st_usage_hour where hour_start < :before") fun dropHoursBefore(before: Long)
+    @Query("delete from st_session where start < :before") fun dropSessionsStartedBefore(before: Long)
+    @Query("delete from st_reminder_event where at < :before") fun dropEventsBefore(before: Long)
+    @Query("delete from st_usage_hour") fun clearHours()
+    @Query("delete from st_session") fun clearSessions()
+    @Query("delete from st_app") fun clearApps()
+    @Query("delete from st_device") fun clearDevices()
+    @Query("delete from st_pickups") fun clearPickups()
+    @Query("delete from st_reminder") fun clearReminders()
+    @Query("delete from st_settings") fun clearSettings()
+    @Query("delete from st_reminder_event") fun clearEvents()
+    @Query("delete from st_outbox") fun clearOutbox()
 }
 
 @Database(
@@ -183,6 +214,8 @@ abstract class LocalDb : RoomDatabase() {
                 close = { it.close() },
                 deleteFile = { app.deleteDatabase(FILE) },
                 newKey = { ByteArray(32).also { SecureRandom().nextBytes(it) } },
+                fileExists = { app.getDatabasePath(FILE).exists() },
+                reset = { HistoryReset(app).mark() },
             ).also { opener = it }
         }
 
@@ -254,6 +287,38 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
         dao.hoursBetween(from, to).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
     override fun eventsFrom(from: Long) = dao.eventsFrom(from).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
     override fun allSessions() = dao.allSessions().map { it.toRec() }
+
+    override fun hoursOf(deviceId: String) = dao.hoursOf(deviceId).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun sessionsOf(deviceId: String) = dao.sessionsOf(deviceId).map { it.toRec() }
+    override fun eventsOf(deviceId: String) = dao.eventsOf(deviceId).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
+    override fun deleteHour(deviceId: String, appId: String, hourStart: Long) = dao.deleteHour(deviceId, appId, hourStart)
+    override fun deleteSession(id: String) = dao.deleteSession(id)
+    override fun deleteDevice(deviceId: String) = dao.deleteDevice(deviceId)
+    override fun deleteEvent(id: String) = dao.deleteEvent(id)
+    override fun deleteFields(table: FieldTable, id: String) = when (table) {
+        FieldTable.REMINDER -> dao.deleteReminder(id)
+        FieldTable.SETTINGS -> dao.deleteSettings(id)
+    }
+    override fun deleteKv(key: String) = dao.deleteKv(key)
+    override fun replaceOutbox(seq: Long, c: Change) = dao.replaceOutbox(seq, RowJson.change(c))
+    override fun deleteOutbox(seq: Long) = dao.deleteOutbox(seq)
+    override fun dropStampedUpTo(hlc: String) {
+        dao.dropHoursStampedUpTo(hlc)
+        dao.dropSessionsStampedUpTo(hlc)
+        dao.dropAppsStampedUpTo(hlc)
+        dao.dropDevicesStampedUpTo(hlc)
+    }
+    override fun dropEventsUpTo(at: Long) = dao.dropEventsUpTo(at)
+    override fun dropOlderThan(before: Long) {
+        dao.dropHoursBefore(before)
+        dao.dropSessionsStartedBefore(before)
+        dao.dropEventsBefore(before)
+    }
+    override fun clearPickups() = dao.clearPickups()
+    override fun clearEveryday() {
+        dao.clearHours(); dao.clearSessions(); dao.clearApps(); dao.clearDevices(); dao.clearPickups()
+        dao.clearReminders(); dao.clearSettings(); dao.clearEvents(); dao.clearOutbox()
+    }
 
     private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
     private fun SessionEntity.toRec() = SessionRec(id, deviceId, appId, start, end, hlc)

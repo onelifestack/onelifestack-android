@@ -1,0 +1,256 @@
+package com.onelifestack.wellbeing.sync
+
+import com.onelifestack.core.net.ApiError
+import com.onelifestack.wellbeing.usage.MemoryLocalStore
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * The app's side of everyday sync (FakeEverydayServer): turning it on (register, the server's switch, a first push, in
+ * that order; any failure leaves it off), the job's round, a phone removed from the account (registered again, its
+ * rows re-keyed, sync off and Settings told), presence in each round, and a server that never answers.
+ */
+class EverydayRunnerTest {
+    private val utc = ZoneId.of("UTC")
+    private val now = Instant.parse("2026-12-05T10:00:00Z").toEpochMilli()
+    private val hour = Instant.parse("2026-12-05T09:00:00Z").toEpochMilli()
+    private val server = FakeEverydayServer { now }
+    private val db = MemoryLocalStore()
+    private val store = NoOutbox(db)
+    private val api = server.client("phone")
+    private var ping: Ping? = null
+    private var pingFails = false
+
+    private fun runner() = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, ping = {
+        check(!pingFails) { "tracker unreadable" }
+        ping
+    })
+
+    /** Some screen time kept before any account (queued only once the phone has a device). */
+    private fun history() {
+        LocalDevice.id(store)
+        store.tx { Own.hour(store, LocalDevice.id(store), "com.a", hour, 600, now) }
+    }
+
+    private suspend fun failsWith(status: Int, block: suspend () -> Unit): ApiError {
+        try {
+            block()
+        } catch (e: ApiError) {
+            assertEquals(status, e.status)
+            return e
+        }
+        fail("expected ApiError $status")
+        throw AssertionError()
+    }
+
+    private fun before(log: List<String>, a: String, b: String) {
+        val i = log.indexOf(a)
+        val j = log.indexOf(b)
+        assertTrue("$a in $log", i >= 0)
+        assertTrue("$b in $log", j >= 0)
+        assertTrue("$a before $b in $log", i < j)
+    }
+
+    // ---- turning sync on ----
+
+    @Test fun turningSyncOnRegistersThenSwitchesTheServerOnThenPushes() = runTest {
+        history()
+        runner().turnOn()
+
+        val log = server.callLog
+        before(log, "register", "setSync:on")
+        before(log, "setSync:on", "push")
+        assertEquals(1, log.count { it == "register" })
+        assertTrue(Everyday.syncChoice(db))
+        val id = db.kv(Everyday.DEVICE)!!
+        assertTrue(server.dev(id).sync)
+        assertTrue("the history reached the server", server.log.any { it.change.t == "usage_hour" && it.deviceId == id })
+        assertTrue(db.outboxRows.isEmpty())
+    }
+
+    @Test fun aFailedFirstPushLeavesSyncOff() = runTest {
+        history()
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        failsWith(0) { runner().turnOn() }
+        assertFalse("the choice goes back to off", Everyday.syncChoice(db))
+        assertTrue("nothing lost: the history stays queued", db.outboxRows.isNotEmpty())
+        val id = db.kv(Everyday.DEVICE)!!
+        assertFalse("the server's switch matches the phone's choice", server.dev(id).sync)
+        assertEquals("setSync:off", server.callLog.last())
+    }
+
+    @Test fun aServerThatCantBeSwitchedBackOffStillLeavesThePhoneOff() = runTest {
+        history()
+        server.beforePush = {
+            server.hang = true // the push and everything after it never answer
+            throw ApiError(0, ApiError.NETWORK, "no answer")
+        }
+        val start = currentTime
+        failsWith(0) { runner().turnOn() }
+        assertFalse(Everyday.syncChoice(db))
+        assertEquals("the switch-off is bounded too", Everyday.TIMEOUT_MS, currentTime - start)
+        server.hang = false
+    }
+
+    @Test fun aHungSwitchEndsTurningOn() = runTest {
+        history()
+        server.hangOnly = "setSync:on" // registered, then the switch never answers
+        val start = currentTime
+        val e = failsWith(0) { runner().turnOn() }
+        assertEquals(Everyday.TIMEOUT, e.code)
+        assertEquals(Everyday.TIMEOUT_MS, currentTime - start)
+        assertFalse(Everyday.syncChoice(db))
+        assertFalse("no push after a switch that never answered", server.callLog.contains("push"))
+    }
+
+    @Test fun aHungSwitchEndsTurningOff() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        server.hangOnly = "setSync:off"
+        val start = currentTime
+        r.turnOff() // the server's switch never answers: off here anyway, no error
+        assertEquals(Everyday.TIMEOUT_MS, currentTime - start)
+        assertFalse(Everyday.syncChoice(db))
+    }
+
+    @Test fun aFailedRegisterLeavesSyncOff() = runTest {
+        server.beforeRegister = { throw ApiError(503, "error", "down") }
+        failsWith(503) { runner().turnOn() }
+        assertFalse(Everyday.syncChoice(db))
+        assertNull(db.kv(Everyday.DEVICE))
+        assertFalse("never switched on without a device", server.callLog.contains("setSync:on"))
+    }
+
+    @Test fun turningSyncOffStopsRoundsAndSwitchesTheServerOff() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        r.turnOff()
+        assertFalse(Everyday.syncChoice(db))
+        assertFalse(server.dev(id).sync)
+        val calls = server.calls
+        assertEquals(RoundResult(paused = true), r.round())
+        assertEquals("sync off: not even a call", calls, server.calls)
+    }
+
+    // ---- the job's round ----
+
+    @Test fun noRoundBeforeThePhoneHasADevice() = runTest {
+        db.setKv(Everyday.SYNC, "on") // chosen, but turning on hasn't registered yet
+        assertNull(runner().round())
+        assertEquals(0, server.calls)
+        assertNull("not a removal", Everyday.notice(db))
+    }
+
+    @Test fun eachRoundTellsThePhonesPresence() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        ping = Ping(usageUntil = now - 1_000, inUseSince = now - 600_000)
+        r.round()
+        val p = server.presence.getValue(id)
+        assertEquals(now - 1_000, p.usageUntil)
+        assertEquals(now - 600_000, p.inUseSince)
+    }
+
+    @Test fun anUnreadablePresenceNeverFailsTheRound() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        store.tx { Own.hour(store, db.kv(Everyday.DEVICE)!!, "com.b", hour, 60, now) }
+        pingFails = true
+        val res = r.round()!!
+        assertEquals(1, res.pushed)
+        assertFalse(server.callLog.contains("putPresence"))
+    }
+
+    @Test fun aPausedPresenceIsNotAnError() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        ping = Ping(now, now)
+        server.afterList = { server.dev(id).sync = false } // switched off elsewhere after the list
+        val res = r.round()!!
+        assertTrue("409 sync_paused on the ping: paused, not thrown", res.paused)
+    }
+
+    @Test fun presenceIsClampedToWhatTheServerTakes() {
+        val min = Instant.parse("2000-01-01T00:00:00Z").toEpochMilli()
+        val year = 366 * 86_400_000L
+        assertEquals(Ping(now, now - 5), Ping.of(inUse = true, openStart = now - 5, now = now))
+        assertEquals("idle: both null", Ping(null, null), Ping.of(inUse = false, openStart = now - 5, now = now))
+        assertEquals("in use with nothing open counts from now", Ping(now, now), Ping.of(true, null, now))
+        assertEquals(Ping(now, null), Ping.of(true, min - 1, now))
+        assertEquals(Ping(now, null), Ping.of(true, now + year + 1, now))
+        assertEquals(Ping(null, null), Ping.of(true, null, min - 1))
+    }
+
+    // ---- removed from the account ----
+
+    @Test fun aPhoneRemovedFromTheAccountRegistersAgainWithSyncOffAndIsTold() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val old = db.kv(Everyday.DEVICE)!!
+        store.tx { Own.hour(store, old, "com.b", hour, 60, now) } // queued, not yet sent
+        server.afterList = { server.unlink(old) } // removed between the list and the push: 404 on the push
+        val before = server.registerCalls
+
+        val res = r.round()!!
+
+        assertTrue(res.unlinked)
+        assertEquals("registered again", before + 1, server.registerCalls)
+        val new = db.kv(Everyday.DEVICE)!!
+        assertNotEquals(old, new)
+        assertTrue("the outbox is re-keyed to the new id", db.outboxRows.values.any { it.id.startsWith("$new|") })
+        assertTrue("nothing left under the old id", db.outboxRows.values.none { it.id.contains(old) })
+        assertTrue("rows re-keyed", db.hours.values.all { it.deviceId == new })
+        assertFalse("sync is off until the person turns it on again", Everyday.syncChoice(db))
+        assertEquals(EverydayRunner.REMOVED, Everyday.notice(db))
+
+        r.turnOn() // turned on again: the notice goes
+        assertNull(Everyday.notice(db))
+        assertTrue(Everyday.syncChoice(db))
+        assertTrue(server.dev(new).sync)
+    }
+
+    // ---- a server that never answers ----
+
+    @Test fun aHungServerEndsTheRoundAndDeleteEverythingStillRuns() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        server.hang = true
+        val start = currentTime
+        val e = failsWith(0) { r.round() }
+        assertEquals(Everyday.TIMEOUT, e.code)
+        assertEquals("bounded by the round's limit", Everyday.TIMEOUT_MS, currentTime - start)
+        server.hang = false
+        // the lock was let go: delete everything goes through
+        val wiped = Everyday.deleteEverything(db, api)
+        assertTrue(Everyday.SERVER_HLC.matches(wiped))
+    }
+
+    @Test fun aHungServerEndsTurningOnWithSyncOff() = runTest {
+        history()
+        server.hang = true
+        val e = failsWith(0) { runner().turnOn() }
+        assertEquals(Everyday.TIMEOUT, e.code)
+        assertFalse(Everyday.syncChoice(db))
+        server.hang = false
+        Everyday.deleteEverything(db, api) // nothing is left holding the lock
+    }
+}
