@@ -89,15 +89,20 @@ class OnboardingTest {
         assertTrue(skipped.rows.isEmpty())
     }
 
-    /** Issue #20 review 4: a joined phone (no starters, no sync step) also ends on this phone's zone, as a guess. */
-    @Test fun aJoinedPhoneAlsoEndsOnThisPhonesZone() {
+    /**
+     * Issue #20 review 4: a joined phone never guesses the zone, at the end of onboarding or later. Guesses all carry
+     * the made-up stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins: a joiner's
+     * guess could replace the zone the account's own phone guessed, on every device. It gets the account's by sync.
+     */
+    @Test fun aJoinedPhoneNeverGuessesTheZone() {
         val r = MemoryReminders()
         val o = Onboarding(MemorySecrets(), 34, r, zone = { "Asia/Kolkata" })
         o.begin(Onboarding.Path.PAIRED)
         o.named("Tablet")
         o.usageDone()
         assertEquals(Step.DONE, o.notificationsDone())
-        assertEquals("Asia/Kolkata", r.zone)
+        o.zoneIfDone() // every start and reminder check
+        assertNull(r.zone)
     }
 
     /** Issue #20 review 3: the zone guess failing never keeps onboarding from ending (start and the job retry it). */
@@ -123,7 +128,7 @@ class OnboardingTest {
         val s = MemorySecrets()
         val o = Onboarding(s, 34, r, zone = { "Asia/Kolkata" })
         o.zoneIfDone() // never onboarded here
-        o.begin(Onboarding.Path.PAIRED)
+        o.begin(Onboarding.Path.ACCOUNT)
         o.zoneIfDone()
         assertNull(r.zone)
         s.putAll(mapOf(Onboarding.STEP to Step.DONE.name.encodeToByteArray()))

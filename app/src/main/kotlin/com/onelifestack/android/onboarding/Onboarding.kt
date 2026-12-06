@@ -130,10 +130,10 @@ class Onboarding(
 
     private fun go(from: Step, extra: Map<String, ByteArray> = emptyMap()): Step {
         val next = after(from)
-        // onboarding ends however it ends (starters saved or skipped, either path): reminders follow this phone's zone
-        // unless one is set (issue #20: skipped, it stayed "UTC" and reminders fired on UTC hours). Only a guess: a
-        // failure never keeps onboarding from ending, since every start and reminder check retry it ([zoneIfDone]).
-        if (next == Step.DONE) runCatching { zone()?.let(reminders::zoneIfUnset) }
+        // a new account's onboarding ends however it ends (starters saved or skipped): reminders follow this phone's
+        // zone unless one is set (issue #20: skipped, it stayed "UTC" and reminders fired on UTC hours). Only a guess:
+        // a failure never keeps onboarding from ending, since every start and reminder check retry it ([zoneIfDone]).
+        if (next == Step.DONE) runCatching { guessZone() }
         secrets.putAll(extra + (STEP to next.name.encodeToByteArray()))
         return next
     }
@@ -152,13 +152,22 @@ class Onboarding(
     fun nameSent() = secrets.remove(NAME_PENDING)
 
     /**
-     * Once onboarding is over, reminders follow this phone's zone unless one is stored (a guess with the lowest stamp,
-     * so a zone the account already has wins when sync brings it). Called at every start and before every reminder
-     * check: a phone that ended onboarding before issue #20's fix never runs [go] again, and the device id the guess is
-     * stamped with may only arrive after onboarding ends (registration finishes later). Idempotent.
+     * Once a new account's onboarding is over, reminders follow this phone's zone unless one is stored (a guess with
+     * the lowest stamp, so a real zone the account has wins when sync brings it). Called at every start and before
+     * every reminder check: a phone that ended onboarding before issue #20's fix never runs [go] again, and the device
+     * id the guess is stamped with may only arrive after onboarding ends (registration finishes later). Idempotent.
      */
     fun zoneIfDone() {
-        if (step() == Step.DONE) zone()?.let(reminders::zoneIfUnset)
+        if (step() == Step.DONE) guessZone()
+    }
+
+    /**
+     * Only on a new account made here: a joined phone gets the account's zone by sync. Every guess carries the made-up
+     * stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins, and a joiner's guess
+     * could replace the zone the account's own phone guessed (on every device).
+     */
+    private fun guessZone() {
+        if (path() == Path.ACCOUNT) zone()?.let(reminders::zoneIfUnset)
     }
 
     /** Usage Access answered (turned on, or skipped). */

@@ -9,8 +9,10 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   the update is fixed too. The write calls `changed` (`checkSoon`), which re-arms what was armed in the new zone.
 - **Main app:** had the same bug (`startersChosen` wrote the zone only when starters were saved). #17 does not turn
   the main app's reminders off (its `app/` changes are pairing only, as of origin/feat/issue-15 a8b665f9), so it is
-  fixed here: onboarding writes the guess whenever it ends, either path; `beginOnboarding` (every start) and the job
-  repeat it once DONE. That also covers a phone whose device id (`Secrets.DEVICE_ID`, needed to stamp the guess)
+  fixed here: a new account's onboarding writes the guess whenever it ends; `beginOnboarding` (every start) and the
+  job (through `Onboarding.zoneIfDone`) repeat it once DONE. A joined (PAIRED) phone never guesses: every guess has
+  the stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins, and a joiner's guess
+  could replace the zone the account's own phone guessed on every device. Joined phones never guessed before either. That also covers a phone whose device id (`Secrets.DEVICE_ID`, needed to stamp the guess)
   arrives after onboarding ends, which `zoneIfUnset` otherwise skips silently.
 - **`self()` null (item 3):** in wellbeing it can't be (`ScreenTimeService.deviceId` makes the id on first use); a
   comment says so and `withoutADeviceIdNoZoneIsGuessed` pins the skip. In the main app it can, and start/job retry.
@@ -18,11 +20,12 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - **Tests (failed first, then passed):** `ExistingInstallZoneTest` (start: `upcoming()` moves 13:30Z → 08:00Z;
   armed reminders re-armed after the first zone write, once; the job's check alone; nothing before DONE; a stored
   zone kept; a failed write still opens Home / still ends onboarding; no device id); main app `OnboardingTest`
-  (skip → sync → DONE sets the zone; PAIRED; `zoneIfDone`; failed guess) and `OnboardingFlowTest` (skip everything;
+  (skip → sync → DONE sets the zone; PAIRED never guesses; `zoneIfDone`; failed guess) and `OnboardingFlowTest` (skip everything;
   an existing install at the next start). The worker wiring itself is Android code, not JVM-tested.
 - **Review** (android-reviewer on origin/develop..49624b65): 1 job never repairs (accepted, fixed); 2 main app zone
   waits for a cold start when the device id comes late (accepted, fixed by the job); 3 a failing guess blocks the last
-  step (accepted, fixed); 4 PAIRED untested (accepted, test added). None open.
+  step (accepted, fixed); 4 PAIRED untested (accepted: checked the merge, a joiner's guess can beat the creator's,
+  so PAIRED no longer guesses; test added).
 - **#17:** merges without conflicts (`git merge-tree`); wellbeing `AppController` changes only its DONE branch in `start()`
   (one call, wrapped and logged); `ScreenTimeService` uses a qualified name so no import line collides.
 - **Run:** `:app` and `:wellbeing` `testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run (refused to the

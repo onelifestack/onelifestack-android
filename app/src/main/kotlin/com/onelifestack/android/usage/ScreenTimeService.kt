@@ -182,10 +182,10 @@ class ScreenTimeService private constructor(
     suspend fun remindersNow(read: Boolean): List<Due> {
         if (secrets.get(Secrets.ROOT) == null || !Onboarding.finished(secrets)) return emptyList()
         // the job, not only an app open: an install from before #20, or one whose device id came after onboarding,
-        // gets this phone's zone, so this check already arms in it (a guess; nothing once a zone is stored)
+        // gets this phone's zone, so this check already arms in it (a guess, new accounts only; nothing once stored)
         runCatching {
-            SyncedReminders(::store, { secrets.getString(Secrets.DEVICE_ID) }, System::currentTimeMillis)
-                .zoneIfUnset(ZoneId.systemDefault().id)
+            val synced = SyncedReminders(::store, { secrets.getString(Secrets.DEVICE_ID) }, System::currentTimeMillis)
+            Onboarding(secrets, Build.VERSION.SDK_INT, synced, zone = { ZoneId.systemDefault().id }).zoneIfDone()
         }.onFailure { Log.w(TAG, "zone not set", it) }
         if (read) {
             try {
