@@ -1,6 +1,62 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Wellbeing: marketing website, not published (feat/issue-21 from develop 3efa9aa6, 2026-12-06)
+- **What:** `wellbeing/site/` (`build.py`, `src/site.css`, `src/site.js`, `src/icon.svg`, `legal/PRIVACY.md`,
+  `README.md`) and `scripts/publish-wellbeing-site.sh`, built like My Battery's site (same shell, tiny markdown,
+  checks, contrast test) in the app's Classic palette. Pages: home, `/privacy/`, `/support/` (with `#delete`), 404.
+  No terms, press or credits pages (not asked for). `DOMAIN` in `build.py` is the one address value.
+- **Why there:** the repo holds two apps, so the source sits with the app (`wellbeing/site/`) and the script is named
+  for it (`publish-wellbeing-site.sh`), leaving `publish-site` free for the main app.
+- **Sources for the privacy page:** the wellbeing code on develop (manifest, `EverydaySync`, `HttpEverydayApi`,
+  `Retention`, `Own`, `AccountSettings`, `Nav.Everyday` copy, Settings screen) and the web repo's security and sync
+  docs (the "Everyday data" section and the sync rules on store links and on unlinking), read without writing
+  anything from that repo into this one. Key facts: sync data is readable by the server (not end-to-end encrypted;
+  the page says so); HTTPS only; the phone's database is SQLCipher with a Keystore-wrapped key, no Android backup;
+  13 months for usage hours, sessions and reminder events (settings, reminders, app and device records don't age);
+  presence only in server memory, 10 minutes. The page makes no claim about encryption at rest on the server: the
+  owner can add one once the deployment provides it.
+- **Claims written "as it will be" (not true of develop's Android app yet), as the issue allows:**
+  1. "Delete all screen-time data" under **Settings > Sync & data** on the phone (privacy `#delete`, support `#delete`;
+     the home page's "Delete everything, any time" and the FAQ lean on it too): `Everyday.deleteEverything` exists,
+     no screen calls it yet (rest of #19). The web app has it today.
+  2. A phone removed from the account from another device erases its own copy (rest of #19). On develop it does the
+     opposite on purpose: it keeps its rows and registers again under a new id (`Everyday.ensureDevice`).
+  3. The same two on the Windows app (onelifestack-desktop, not readable from here).
+  4. Sign-in and sync at all in a **release** build: `SERVER_URL` and `ACCOUNTS_URL` are empty in release until the
+     owner names the production servers, so a released phone can't sign in or sync yet.
+  5. The web app at `/app/` (`WEB_APP`), linked from the hero, the surfaces and the footer: GitHub Pages alone can't
+     serve it (README step 5). Set `WEB_APP = ""` before publishing if it isn't there; the links become "coming soon".
+  For the owner (policy, not code): account deletion by email, "not made for children under 13", "we use it only to
+  run My Digital Well Being", and whether `hello@onelifestack.com` is the address to show.
+- **Review** (android-reviewer on the first version of this diff, before the squash, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | High: "a reminder shows on the device you are using, and only once" (home, privacy); the phone has no presence routing and its ping never says which reminder fired | accepted | both lines rewritten: other devices' time counts towards screen-use reminders (backed by `ReminderRunner`) |
+  | Medium: "Each reminder has Done, Snooze 10 min and Skip"; Done only when a reminder counts it | accepted | reworded |
+  | Low: three starters named, the app has four (walk on, eyes off) | accepted | four, with which are on |
+  | Low: "nothing is sent while sync is off"; sign-in and the switch talk to the server (phone model name) | accepted | "no screen time or reminders"; the sign-in paragraph says what is sent |
+  | Low: delete "clears every device"; a device with sync off keeps its copy | accepted | said |
+  | Low: "stays until 13 months old" contradicts the retention list | accepted | reworded |
+  | Low: "cannot see your other installed packages"; WAKE_LOCK missing; change notice "in the app" | accepted | dropped, added, "on this page" |
+  | Medium: STATUS named the private repo's commit, paths and a server weakness | accepted | this section reworded |
+  | Medium: touch targets (footer, crumbs, brand, nav width) under 44 px | accepted | min-height/min-width 44 px |
+  | Low: `role="text"` invalid ARIA | accepted | plain `span.btn.soon` |
+  | Low: CSS read without an encoding; CRLF in CNAME/robots/manifest on Windows; transparent Apple touch icon; fixed 18 px body | accepted | fixed |
+  | Low: the hero's notification card may cover "Sample data" at 360 px | accepted, unverified | more room below the card on narrow screens; needs a render |
+  | Medium: `/app/` 404s on Pages | owner | the issue asks for the `/app/` placeholder; listed above (5) |
+  | Low: `DAY` in the sitemap and © makes every day's build differ | rejected | same as My Battery's and Pocketful's builds |
+  | Low: publish script `pull ‖ true`, no clean-tree check, `python3` on Git Bash | rejected | same as the sibling scripts; the owner runs it at launch |
+  | Re-review of the fixes | not run | — |
+- **Not run (refused to this session, nothing worked around):** `python wellbeing/site/build.py` and
+  `python -m py_compile` (both need approval), so **the site has never been built**: no link, alt, anchor or contrast
+  check has run, and there are no page screenshots for the PR. `adb` (refused), so **no app screenshots**: the gallery
+  appears once PNGs are put in `wellbeing/site/shots/` (README). Copying the Inter font from My Battery was refused, so
+  the site uses system fonts. `loop gate` not tried (refused in every earlier session; no app code changed). The
+  publish script was never run, no `-site` repo, Pages or DNS was touched, nothing pushed.
+- **To check by the owner (or a session allowed to run Python):** `python3 wellbeing/site/build.py` must print
+  `site built: 4 pages; 0 screenshots`; then preview at 360 px, light and dark, and capture the pages for the PR.
+
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
   Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it
