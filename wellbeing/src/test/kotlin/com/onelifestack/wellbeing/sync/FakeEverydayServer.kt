@@ -7,6 +7,7 @@ import com.onelifestack.core.contract.JsonObject
 import com.onelifestack.core.contract.JsonString
 import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.core.net.ApiError
+import kotlinx.coroutines.awaitCancellation
 import java.util.UUID
 
 /**
@@ -27,6 +28,18 @@ class FakeEverydayServer(var clock: () -> Long) {
 
     /** Every api call, of every client. */
     var calls = 0
+
+    /** Every api call by name, in order (`setSync` with its value: "setSync:on"), so a test can check the sequence. */
+    val callLog = mutableListOf<String>()
+
+    /** True: every call hangs until it is cancelled (a server that never answers). */
+    var hang = false
+
+    private suspend fun enter(name: String) {
+        calls++
+        callLog += name
+        if (hang) awaitCancellation()
+    }
 
     /** Sizes of the batches the server took, in order. */
     val batches = mutableListOf<Int>()
@@ -76,14 +89,14 @@ class FakeEverydayServer(var clock: () -> Long) {
 
     fun client(session: String): EverydayApi = object : EverydayApi {
         override suspend fun devices(): List<DeviceView> {
-            calls++
+            enter("devices")
             val out = devs.filter { !it.unlinked }.map { view(it, session) }
             afterList?.let { afterList = null; it() }
             return out
         }
 
         override suspend fun register(name: String): DeviceView {
-            calls++
+            enter("register")
             registerCalls++
             beforeRegister?.let { beforeRegister = null; it() }
             if (devs.any { it.session == session && !it.unlinked }) throw ApiError(409, "already_registered", "one device per sign-in")
@@ -93,14 +106,14 @@ class FakeEverydayServer(var clock: () -> Long) {
         }
 
         override suspend fun setSync(id: String, on: Boolean): DeviceView {
-            calls++
+            enter(if (on) "setSync:on" else "setSync:off")
             val d = live(id) ?: throw ApiError(404, "not_found", "no such device")
             d.sync = on
             return view(d, session)
         }
 
         override suspend fun push(deviceId: String, changes: List<Change>): PushResult {
-            calls++
+            enter("push")
             pushCalls++
             beforePush?.invoke(pushCalls)
             val d = live(deviceId) ?: throw ApiError(404, "not_found", "no such device")
@@ -125,13 +138,13 @@ class FakeEverydayServer(var clock: () -> Long) {
         }
 
         override suspend fun pull(after: Long): EverydayPage {
-            calls++
+            enter("pull")
             val rest = log.filter { it.seq > after }
             return EverydayPage(rest.take(pageSize), rest.size > pageSize, wipedAt)
         }
 
         override suspend fun deleteAll(): String {
-            calls++
+            enter("deleteAll")
             log.clear()
             seen.clear()
             var w = "${clock().toString().padStart(13, '0')}-0000-server"
@@ -141,14 +154,14 @@ class FakeEverydayServer(var clock: () -> Long) {
         }
 
         override suspend fun putPresence(deviceId: String, usageUntil: Long?, inUseSince: Long?, fired: String?) {
-            calls++
+            enter("putPresence")
             val d = live(deviceId) ?: throw ApiError(404, "not_found", "no such device")
             if (!d.sync) throw ApiError(409, "sync_paused", "sync is off")
             presence[deviceId] = PresenceView(deviceId, usageUntil, inUseSince, fired, clock())
         }
 
         override suspend fun presence(): List<PresenceView> {
-            calls++
+            enter("presence")
             return presence.values.toList()
         }
     }

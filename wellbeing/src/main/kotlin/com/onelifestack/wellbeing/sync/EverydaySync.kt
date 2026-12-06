@@ -14,6 +14,7 @@ import com.onelifestack.core.sync.RecordMerge
 import com.onelifestack.wellbeing.usage.LocalStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.ZoneId
 
 /**
@@ -32,6 +33,31 @@ data class RoundResult(
 )
 
 /**
+ * This phone's plain presence ping (`PUT /api/everyday/presence`, the web's `toPlainPresence`): in use, [usageUntil]
+ * is its last input (now) and [inUseSince] when the app in front opened; idle, both null.
+ */
+data class Ping(val usageUntil: Long?, val inUseSince: Long?) {
+    companion object {
+        /** 2000-01-01, the earliest time the server takes. */
+        const val MIN_MS = 946_684_800_000L
+
+        /** The latest time the server takes: a year (366 days) past its clock. */
+        const val AHEAD_MS = 366 * 24 * 60 * 60 * 1000L
+
+        /**
+         * The ping from the screen state ([inUse]) and the tracker's open session ([openStart]) at [now]; a time the
+         * server would refuse (before 2000, more than [AHEAD_MS] ahead) is sent as null rather than failing the ping.
+         */
+        fun of(inUse: Boolean, openStart: Long?, now: Long): Ping {
+            if (!inUse) return Ping(null, null)
+            fun ok(t: Long?) = t?.takeIf { it in MIN_MS..(now + AHEAD_MS) }
+            val until = ok(now)
+            return Ping(until, ok(openStart ?: now)?.takeIf { until != null })
+        }
+    }
+}
+
+/**
  * Everyday sync of My Digital Well Being (plan p2a; the web's `wellbeing/sync.ts`, rule for rule). One round:
  *   choice   the person's sync choice (kv `everyday.sync`) off: nothing at all, not even a call
  *   list     the account's devices: this one missing = unlinked; its sync off = paused (no pull, no push)
@@ -40,12 +66,15 @@ data class RoundResult(
  *   prune    rows past the server's 13-month line ([Retention])
  *   push     the outbox in batches the server takes ([batches]); each batch leaves the outbox only once the server
  *            answered it, so a round killed half-way sends the rest next time and never a batch twice
+ *   presence this phone's ping ([ping]: in use or idle), so the account's other devices route reminders (#13); a
+ *            failed ping never fails the round (it is only fresh for 10 minutes anyway)
  * A 404 on a push = unlinked; a 409 `sync_paused` anywhere = paused, the outbox kept. Anything else is thrown.
  *   clock    moves up to the stamps received (at most a day ahead: one bad clock can't drag ours for good) and to the
  *            account's wipe point however far ahead it is: the server skips any change stamped below it
  *   wipe     a wipe point newer than the last one seen (kv `everyday.wipedAt`) deletes every local everyday row and
  *            unsent change stamped at or before it ([forgetBefore]), once per wipe point
- * One round at a time, and never while the device is being set up or everything deleted ([Everyday.lock]).
+ * One round at a time, and never while the device is being set up or everything deleted ([Everyday.lock]). A round
+ * ends after [timeoutMs] whatever the server does ([Everyday.TIMEOUT]), so a hung call never holds the lock for good.
  */
 class EverydaySync(
     private val db: LocalStore,
@@ -53,8 +82,11 @@ class EverydaySync(
     private val deviceId: String,
     private val now: () -> Long = System::currentTimeMillis,
     private val phoneZone: () -> ZoneId = ZoneId::systemDefault,
+    /** This phone's presence for the round's ping; null: no ping. */
+    private val ping: (suspend () -> Ping?)? = null,
+    private val timeoutMs: Long = Everyday.TIMEOUT_MS,
 ) {
-    suspend fun round(): RoundResult = Everyday.lock.withLock { run() }
+    suspend fun round(): RoundResult = Everyday.lock.withLock { Everyday.bounded(timeoutMs) { run() } }
 
     private suspend fun run(): RoundResult {
         var res = RoundResult()
@@ -92,6 +124,16 @@ class EverydaySync(
                         res = res.copy(pushed = res.pushed + r.accepted, skipped = res.skipped + r.skipped)
                     }
                     db.tx { db.dropOutbox(g.upTo) }
+                }
+            }
+
+            // ---- presence ----
+            ping?.invoke()?.let { p ->
+                try {
+                    api.putPresence(deviceId, p.usageUntil, p.inUseSince)
+                } catch (e: ApiError) {
+                    if (Everyday.isSyncPaused(e)) throw e // paused below
+                    // anything else: the next round pings again; the data above is already sent
                 }
             }
         } catch (e: ApiError) {
@@ -250,10 +292,32 @@ object Everyday {
     const val FORMER_IDS = "everyday.formerIds"
     val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
+    /** What Settings says once, until sync is turned on again (kv; the job finds it while the app is closed). */
+    const val NOTICE = "everyday.notice"
+
     /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
     val lock = Mutex()
 
+    /**
+     * How long a round or a device set-up may hold [lock]: OkHttp ends each call after 30 s, this ends the whole of
+     * it, so "delete everything" or the next round never waits on a hung server.
+     */
+    const val TIMEOUT_MS = 120_000L
+
+    /** The [ApiError] code (status 0: no answer) of a round or set-up cut at [TIMEOUT_MS]. */
+    const val TIMEOUT = "timeout"
+
+    /**
+     * [block], ended after [ms] as an [ApiError] (not a cancellation, which every caller passes on as "stopped", so
+     * Settings would stay busy and the job would count it as cancelled).
+     */
+    internal suspend fun <T : Any> bounded(ms: Long, block: suspend () -> T): T =
+        withTimeoutOrNull(ms) { block() } ?: throw ApiError(0, TIMEOUT, "OneLifeStack didn't answer in time. Try again.")
+
     fun syncChoice(db: LocalStore): Boolean = db.kv(SYNC) == "on"
+
+    /** The notice for Settings ([NOTICE]), or null. */
+    fun notice(db: LocalStore): String? = db.tx { db.kv(NOTICE) }
 
     internal fun isSyncPaused(e: ApiError) = e.status == 409 && e.code == "sync_paused"
 
@@ -269,7 +333,7 @@ object Everyday {
      * means one appeared meanwhile, so the list is read again. If the stored id is missing from the list (unlinked
      * elsewhere), the choice is set to off before anything else. A device id not yet stored gets the switch set to the
      * choice, then, in one transaction: [ReKey] from the old id (local UUID or previous server id) and [backfill].
-     * Network failures are thrown.
+     * Network failures are thrown; the whole of it ends after [timeoutMs] ([TIMEOUT]).
      */
     suspend fun ensureDevice(
         db: LocalStore,
@@ -277,7 +341,10 @@ object Everyday {
         name: String,
         now: () -> Long = System::currentTimeMillis,
         phoneZone: ZoneId = ZoneId.systemDefault(),
-    ): String = lock.withLock {
+        timeoutMs: Long = TIMEOUT_MS,
+    ): String = lock.withLock { bounded(timeoutMs) { setUp(db, api, name, now, phoneZone) } }
+
+    private suspend fun setUp(db: LocalStore, api: EverydayApi, name: String, now: () -> Long, phoneZone: ZoneId): String {
         val (stored, chosen) = db.tx { db.kv(DEVICE) to syncChoice(db) }
         var want = chosen
         val listed = api.devices()
@@ -319,7 +386,7 @@ object Everyday {
                 }
             }
         }
-        device.id
+        return device.id
     }
 
     /** The server ids this phone had before ([FORMER_IDS]). */
