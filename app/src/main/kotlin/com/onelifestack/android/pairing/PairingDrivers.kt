@@ -17,10 +17,17 @@ class PairingFailed(val reason: String) : Exception("pairing_failed: $reason") {
             "already_claimed" -> "That code was already used. Start again with a new code."
             "rate_limited" -> "Too many tries. Wait a few minutes, then start again."
             "claimer_gone" -> "The other device was signed out. Start again from a signed-in device."
+            "pkce_claimer" -> PKCE_CLAIMER
             "not_found" -> "That pairing no longer exists. Start again with a new code."
             "network" -> "Can't reach OneLifeStack. Check your connection and start again."
             else -> "Pairing stopped for your safety. Start again with a new code."
         }
+
+    companion object {
+        /** 403 `pkce_claimer`: a phone signed in through the browser may not approve a pairing by code (server rule). */
+        const val PKCE_CLAIMER = "This phone signed in through the browser, so it can't approve a new device by code. " +
+            "On the new device, sign in to your account in its browser instead."
+    }
 }
 
 /** `ols-pair:1:<id>:<code>:<newPub b64url>` (docs/API.md "Pairing"; web `parseQr`). */
@@ -272,7 +279,13 @@ class ClaimerDriver(
 
     suspend fun start(code: String): Compare {
         try {
-            val c = api.pairClaim(token, code, machine.commit)
+            val c = try {
+                api.pairClaim(token, code, machine.commit)
+            } catch (e: ApiError) {
+                // the server's own refusals of this claimer, in plain words; the rest as before
+                if (e.code == "pkce_claimer" || e.code == "claimer_gone") throw PairingFailed(e.code)
+                throw e
+            }
             if (expectedId != null && c.id != expectedId) throw PairingFailed("pairing_mismatch")
             id = c.id
             machine.onClaimed(raw32(c.newPub, "key")!!)

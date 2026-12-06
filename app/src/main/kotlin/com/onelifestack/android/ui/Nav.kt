@@ -233,6 +233,8 @@ object Nav {
         e.code == "account_locked" -> "Too many wrong passwords. Wait 15 minutes and try again."
         e.code == "expired" -> "That code has expired. Ask for a new one."
         e.code == "already_claimed" -> "That code was already used. Ask for a new one."
+        e.code == "pkce_claimer" -> com.onelifestack.android.pairing.PairingFailed.PKCE_CLAIMER
+        e.code == "claimer_gone" -> com.onelifestack.android.pairing.PairingFailed("claimer_gone").plain
         e.status == 404 && onCodeScreen -> "No device is showing that code."
         e.code == "no_device" -> "Finish setting up this phone before adding another device."
         e.code == "invite_required" -> "This server needs an invite to sign up."
