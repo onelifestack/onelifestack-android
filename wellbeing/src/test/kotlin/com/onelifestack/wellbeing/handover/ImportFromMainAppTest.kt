@@ -1,0 +1,137 @@
+package com.onelifestack.wellbeing.handover
+
+import com.onelifestack.core.contract.JsonBool
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.handover.Handover
+import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.wellbeing.onboarding.Starters
+import com.onelifestack.wellbeing.sync.Everyday
+import com.onelifestack.wellbeing.sync.NoOutbox
+import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.wellbeing.sync.SyncedReminders
+import com.onelifestack.wellbeing.usage.MemoryLocalStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.ZoneOffset
+
+/** Task 4: the main app's screen time and reminders come over once, under this phone's own id, and nothing twice. */
+class ImportFromMainAppTest {
+    private val t = 1_764_583_200_000L // 2026-12-01 10:00Z
+    private val me = "local-uuid"
+    private val raw = MemoryLocalStore()
+    private val db = NoOutbox(raw)
+    private val main = FakeMainApp()
+
+    private val import = ImportFromMainApp(store = { db }, main = main, self = { me }, now = { t }, zone = { ZoneOffset.UTC })
+
+    private fun stamp(n: Int) = "1764583200000-${n.toString().padStart(4, '0')}-main-phone"
+
+    private fun mainHas() {
+        main.rows[Handover.Kind.HOURS] = listOf(
+            Handover.Hour("com.a", t - 3_600_000, 1200), Handover.Hour("com.a", t, 300), Handover.Hour("com.b", t, 60),
+        )
+        main.rows[Handover.Kind.SESSIONS] = listOf(Handover.Session("com.a", t - 3_000_000, t - 1_800_000))
+        main.rows[Handover.Kind.APPS] = listOf(Handover.App("com.a", "App A", "Social", madeUp = true), Handover.App("com.b", "App B", "Work", madeUp = false))
+        main.rows[Handover.Kind.PICKUPS] = listOf(Handover.Pickups("2026-12-01", 42))
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        val fields = SyncedReminders.fieldsOf(water).mapValues { (k, v) -> Field(if (k == "from") JsonString("07:00") else v, stamp(1)) } +
+            ("deleted" to Field(JsonBool(false), stamp(1)))
+        main.rows[Handover.Kind.REMINDERS] = listOf(
+            Handover.Fields(water.id, fields),
+            Handover.Fields("gone", mapOf("title" to Field(JsonString("Old"), stamp(2)), "deleted" to Field(JsonBool(true), stamp(2)))),
+        )
+        main.rows[Handover.Kind.SETTINGS] = listOf(Handover.Fields("settings", mapOf("timezone" to Field(JsonString("Asia/Kolkata"), stamp(3)))))
+        main.rows[Handover.Kind.EVENTS] = listOf(Handover.Event(water.id, "2026-12-01@10:00", "fired", t))
+    }
+
+    @Test fun importsOnceAndMarksDone() {
+        mainHas()
+        val r = import.run()
+        assertTrue(r is ImportFromMainApp.Result.Imported)
+        // this phone's own id everywhere: one phone, not two devices
+        assertEquals(setOf("$me|com.a|${t - 3_600_000}", "$me|com.a|$t", "$me|com.b|$t"), raw.hours.keys)
+        assertEquals(1200, raw.hour(me, "com.a", t - 3_600_000)!!.seconds)
+        assertEquals(listOf("$me|com.a|${t - 3_000_000}"), raw.sessions.keys.toList())
+        assertTrue(raw.hours.values.all { it.hlc!!.endsWith("-$me") })
+        assertEquals("Social", raw.app("com.a")!!.category)
+        assertTrue("a made-up name stays made up", raw.app("com.a")!!.hlc!!.startsWith("0000000000000-"))
+        assertEquals(42, raw.pickupRows["2026-12-01"])
+        val water = SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!
+        assertEquals("07:00", water.from)
+        assertTrue(raw.reminders["starter-water"]!!.values.all { it.h.endsWith("-$me") })
+        assertNull("a reminder deleted there isn't brought back", raw.reminders["gone"])
+        assertEquals(JsonString("Asia/Kolkata"), raw.settings[Own.SETTINGS_ID]!!["timezone"]!!.v)
+        assertEquals(listOf("starter-water|2026-12-01@10:00|$me|fired|$t"), raw.events.keys.toList())
+        assertTrue(raw.kvs.containsKey(ImportFromMainApp.DONE))
+        assertEquals(1, main.told)
+        assertTrue("no account device: nothing queued", raw.outboxRows.isEmpty())
+    }
+
+    @Test fun theImportIsIdempotent() {
+        mainHas()
+        raw.setKv(Everyday.DEVICE, me) // a phone already on the account: imported rows go up with the next round
+        import.run()
+        val rows = listOf(raw.hours.toMap(), raw.sessions.toMap(), raw.apps.toMap(), raw.reminders.toMap(), raw.settings.toMap(), raw.events.toMap(), raw.pickupRows.toMap())
+        val queued = raw.outboxRows.size
+        assertTrue("queued once", queued > 0)
+        // run again as if the mark were lost (a crash between the write and the mark can't happen: one transaction)
+        raw.kvs.remove(ImportFromMainApp.DONE)
+        raw.kvs.remove(ImportFromMainApp.TOLD)
+        import.run()
+        assertEquals(rows, listOf(raw.hours.toMap(), raw.sessions.toMap(), raw.apps.toMap(), raw.reminders.toMap(), raw.settings.toMap(), raw.events.toMap(), raw.pickupRows.toMap()))
+        assertEquals("nothing queued twice", queued, raw.outboxRows.size)
+        // and with the mark: nothing is read at all
+        val reads = main.pageReads
+        assertEquals(ImportFromMainApp.Result.AlreadyDone, import.run())
+        assertEquals(reads, main.pageReads)
+    }
+
+    @Test fun timeAlreadyCountedHereIsNeverCountedTwice() {
+        mainHas()
+        db.tx {
+            Own.hour(db, me, "com.a", t, 900, t) // this app counted more of that hour already
+            Own.session(db, SessionRec("$me|com.a|${t - 3_000_000}", me, "com.a", t - 3_000_000, t - 1_800_000, null), t)
+        }
+        import.run()
+        assertEquals(900, raw.hour(me, "com.a", t)!!.seconds)
+        assertEquals(1, raw.sessions.size)
+    }
+
+    @Test fun noMainAppNothingToImport() {
+        main.installed = false
+        assertEquals(ImportFromMainApp.Result.NoMainApp, import.run())
+        assertTrue(raw.hours.isEmpty() && raw.reminders.isEmpty() && raw.kvs.isEmpty() && raw.outboxRows.isEmpty())
+        assertEquals(0, main.told)
+    }
+
+    @Test fun mainAppRemindersSwitchedOffAfterImport() {
+        mainHas()
+        assertTrue(main.state()!!.remindersOn)
+        import.run()
+        assertEquals(1, main.told)
+        assertTrue("the main app stops its reminders once told", !main.state()!!.remindersOn)
+    }
+
+    @Test fun aFailedAckIsRetriedWithoutImportingAgain() {
+        mainHas()
+        main.ackFails = true
+        import.run()
+        assertTrue(raw.kvs.containsKey(ImportFromMainApp.DONE))
+        assertNull(raw.kvs[ImportFromMainApp.TOLD])
+        val reads = main.pageReads
+        main.ackFails = false
+        assertEquals(ImportFromMainApp.Result.Told, import.run())
+        assertEquals("no second import", reads, main.pageReads)
+        assertEquals(1, main.told)
+    }
+
+    @Test fun historyOlderThanThirteenMonthsStaysBehind() {
+        val old = t - 400L * 86_400_000
+        main.rows[Handover.Kind.HOURS] = listOf(Handover.Hour("com.a", old, 60), Handover.Hour("com.a", t, 60))
+        import.run()
+        assertEquals(setOf("$me|com.a|$t"), raw.hours.keys)
+    }
+}

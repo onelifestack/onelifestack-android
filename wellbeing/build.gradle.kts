@@ -70,6 +70,7 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint { warningsAsErrors = false; abortOnError = true; disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable") }
 }
 
@@ -105,6 +106,8 @@ dependencies {
     testImplementation(libs.coroutines.test)
     // The JVM org.json: android.jar's copy is a stub in unit tests.
     testImplementation(libs.org.json)
+    // Robolectric (owner's yes, 2026-12-06): the handover client against a provider, the package manager and resolver
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)

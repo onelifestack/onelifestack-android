@@ -39,6 +39,12 @@ class ReminderRunner(
     /** A local change to send: plan a sync round. */
     private val changed: () -> Unit = {},
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /**
+     * The reminders the main app still shows on this phone (before the handover, or an older main app:
+     * [com.onelifestack.wellbeing.handover.MainAppReminders]): left to it, so a slot is shown once on this phone. Asked
+     * once per check, before the lock (it may wait on the main app's process).
+     */
+    private val leftToMainApp: suspend () -> (String) -> Boolean = { { _ -> false } },
 ) {
     private val mutex = Mutex()
 
@@ -51,9 +57,10 @@ class ReminderRunner(
         val me = self() ?: return emptyList()
         val sync = syncOn()
         val peers = emptyList<PeerPresence>() // no presence routing here (see the class note)
+        val mainShows = leftToMainApp()
         val shown = mutex.withLock {
             val t = now()
-            val input = input(me, t, sync, peers)
+            val input = input(me, t, sync, peers, mainShows)
             val due = if (canShow()) Engine.dueOnPhone(input) else emptyList()
             val shown = ArrayList<Pair<Due, Long>>()
             for (d in due) {
@@ -72,7 +79,7 @@ class ReminderRunner(
                 runCatching { notify(d) }.onFailure { log("reminder: not shown", it) }
                 shown += d to t
             }
-            armNext(me, t, sync, peers)
+            armNext(me, t, sync, peers, mainShows)
             shown
         }
         if (shown.isNotEmpty()) changed()
@@ -124,9 +131,9 @@ class ReminderRunner(
 
     data class Snapshot(val reminders: List<Reminder>, val events: List<com.onelifestack.core.sync.EventRec>, val settings: AccountSettings)
 
-    private fun armNext(me: String, t: Long, sync: Boolean, peers: List<PeerPresence>) {
+    private fun armNext(me: String, t: Long, sync: Boolean, peers: List<PeerPresence>, mainShows: (String) -> Boolean = { false }) {
         val next = try {
-            Engine.nextDue(input(me, t, sync, peers))?.second
+            Engine.nextDue(input(me, t, sync, peers, mainShows))?.second
         } catch (e: Exception) {
             log("reminder: next not worked out", e)
             null
@@ -137,7 +144,8 @@ class ReminderRunner(
 
     private fun reminders(db: LocalStore): List<Reminder> = db.allFields(FieldTable.REMINDER).mapNotNull { (id, f) -> SyncedReminders.read(id, f) }
 
-    private fun input(me: String, t: Long, sync: Boolean, peers: List<PeerPresence>): EngineInput {
+    /** [mainShows]: reminders left to the main app are out of this check (neither shown nor armed for). */
+    private fun input(me: String, t: Long, sync: Boolean, peers: List<PeerPresence>, mainShows: (String) -> Boolean = { false }): EngineInput {
         val db = store()
         return db.tx {
             val settings = AccountSettings.read(db)
@@ -153,7 +161,7 @@ class ReminderRunner(
                 syncOn = sync,
                 peers = peers,
                 sessions = sessions.filter { it.deviceId != me },
-                reminders = reminders(db),
+                reminders = reminders(db).filterNot { mainShows(it.id) },
                 events = db.eventsFrom(t - EVENTS_MS),
                 quietHours = settings.quietHours,
                 selfSpans = own + listOfNotNull(open),

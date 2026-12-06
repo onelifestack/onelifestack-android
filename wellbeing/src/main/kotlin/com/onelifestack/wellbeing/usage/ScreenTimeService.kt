@@ -27,6 +27,14 @@ import com.onelifestack.wellbeing.data.HistoryReset
 import com.onelifestack.wellbeing.data.LocalDb
 import com.onelifestack.wellbeing.data.ResetOnLoss
 import com.onelifestack.wellbeing.data.RoomLocalStore
+import com.onelifestack.wellbeing.handover.AndroidMainApp
+import com.onelifestack.wellbeing.handover.ImportFromMainApp
+import com.onelifestack.wellbeing.handover.MainApp
+import com.onelifestack.wellbeing.handover.MainAppReminders
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
 import com.onelifestack.wellbeing.reminders.ReminderAlarm
@@ -191,7 +199,52 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         arm = { ReminderAlarm.arm(app, it) },
         changed = { syncSoon(app) }, // a reminder shown or answered: its event goes up soon
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        leftToMainApp = ::leftToMainApp,
     )
+
+    // ---- the handover from the main app (p2b Task 4) ----
+
+    /** The main app (com.onelifestack.app), through its handover provider. */
+    private val mainApp: MainApp = AndroidMainApp(app)
+
+    /** Was the main app told the import is done? Then its reminders are off: nothing to ask it any more. */
+    private fun mainAppTold(): Boolean = try {
+        val db = store()
+        db.tx { db.kv(ImportFromMainApp.TOLD) != null }
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * The reminders the main app still shows here, asked once per check with a short limit (it may have to start). No
+     * answer in time counts as "it shows them all" (one notification, never two); the next check asks again.
+     */
+    private suspend fun leftToMainApp(): (String) -> Boolean {
+        if (mainAppTold()) return { _ -> false }
+        val lookup = withTimeoutOrNull(MAIN_APP_MS) { withContext(Dispatchers.IO) { runInterruptible { mainApp.lookup() } } }
+        return MainAppReminders.leftTo(lookup ?: MainApp.Lookup.Unknown)
+    }
+
+    /**
+     * Brings the main app's screen time and reminders over once ([ImportFromMainApp]), after onboarding; then the main
+     * app is told and stops its own. Safe to call on every start and from the job: done once, told once.
+     */
+    suspend fun importFromMainApp(): ImportFromMainApp.Result? {
+        if (!Onboarding.finished(secrets)) return null
+        val r = withContext(Dispatchers.IO) {
+            synchronized(importing) {
+                ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis) { Retention.zone(store()) }.run()
+            }
+        }
+        if (r is ImportFromMainApp.Result.Imported) {
+            Log.i(TAG, "imported ${r.rows} rows from the main app (told: ${r.told})")
+            checkSoon(app) // the imported reminders: re-armed here
+            syncSoon(app) // and sent, when sync is on
+        }
+        return r
+    }
+
+    private val importing = Any()
 
     // ---- the account ----
 
@@ -292,12 +345,25 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     /** Reads what's new, then today. */
     override suspend fun refresh(): Today {
+        importQuietly()
         readNow()
         return reader().today()
     }
 
+    /** [importFromMainApp], its failure only logged (tried again on the next start or job). */
+    private suspend fun importQuietly() {
+        try {
+            importFromMainApp()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "import from the main app failed", e)
+        }
+    }
+
     /** One read and one reminder check, for the job. */
     suspend fun readAndCheck() {
+        importQuietly()
         try {
             readNow()
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -313,6 +379,9 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     companion object {
         private const val TAG = "MyDigitalWellBeing"
+
+        /** How long a reminder check waits for the main app's answer. */
+        private const val MAIN_APP_MS = 3_000L
 
         /** This app's secrets store: its prefs file and Keystore alias (data_extraction_rules.xml names the file). */
         const val SECRETS_FILE = "wellbeing_db"

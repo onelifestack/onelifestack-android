@@ -1,0 +1,204 @@
+package com.onelifestack.wellbeing.handover
+
+import com.onelifestack.core.contract.Hlc
+import com.onelifestack.core.contract.JsonBool
+import com.onelifestack.core.handover.Handover
+import com.onelifestack.core.sync.AppRec
+import com.onelifestack.core.sync.RecordMerge
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.wellbeing.sync.Retention
+import com.onelifestack.wellbeing.usage.LocalStore
+import java.time.ZoneId
+
+/** The main app (com.onelifestack.app) as this app reaches it: its handover provider ([Handover]). */
+interface MainApp {
+    sealed interface Lookup {
+        /** Not on this phone (or not signed with the OneLifeStack key: not ours). */
+        data object Absent : Lookup
+
+        /** On this phone but nothing could be asked: a build from before the handover, or it didn't answer. */
+        data object Unknown : Lookup
+
+        data class Answered(val state: Handover.State) : Lookup
+    }
+
+    fun lookup(): Lookup
+    fun page(kind: Handover.Kind, after: String?): Handover.Page
+
+    /** Tells the main app the import is stored: it stops its reminders and hides screen time. */
+    fun imported()
+}
+
+/**
+ * p2b Task 4: the main app's screen-time history and reminders come over once (on this app's start), filed under this
+ * phone's own device id, then the main app is told ([MainApp.imported]). Two marks in this app's store: [DONE] (written
+ * in the same transaction as the rows, so a kill leaves all or nothing) and [TOLD] (the main app knows); an import
+ * done but not told is told on the next start without reading anything again.
+ *
+ * Every write goes through [Own], so it is stamped by this phone and queued when the phone is on an account (the
+ * store's NoOutbox keeps it otherwise, and the first join queues the history). Nothing is written twice, so a run again
+ * changes nothing and queues nothing:
+ *   hours      kept when this app already counted at least as much of that hour (both apps read the same system log)
+ *   sessions   by id `<thisDevice>|<appId>|<start>`, kept when one already ends as late or later
+ *   app names  only for apps not known here, or known only by a guess while the main app's was picked by the person
+ *   pickups    the larger count of the day
+ *   reminders  the main app's values win (field by field, as an edit: only changed fields are stamped); deleted ones stay
+ *              out. Its custom reminders keep their ids, so they are the same reminders
+ *   settings   the same, for the time zone, quiet hours and display name
+ *   events     this phone's own `reminder_event`s, so a slot the main app already showed stays closed here
+ * Rows older than the 13-month line ([Retention]) stay behind. Other devices' rows stay too: they come through sync.
+ */
+class ImportFromMainApp(
+    private val store: () -> LocalStore,
+    private val main: MainApp,
+    private val self: () -> String,
+    private val now: () -> Long,
+    private val zone: () -> ZoneId,
+) {
+    sealed interface Result {
+        /** No main app here: nothing read, nothing written. */
+        data object NoMainApp : Result
+
+        /** The main app can't be asked (too old, or no answer): nothing written; tried again on the next start. */
+        data object NotYet : Result
+
+        data object AlreadyDone : Result
+
+        /** Imported earlier; the main app was told only now. */
+        data object Told : Result
+
+        data class Imported(val rows: Int, val told: Boolean) : Result
+    }
+
+    fun run(): Result {
+        val db = store()
+        val (done, told) = db.tx { (db.kv(DONE) != null) to (db.kv(TOLD) != null) }
+        if (done && told) return Result.AlreadyDone
+        when (main.lookup()) {
+            MainApp.Lookup.Absent -> return Result.NoMainApp
+            MainApp.Lookup.Unknown -> return Result.NotYet
+            is MainApp.Lookup.Answered -> Unit
+        }
+        if (done) return if (tell(db)) Result.Told else Result.NotYet
+        // read everything first (cross-process, may take a moment), then write it in one transaction
+        val read = Handover.Kind.entries.associateWith(::readAll)
+        val me = self()
+        val t = now()
+        val n = db.tx {
+            val written = write(db, me, t, read)
+            db.setKv(DONE, t.toString())
+            written
+        }
+        return Result.Imported(n, tell(db))
+    }
+
+    private fun tell(db: LocalStore): Boolean = try {
+        main.imported()
+        db.tx { db.setKv(TOLD, now().toString()) }
+        true
+    } catch (e: Exception) { // told on the next start
+        false
+    }
+
+    private fun readAll(kind: Handover.Kind): List<Handover.Row> {
+        val out = ArrayList<Handover.Row>()
+        var after: String? = null
+        do {
+            val p = main.page(kind, after)
+            out += p.rows
+            check(p.next == null || p.next != after) { "the main app's pages don't move on" }
+            after = p.next
+        } while (after != null)
+        return out
+    }
+
+    private fun write(db: LocalStore, me: String, t: Long, read: Map<Handover.Kind, List<Handover.Row>>): Int {
+        val before = Retention.cutoff(t, zone())
+        var n = 0
+        fun rows(k: Handover.Kind) = read[k].orEmpty()
+        for (h in rows(Handover.Kind.HOURS).filterIsInstance<Handover.Hour>()) {
+            if (h.hourStart < before) continue
+            val cur = db.hour(me, h.appId, h.hourStart)
+            if (cur != null && cur.seconds >= h.seconds) continue
+            Own.hour(db, me, h.appId, h.hourStart, h.seconds, t)
+            n++
+        }
+        for (s in rows(Handover.Kind.SESSIONS).filterIsInstance<Handover.Session>()) {
+            if (s.start < before) continue
+            val id = "$me|${s.appId}|${s.start}"
+            val cur = db.session(id)
+            if (cur != null && cur.end >= s.end) continue
+            Own.session(db, SessionRec(id, me, s.appId, s.start, s.end, null), t)
+            n++
+        }
+        for (a in rows(Handover.Kind.APPS).filterIsInstance<Handover.App>()) {
+            val cur = db.app(a.appId)
+            val curMadeUp = cur?.hlc?.startsWith(MADE_UP) != false
+            if (cur != null && (a.madeUp || !curMadeUp)) continue
+            val r = AppRec(a.appId, a.name, a.category, if (a.madeUp) Own.madeUpHlc(me) else Own.nextHlc(db, me, t))
+            db.putApp(r)
+            db.queue(Own.appChange(r, r.hlc!!))
+            n++
+        }
+        for (p in rows(Handover.Kind.PICKUPS).filterIsInstance<Handover.Pickups>()) {
+            if ((db.pickups(p.day) ?: -1) >= p.count) continue
+            db.putPickups(p.day, p.count)
+            n++
+        }
+        for (r in rows(Handover.Kind.REMINDERS).filterIsInstance<Handover.Fields>()) {
+            if ((r.fields["deleted"]?.v as? JsonBool)?.value == true) continue
+            val values = r.fields.filterKeys { it in RecordMerge.REMINDER_FIELDS }.mapValues { it.value.v }
+            if (db.fields(com.onelifestack.core.sync.FieldTable.REMINDER, r.id)?.let { cur -> values.all { (k, v) -> cur[k]?.v == v } } == true) continue
+            Own.reminder(db, me, r.id, values, t)
+            n++
+        }
+        for (s in rows(Handover.Kind.SETTINGS).filterIsInstance<Handover.Fields>()) {
+            if (s.id != Own.SETTINGS_ID) continue
+            // a stamp the main app made up (its zone guess) stays a guess here: it never beats a real value
+            val (guesses, real) = s.fields.filterKeys { it in RecordMerge.SETTINGS_FIELDS }.entries.partition { it.value.h.startsWith(MADE_UP) || it.value.h.isEmpty() }
+            val cur = db.fields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID).orEmpty()
+            val changed = real.filter { (k, f) -> cur[k]?.v != f.v && (cur[k] == null || cur[k]!!.h.startsWith(MADE_UP) || cur[k]!!.h.isEmpty() || Hlc.compare(f.h, cur[k]!!.h) > 0) }
+            if (changed.isNotEmpty()) {
+                Own.settings(db, me, changed.associate { it.key to it.value.v }, t)
+                n++
+            }
+            val guessed = guesses.filter { (k, _) -> k !in cur }
+            if (guessed.isNotEmpty()) {
+                Own.settings(db, me, guessed.associate { it.key to it.value.v }, t, madeUp = true)
+                n++
+            }
+        }
+        for (e in rows(Handover.Kind.EVENTS).filterIsInstance<Handover.Event>()) {
+            if (e.at < before || e.action !in RecordMerge.ACTIONS) continue
+            if (db.hasEvent("${e.reminderId}|${e.slot}|$me|${e.action}|${e.at}")) continue
+            Own.event(db, me, e.reminderId, e.slot, e.action, e.at, t)
+            n++
+        }
+        return n
+    }
+
+    companion object {
+        /** kv: when the import was stored (epoch ms). */
+        const val DONE = "handover.imported"
+
+        /** kv: when the main app was told (epoch ms). */
+        const val TOLD = "handover.told"
+
+        private const val MADE_UP = "0000000000000-"
+    }
+}
+
+/**
+ * One reminder, one notification per slot on this phone (#15 fix 2, plan Review Focus 4): while the main app still
+ * shows reminders, the ones it shows are left to it. An older main app (nothing can be asked) is taken to show every
+ * one, so this app shows none until it is updated or removed; one that answers is left exactly the ids it shows,
+ * until it is told the import is done (then it shows none and this app shows them all).
+ */
+object MainAppReminders {
+    fun leftTo(lookup: MainApp.Lookup): (String) -> Boolean = when (lookup) {
+        MainApp.Lookup.Absent -> { _ -> false }
+        MainApp.Lookup.Unknown -> { _ -> true }
+        is MainApp.Lookup.Answered -> if (lookup.state.remindersOn) lookup.state.reminderIds::contains else { _ -> false }
+    }
+}
