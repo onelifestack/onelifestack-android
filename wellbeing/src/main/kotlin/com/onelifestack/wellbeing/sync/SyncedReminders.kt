@@ -41,12 +41,14 @@ class SyncedReminders(
     override fun zoneIfUnset(zone: String) {
         val me = self() ?: return
         val d = db()
-        val wrote = d.tx {
-            if (d.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.containsKey("timezone") == true) return@tx false
-            Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now(), madeUp = true)
-            true
-        }
-        if (wrote) changed()
+        if (d.tx { guessZone(d, me, zone) }) changed()
+    }
+
+    /** Inside a transaction: writes [zone] as a guess only when no zone is stored at all (even one this phone can't read). */
+    private fun guessZone(d: SyncDb, me: String, zone: String): Boolean {
+        if (d.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.containsKey("timezone") == true) return false
+        Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now(), madeUp = true)
+        return true
     }
 
     /**
@@ -58,20 +60,25 @@ class SyncedReminders(
      *
      * False, with nothing written, when an edit ([before] set) reaches a reminder another device deleted since the
      * screen was read: the editor then says so, as the web does, instead of "Saved.".
+     *
+     * [phoneZone]: this phone's zone, written (as [zoneIfUnset]'s guess) when no reminder zone is stored yet, so a
+     * phone that finished onboarding without one (issue #16, before the fix) gets it on its first save.
      */
-    fun save(before: Reminder?, after: Reminder): Boolean {
+    fun save(before: Reminder?, after: Reminder, phoneZone: String? = null): Boolean {
         val next = changedFields(before, after)
         val d = db()
         val me = self()
         val at = now()
+        var zoned = false
         val saved = d.tx {
             if (before != null && (d.fields(FieldTable.REMINDER, after.id)?.get("deleted")?.v as? JsonBool)?.value == true) {
                 return@tx false
             }
             if (next.isNotEmpty()) Own.reminder(d, me, after.id, next, at)
+            if (phoneZone != null && me != null) zoned = guessZone(d, me, phoneZone)
             true
         }
-        if (saved && next.isNotEmpty()) changed()
+        if (saved && (next.isNotEmpty() || zoned)) changed()
         return saved
     }
 

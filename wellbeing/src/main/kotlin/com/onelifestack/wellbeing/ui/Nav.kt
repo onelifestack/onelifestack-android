@@ -42,6 +42,9 @@ sealed interface Screen {
         val addable: List<Reminder> = emptyList(),
         val error: String? = null,
         val note: String? = null,
+        /** The zone the times are in: the one the reminder engine schedules in (null until read). */
+        val timezone: String? = null,
+        val timezoneSet: Boolean = false,
     ) : Screen
 
     /**

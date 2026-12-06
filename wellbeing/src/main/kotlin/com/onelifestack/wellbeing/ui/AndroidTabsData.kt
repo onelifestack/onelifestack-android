@@ -29,7 +29,8 @@ class AndroidTabsData(
 
     override fun snapshot() = service.reminders.snapshot()
     override fun upcoming() = service.reminders.upcoming()
-    override fun saveReminder(before: Reminder?, after: Reminder) = reminders.save(before, after)
+    /** A save also sets the reminder zone to this phone's if none is stored yet (issue #16). */
+    override fun saveReminder(before: Reminder?, after: Reminder) = reminders.save(before, after, phoneZone())
     override fun deleteReminder(id: String) = reminders.delete(id)
 
     override fun saveSettings(patch: Map<String, JsonValue>) {
