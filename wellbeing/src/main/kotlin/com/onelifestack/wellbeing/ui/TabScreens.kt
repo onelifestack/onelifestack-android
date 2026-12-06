@@ -379,8 +379,8 @@ internal fun RemindersScreen(model: AppController, s: Screen.Reminders) = Page {
         }
     }
     Small("Clock reminders show on this phone; screen-use reminders show while you're using it.")
-    // the zone the times above and the alarms are in (Settings → Time zone changes it)
-    s.timezone?.let { Small(zoneLine(it, s.timezoneSet)) }
+    // the zone the times above and the alarms are in
+    s.timezone?.let { Small(zoneLine(it, s.timezoneSet) + " You can change it in Settings.") }
 }
 
 /** "Reminder times follow Asia/Kolkata." (Settings' wording). */

@@ -1,6 +1,29 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
+- **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
+  Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it
+  ends, before DONE is stored. `SyncedReminders.save(.., phoneZone)` fills it in on the first save if none is stored.
+  The Reminders screen shows "Reminder times follow <zone>." from the same snapshot the engine and "Next at" use.
+- **Tests:** `SkippedStartersZoneTest` (the armed instant is 08:00Z for 13:30 Kolkata) failed first, then passed.
+  `OnboardingStepsTest` pinned "skipped stores no zone" (the bug); that assertion is reversed.
+- **Base:** develop, not feat/issue-15. PR #17 changes none of these files (`AppController`, `AppModel` and
+  `OnboardingTest` were left alone on purpose).
+- **Review** (android-reviewer on 975ec929..ee983e97):
+  | Finding | Label | Why |
+  |---|---|---|
+  | 1 A phone already onboarded without a zone stays UTC until a reminder save | rejected (owner) | app unreleased; healing at start means editing #17's `AppController`/`AppModel`; the screen shows "(not chosen yet)" and Settings fixes it |
+  | 2 The healing save moves existing clock reminders without a note | rejected | same: unreleased, debug builds only |
+  | 3 No test covers `AndroidTabsData` passing `phoneZone()` | rejected | moving it into `TabsController` changes `TabsData`, which #17's test fake implements |
+  | 4 `snapshot()` and `upcoming()` are separate reads | rejected | can't diverge while sync is off |
+  | 5 An unreadable stored zone isn't replaced by a save | rejected | deliberate (issue #4 review) |
+  | 6 Say where to change the zone | accepted | "You can change it in Settings." |
+- **Main app twin:** `app/.../onboarding/Onboarding.kt` `startersChosen` has the same `if (on != null)` zone write.
+  Not fixed here (out of scope); needs its own issue.
+- **Run:** `:wellbeing:testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run:** `loop gate`, `loop similar`
+  (both refused to the worker), the emulator check with Asia/Kolkata (adb refused).
+
 ## Phase 1b: PR #10 review fixes (feat/issue-11 on top of feat/issue-9 b73a75e, 2026-12-05)
 feat/issue-11 is a fast-forward of feat/issue-9 plus these commits, so it can update PR #10 as it is. The worker
 pushes; nothing was pushed from here.
