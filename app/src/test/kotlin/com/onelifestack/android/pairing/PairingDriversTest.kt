@@ -60,6 +60,26 @@ class PairingDriversTest {
         assertTrue(states.last() is NewDeviceDriver.State.Collecting)
     }
 
+    @Test fun aBrowserSignedInPhoneApprovingByCodeIsToldWhyInPlainWords() = runTest {
+        val token = claimerToken()
+        server.pkceSessions += token
+        val nd = newDevice()
+        val joined = async { nd.run() }
+        runCurrent()
+        val r = async { runCatching { ClaimerDriver(server, token).start(lastCode().bare) } }
+        advanceTimeBy(10_000)
+        val failed = r.await().exceptionOrNull() as PairingFailed
+        assertEquals("pkce_claimer", failed.reason)
+        assertEquals(PairingFailed("pkce_claimer").plain, failed.plain)
+        assertTrue(failed.plain, failed.plain.contains("can't approve") && failed.plain.contains("sign in"))
+        joined.cancel()
+    }
+
+    @Test fun eachServerRefusalHasItsOwnPlainWords() {
+        val generic = PairingFailed("something_else").plain
+        for (code in listOf("pkce_claimer", "claimer_gone")) assertTrue(code, PairingFailed(code).plain != generic)
+    }
+
     @Test fun theQrPathPinsTheKeyAndIdFromTheQr() = runTest {
         val token = claimerToken()
         val nd = newDevice()

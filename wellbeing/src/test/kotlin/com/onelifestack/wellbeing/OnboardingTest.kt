@@ -78,6 +78,37 @@ class OnboardingTest {
 
     private fun AppController.now() = screen.value
 
+    // ---- a lost Keystore key: told once ----
+
+    private class Flag(var on: Boolean) : AppController.Notice {
+        var seen = 0
+        override fun pending() = on
+        override fun seen() { on = false; seen++ }
+    }
+
+    @Test fun aResetHistoryIsToldOnceUntilDismissed() = runTest {
+        val flag = Flag(on = true)
+        val c = AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, MemoryReminders()), phone, Data(), resetNotice = flag)
+        assertFalse(c.historyReset.value)
+        c.start()
+        advanceUntilIdle()
+        assertTrue(c.historyReset.value)
+        c.dismissHistoryReset()
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+        assertEquals(1, flag.seen)
+        c.start() // the next open: not again
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+    }
+
+    @Test fun noResetNoNotice() = runTest {
+        val c = AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, MemoryReminders()), phone, Data(), resetNotice = Flag(on = false))
+        c.start()
+        advanceUntilIdle()
+        assertFalse(c.historyReset.value)
+    }
+
     // ---- Usage Access: the reason first, then the settings page ----
 
     @Test fun aFreshInstallExplainsUsageAccessBeforeAnySettingsPageOpens() = runTest {
