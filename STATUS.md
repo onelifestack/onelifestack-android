@@ -13,12 +13,12 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - **Review** (android-reviewer on 975ec929..ee983e97):
   | Finding | Label | Why |
   |---|---|---|
-  | 1 A phone already onboarded without a zone stays UTC until a reminder save | rejected (owner) | app unreleased; healing at start means editing #17's `AppController`/`AppModel`; the screen shows "(not chosen yet)" and Settings fixes it |
+  | 1 A phone already onboarded without a zone stays UTC until a reminder save | rejected by the worker, open for the owner | app unreleased; healing at start means editing #17's `AppController`/`AppModel`; the screen shows "(not chosen yet)" and Settings fixes it. The 7T that found this keeps its 13:30 reminder on UTC until a reminder is saved or toggled, or Settings' button is used |
   | 2 The healing save moves existing clock reminders without a note | rejected | same: unreleased, debug builds only |
   | 3 No test covers `AndroidTabsData` passing `phoneZone()` | rejected | moving it into `TabsController` changes `TabsData`, which #17's test fake implements |
   | 4 `snapshot()` and `upcoming()` are separate reads | rejected | can't diverge while sync is off |
   | 5 An unreadable stored zone isn't replaced by a save | rejected | deliberate (issue #4 review) |
-  | 6 Say where to change the zone | accepted | "You can change it in Settings." |
+  | 6 Say where to change the zone | rejected | tried "You can change it in Settings.", then dropped: Settings offers the change only when the zone differs from the phone's, so the line would usually be false |
 - **Main app twin:** `app/.../onboarding/Onboarding.kt` `startersChosen` has the same `if (on != null)` zone write.
   Not fixed here (out of scope); needs its own issue.
 - **Run:** `:wellbeing:testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run:** `loop gate`, `loop similar`
