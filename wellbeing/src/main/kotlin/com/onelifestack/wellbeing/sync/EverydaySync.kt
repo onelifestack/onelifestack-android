@@ -12,6 +12,7 @@ import com.onelifestack.core.sync.Field
 import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.core.sync.RecordMerge
 import com.onelifestack.wellbeing.usage.LocalStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -128,7 +129,14 @@ class EverydaySync(
             }
 
             // ---- presence ----
-            ping?.invoke()?.let { p ->
+            val here = try {
+                ping?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // this phone's state unreadable: no ping this round, the data is sent anyway
+                null
+            }
+            here?.let { p ->
                 try {
                     api.putPresence(deviceId, p.usageUntil, p.inUseSince)
                 } catch (e: ApiError) {

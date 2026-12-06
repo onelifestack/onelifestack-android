@@ -35,10 +35,13 @@ class FakeEverydayServer(var clock: () -> Long) {
     /** True: every call hangs until it is cancelled (a server that never answers). */
     var hang = false
 
+    /** Only calls by this name (as in [callLog]) hang. */
+    var hangOnly: String? = null
+
     private suspend fun enter(name: String) {
         calls++
         callLog += name
-        if (hang) awaitCancellation()
+        if (hang || name == hangOnly) awaitCancellation()
     }
 
     /** Sizes of the batches the server took, in order. */

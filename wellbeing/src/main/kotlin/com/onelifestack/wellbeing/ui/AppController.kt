@@ -145,7 +145,10 @@ class AppController(
     /** Reads where onboarding is (the Keystore: off the main thread), then shows that step or Home. */
     fun start() {
         _screen.value = Screen.Loading
-        io({ _screen.value = Screen.Home(readFailed = true) }) {
+        io({
+            _screen.value = Screen.Home(readFailed = true)
+            started.complete(Unit)
+        }) {
             var s = onboarding.step()
             // back on the Usage Access step after the process died in settings: this app's grant may be there now
             if (s == Onboarding.Step.USAGE && screenTime.hasAccess()) s = onboarding.usageDone()
@@ -153,9 +156,16 @@ class AppController(
             readNotice() // reading the store above is what finds a lost key
             step = s
             _screen.value = home()
+            started.complete(Unit)
             if (s == Onboarding.Step.DONE) refreshHome()
         }
     }
+
+    /**
+     * The start's first screen is shown: a sign-in redirect that opened the app cold waits for it, so its result
+     * (Settings with "You're signed in") isn't replaced by Home.
+     */
+    private val started = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /** Bumped by every [refreshHome]: only the latest one's answer (or failure) reaches Home. */
     private val homeReads = java.util.concurrent.atomic.AtomicLong()
@@ -384,9 +394,15 @@ class AppController(
             return
         }
         (_screen.value as? Screen.Settings)?.let { _screen.value = it.copy(busy = true, note = null, error = null) }
-        io({ tabs?.goSettings(error = SIGN_IN_FAILED) }) {
+        io({
+            scope.launch(dispatcher) {
+                started.await()
+                tabs?.goSettings(error = SIGN_IN_FAILED)
+            }
+        }) {
             try {
                 val signedIn = a.finishSignIn(redirect)
+                started.await() // a cold start's first screen first, then the result over it
                 tabs?.goSettings(note = if (signedIn) SIGNED_IN else SIGN_IN_CANCELLED)
             } finally {
                 exchanging.set(false)

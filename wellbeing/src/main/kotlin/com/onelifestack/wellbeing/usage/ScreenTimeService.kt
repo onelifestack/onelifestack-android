@@ -104,12 +104,20 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         ping = { ping() },
     )
 
-    /** This phone's presence for a round: in use (screen on and unlocked) since the app in front opened, or idle. */
-    private fun ping(): Ping {
+    /**
+     * This phone's presence for a round: in use (screen on and unlocked) since the app in front opened, or idle. A
+     * failed read (the database, the screen state) sends no ping rather than failing the round.
+     */
+    private fun ping(): Ping? = try {
         val now = System.currentTimeMillis()
         val db = store()
         val open = db.tx { db.tracker()?.open(now) }
-        return Ping.of(phoneInUse(app), open?.start, now)
+        Ping.of(phoneInUse(app), open?.start, now)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "presence not read", e)
+        null
     }
 
     /** This app's own browser sign-in (the main app absent), named after this phone in the account's devices. */

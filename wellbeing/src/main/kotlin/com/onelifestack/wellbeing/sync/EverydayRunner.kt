@@ -2,8 +2,10 @@ package com.onelifestack.wellbeing.sync
 
 import com.onelifestack.core.net.ApiError
 import com.onelifestack.wellbeing.usage.LocalStore
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
 /**
@@ -15,7 +17,8 @@ import java.time.ZoneId
  * Turning on, in this order: the person's choice on (kv `everyday.sync`), then [Everyday.ensureDevice] (register and
  * re-key; it only switches the server on for a new id), then [Everyday.setSync] on (the server's switch), then one
  * round (the history goes up). Any step failing (or stopped) puts the choice back to off, so the phone never looks
- * synced when it isn't.
+ * synced when it isn't, and, once the server's switch was on, that switch back off as far as it can be reached. Every
+ * server call here is bounded ([Everyday.TIMEOUT_MS]).
  *
  * A round that finds the phone removed from the account ([RoundResult.unlinked]) registers again here, after the
  * round, since [Everyday.lock] is not reentrant: the rows and the outbox move to the new id and, the old device gone,
@@ -40,13 +43,26 @@ class EverydayRunner(
             db.setKv(Everyday.SYNC, "on")
             db.deleteKv(Everyday.NOTICE)
         }
+        var switchedOn: String? = null
         try {
             val id = Everyday.ensureDevice(db, api, deviceName(), now, phoneZone(), timeoutMs)
-            Everyday.setSync(db, api, id, true)
+            Everyday.bounded(timeoutMs) { Everyday.setSync(db, api, id, true) }
+            switchedOn = id
             roundLocked(db, id)
         } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
             db.tx { db.setKv(Everyday.SYNC, "off") }
+            // the server's switch back off too, as far as it can be reached, so it matches the phone's choice
+            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id) } }
             throw e
+        }
+    }
+
+    /** The server's switch off, bounded; a failure is left for the next turn-on or turn-off. */
+    private suspend fun serverOff(id: String) {
+        try {
+            Everyday.bounded(timeoutMs) { api.setSync(id, false) }
+        } catch (e: ApiError) {
+            // off here whatever the server says: a paused phone sends nothing
         }
     }
 
@@ -60,11 +76,7 @@ class EverydayRunner(
         db.tx { db.setKv(Everyday.SYNC, "off") }
         mutex.withLock {
             val id = db.tx { db.kv(Everyday.DEVICE) } ?: return
-            try {
-                api.setSync(id, false)
-            } catch (e: ApiError) {
-                // off here whatever the server says: a paused phone sends nothing
-            }
+            serverOff(id)
         }
     }
 

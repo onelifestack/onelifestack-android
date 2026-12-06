@@ -244,12 +244,34 @@ class SyncSettingsTest {
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()), screenTime = Phone(), tabsData = Data(),
             turnOnSync = runner::turnOn, turnOffSync = runner::turnOff, account = slow,
         )
+        c.start()
         c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
         c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
         advanceUntilIdle()
         assertEquals("the code is good once: only the first is completed", 1, finished)
         assertEquals(AppController.SIGNED_IN, c.settings.note)
         assertNull(c.settings.error)
+    }
+
+    @Test fun aColdStartByTheRedirectEndsOnSettingsSignedIn() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        val secrets = MemorySecrets()
+        val ob = Onboarding(secrets, 34, MemoryReminders())
+        ob.usageDone(); ob.notificationsDone(); ob.startersChosen(null) // onboarded earlier
+        val c = AppController(
+            scope = this, dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = ob, screenTime = Phone(), tabsData = Data(),
+            turnOnSync = runner::turnOn, turnOffSync = runner::turnOff, account = signIn,
+        )
+        // MainActivity.onCreate of a new process: the ViewModel's start(), then the redirect in the intent; the
+        // exchange answers before the start's read
+        c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
+        c.start()
+        advanceUntilIdle()
+        val s = c.screen.value
+        assertTrue("Settings, not Home over it: $s", s is Screen.Settings)
+        assertEquals(AppController.SIGNED_IN, (s as Screen.Settings).note)
+        assertTrue(s.view!!.signedIn)
     }
 
     @Test fun withTheMainAppSignInOpensIt() = runTest {

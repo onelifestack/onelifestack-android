@@ -28,8 +28,12 @@ class EverydayRunnerTest {
     private val store = NoOutbox(db)
     private val api = server.client("phone")
     private var ping: Ping? = null
+    private var pingFails = false
 
-    private fun runner() = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, ping = { ping })
+    private fun runner() = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, ping = {
+        check(!pingFails) { "tracker unreadable" }
+        ping
+    })
 
     /** Some screen time kept before any account (queued only once the phone has a device). */
     private fun history() {
@@ -79,6 +83,44 @@ class EverydayRunnerTest {
         failsWith(0) { runner().turnOn() }
         assertFalse("the choice goes back to off", Everyday.syncChoice(db))
         assertTrue("nothing lost: the history stays queued", db.outboxRows.isNotEmpty())
+        val id = db.kv(Everyday.DEVICE)!!
+        assertFalse("the server's switch matches the phone's choice", server.dev(id).sync)
+        assertEquals("setSync:off", server.callLog.last())
+    }
+
+    @Test fun aServerThatCantBeSwitchedBackOffStillLeavesThePhoneOff() = runTest {
+        history()
+        server.beforePush = {
+            server.hang = true // the push and everything after it never answer
+            throw ApiError(0, ApiError.NETWORK, "no answer")
+        }
+        val start = currentTime
+        failsWith(0) { runner().turnOn() }
+        assertFalse(Everyday.syncChoice(db))
+        assertEquals("the switch-off is bounded too", Everyday.TIMEOUT_MS, currentTime - start)
+        server.hang = false
+    }
+
+    @Test fun aHungSwitchEndsTurningOn() = runTest {
+        history()
+        server.hangOnly = "setSync:on" // registered, then the switch never answers
+        val start = currentTime
+        val e = failsWith(0) { runner().turnOn() }
+        assertEquals(Everyday.TIMEOUT, e.code)
+        assertEquals(Everyday.TIMEOUT_MS, currentTime - start)
+        assertFalse(Everyday.syncChoice(db))
+        assertFalse("no push after a switch that never answered", server.callLog.contains("push"))
+    }
+
+    @Test fun aHungSwitchEndsTurningOff() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        server.hangOnly = "setSync:off"
+        val start = currentTime
+        r.turnOff() // the server's switch never answers: off here anyway, no error
+        assertEquals(Everyday.TIMEOUT_MS, currentTime - start)
+        assertFalse(Everyday.syncChoice(db))
     }
 
     @Test fun aFailedRegisterLeavesSyncOff() = runTest {
@@ -121,6 +163,17 @@ class EverydayRunnerTest {
         val p = server.presence.getValue(id)
         assertEquals(now - 1_000, p.usageUntil)
         assertEquals(now - 600_000, p.inUseSince)
+    }
+
+    @Test fun anUnreadablePresenceNeverFailsTheRound() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        store.tx { Own.hour(store, db.kv(Everyday.DEVICE)!!, "com.b", hour, 60, now) }
+        pingFails = true
+        val res = r.round()!!
+        assertEquals(1, res.pushed)
+        assertFalse(server.callLog.contains("putPresence"))
     }
 
     @Test fun aPausedPresenceIsNotAnError() = runTest {
