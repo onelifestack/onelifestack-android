@@ -33,6 +33,7 @@ import com.onelifestack.wellbeing.reminders.ReminderAlarm
 import com.onelifestack.wellbeing.reminders.ReminderNotifier
 import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.reminders.phoneInUse
+import com.onelifestack.wellbeing.reminders.zoneThenTick
 import com.onelifestack.wellbeing.sync.Everyday
 import com.onelifestack.wellbeing.sync.EverydayApi
 import com.onelifestack.wellbeing.sync.EverydayRunner
@@ -267,12 +268,6 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /** One reminder check now; [read] this phone's use first (so a screen-use count is current). Not before onboarding. */
     suspend fun remindersNow(read: Boolean): List<Due> {
         if (!Onboarding.finished(secrets)) return emptyList()
-        // the job, not only an app open: an install from before #20 gets this phone's zone, so this check already arms
-        // in it (a guess; nothing once a zone is stored)
-        runCatching {
-            com.onelifestack.wellbeing.sync.SyncedReminders(::store, ::deviceId, System::currentTimeMillis)
-                .zoneIfUnset(ZoneId.systemDefault().id)
-        }.onFailure { Log.w(TAG, "zone not set", it) }
         if (read) {
             try {
                 readNow()
@@ -282,7 +277,31 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
                 Log.w(TAG, "usage read failed", e)
             }
         }
-        return reminders.tick()
+        // the job, not only an app open: an install from before #20 gets this phone's zone, so this check already arms
+        // in it (a guess; nothing once a zone is stored, nor while synced to an account)
+        return zoneThenTick(::store, ::deviceId, reminders, { ZoneId.systemDefault().id }, ::syncedToAccount, ::log)
+    }
+
+    private fun log(msg: String, e: Throwable?) {
+        if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e)
+    }
+
+    /**
+     * Signed in to an account with sync on: this phone then never guesses the reminder zone, the account's wins
+     * (issue #20 ruling). The sync choice first (local); only with it on is the account asked (a bind to the main app,
+     * or this app's own sign-in). Off the main thread. An account that can't be read counts as signed in (no guess:
+     * Settings still offers this phone's zone).
+     */
+    fun syncedToAccount(): Boolean {
+        if (!syncOn()) return false
+        return try {
+            kotlinx.coroutines.runBlocking { account.state() } is AccountState.SignedIn
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "account not read", e)
+            true
+        }
     }
 
     override suspend fun checkReminders() {

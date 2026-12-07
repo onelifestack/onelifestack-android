@@ -29,6 +29,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             ScreenTimeService.checkSoon(app)
             ScreenTimeService.syncSoon(app)
         },
+        // signed in with sync on: no zone guess at onboarding's end, start or a save; the account's zone wins (#20)
+        synced = screenTime::syncedToAccount,
     )
 
     /** Sign in from Settings: the main app's (it opens), or this app's own in the browser. */

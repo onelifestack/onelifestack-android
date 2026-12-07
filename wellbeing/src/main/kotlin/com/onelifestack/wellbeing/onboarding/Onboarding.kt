@@ -121,7 +121,8 @@ class Onboarding(
      * Once onboarding is over, reminders follow this phone's zone unless one is stored (a guess, as [go] writes).
      * Called at every app start and before every reminder check: an install that ended onboarding before issue #16's
      * fix never runs [go] again, so its reminders stayed on "UTC" until a reminder was saved (issue #20). Writes
-     * nothing once a zone is stored.
+     * nothing once a zone is stored, nor while signed in to an account with sync on (the store's `synced`: the
+     * account's zone wins).
      */
     fun zoneIfDone() {
         if (step() == Step.DONE) zone()?.let(reminders::zoneIfUnset)

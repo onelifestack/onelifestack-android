@@ -98,15 +98,65 @@ class ExistingInstallZoneTest {
         assertEquals(1, changes)
     }
 
+    private val logged = ArrayList<Pair<String, Throwable?>>()
+
+    private suspend fun jobCheck(synced: Boolean = false, store: () -> com.onelifestack.core.sync.SyncDb = { db }) =
+        zoneThenTick(store, { me }, runner, zone = { kolkata }, synced = { synced }, now = { t }, log = { m, e -> logged += m to e })
+
     /**
      * Issue #20 review 1: the app may never be opened after the update; the 15-minute job's check
-     * (`ScreenTimeService.remindersNow`: the guess, then the tick) arms in the phone's zone on its own.
+     * (`ScreenTimeService.remindersNow` calls [zoneThenTick]: the guess, then the tick) arms in the phone's zone on
+     * its own.
      */
-    @Test fun theJobsCheckAloneArmsInThePhonesZone() {
+    @Test fun theJobsCheckAloneArmsInThePhonesZone() = runTest {
         existingInstall()
-        SyncedReminders({ db }, { me }, { t }).zoneIfUnset(kolkata) // as remindersNow, with no app open
-        runBlocking { runner.tick() }
+        jobCheck()
         assertEquals(inKolkata, armed.last())
+        assertEquals(Own.madeUpHlc(me), db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)!!["timezone"]!!.h)
+    }
+
+    /** The job's guess failing (the store closed) still ticks, and says why. */
+    @Test fun aFailedGuessInTheJobStillTicks() = runTest {
+        existingInstall()
+        var reads = 0
+        val closing = { if (reads++ == 0) throw IllegalStateException("store closed") else db }
+        val due = jobCheck(store = closing)
+        assertEquals(inUtc, armed.last()) // ticked, on the stored (UTC) zone
+        assertTrue(due.isEmpty())
+        assertEquals("zone not set", logged.single().first)
+        assertEquals("store closed", logged.single().second?.message)
+    }
+
+    /**
+     * Issue #20 ruling (joined phones): signed in to an account with sync on, this phone never guesses the zone (the
+     * account's zone wins; with none, Settings offers "Use this phone's time zone"). Every guess site: the end of
+     * onboarding, every start, the job's check, and a reminder save.
+     */
+    @Test fun aSignedInSyncedPhoneNeverWritesAGuess() = runTest {
+        val synced = SyncedReminders({ db }, { me }, { t }, changed = { changes++ }, synced = { true })
+        // the end of onboarding (starters skipped)
+        Onboarding(MemorySecrets(), 34, synced, zone = { kolkata }).apply { usageDone(); notificationsDone(); startersChosen(null) }
+        // a start
+        existingInstall()
+        AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, synced, zone = { kolkata }), Phone()).start()
+        advanceUntilIdle()
+        // the job's check
+        jobCheck(synced = true)
+        // a reminder save
+        assertTrue(synced.save(null, halfPastOne.copy(id = "r-2"), phoneZone = kolkata))
+        assertNull(db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.get("timezone"))
+        assertEquals(inUtc, armed.last()) // the account's zone (none here: UTC) until the person picks one
+        assertEquals(1, changes) // the save's own change, no zone write
+    }
+
+    /** Synced, with no zone on the account: Settings offers this phone's zone (the person's choice, a real stamp). */
+    @Test fun aSyncedPhoneWithNoAccountZoneIsOfferedThisPhonesZone() = runTest {
+        existingInstall()
+        jobCheck(synced = true)
+        val s = AccountSettings.read(db)
+        assertEquals("UTC", s.timezone)
+        assertEquals(false, s.timezoneSet)
+        assertTrue(s.timezone != kolkata) // TabScreens shows "Use this phone's time zone" while they differ
     }
 
     @Test fun startBeforeOnboardingIsOverWritesNoZone() = runTest {
@@ -132,10 +182,18 @@ class ExistingInstallZoneTest {
             override fun all() = emptyList<Reminder>()
             override fun zoneIfUnset(zone: String) = throw IllegalStateException("store closed")
         }
-        val c = AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, broken, zone = { kolkata }), Phone())
+        val c = AppController(
+            this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, broken, zone = { kolkata }), Phone(),
+            log = { m, e -> logged += m to e },
+        )
         c.start()
         advanceUntilIdle()
         assertEquals(Screen.Home(), c.screen.value)
+        // the failure is logged, with its cause, not swallowed
+        val (msg, cause) = logged.single { it.first == "zone not set" }
+        assertEquals("store closed", cause?.message)
+        assertTrue(cause is IllegalStateException)
+        assertTrue(msg.isNotEmpty())
     }
 
     /** Issue #20 review 3: the zone guess failing never keeps onboarding from ending (start and the job retry it). */

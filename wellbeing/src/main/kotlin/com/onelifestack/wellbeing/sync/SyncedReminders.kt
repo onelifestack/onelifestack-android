@@ -23,6 +23,12 @@ class SyncedReminders(
     private val now: () -> Long,
     /** After a save: plan a sync round (a local change). */
     private val changed: () -> Unit = {},
+    /**
+     * Signed in to an account with sync on (`ScreenTimeService.syncedToAccount`): then this phone never guesses the
+     * zone, the account's zone wins (with none, Settings offers "Use this phone's time zone"; issue #20 ruling).
+     * Asked only when a guess would be written (no zone stored), off the main thread.
+     */
+    private val synced: () -> Boolean = { false },
 ) : ReminderStore {
     override fun put(reminders: List<Reminder>) {
         val d = db()
@@ -40,17 +46,23 @@ class SyncedReminders(
      *
      * In this app [self] is never null (`ScreenTimeService.deviceId` makes the local id on first use), so the early
      * return below can't drop the guess; a store without an id writes none and plans nothing (ExistingInstallZoneTest).
-     * A write calls [changed], which re-arms the reminders already armed in the new zone.
+     * A write calls [changed], which re-arms the reminders already armed in the new zone. Nothing while [synced].
      */
     override fun zoneIfUnset(zone: String) {
         val me = self() ?: return
         val d = db()
+        if (!mayGuess(d)) return
         if (d.tx { guessZone(d, me, zone) }) changed()
     }
 
+    /** No zone stored and not [synced] (asked second: it may ask the account). */
+    private fun mayGuess(d: SyncDb): Boolean = d.tx { !hasZone(d) } && !synced()
+
+    private fun hasZone(d: SyncDb) = d.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.containsKey("timezone") == true
+
     /** Inside a transaction: writes [zone] as a guess only when no zone is stored at all (even one this phone can't read). */
     private fun guessZone(d: SyncDb, me: String, zone: String): Boolean {
-        if (d.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.containsKey("timezone") == true) return false
+        if (hasZone(d)) return false
         Own.settings(d, me, mapOf("timezone" to JsonString(zone)), now(), madeUp = true)
         return true
     }
@@ -67,20 +79,22 @@ class SyncedReminders(
      *
      * [phoneZone]: this phone's zone, written (as [zoneIfUnset]'s guess) when no reminder zone is stored yet, so a
      * phone that finished onboarding without one (issue #16, before the fix) gets it on its first save, if app start
-     * ([Onboarding.zoneIfDone], issue #20) hasn't already. Skipped without a device id, as [zoneIfUnset].
+     * ([Onboarding.zoneIfDone], issue #20) hasn't already. Skipped without a device id, and while [synced], as
+     * [zoneIfUnset].
      */
     fun save(before: Reminder?, after: Reminder, phoneZone: String? = null): Boolean {
         val next = changedFields(before, after)
         val d = db()
         val me = self()
         val at = now()
+        val guess = if (phoneZone != null && me != null && mayGuess(d)) phoneZone else null
         var zoned = false
         val saved = d.tx {
             if (before != null && (d.fields(FieldTable.REMINDER, after.id)?.get("deleted")?.v as? JsonBool)?.value == true) {
                 return@tx false
             }
             if (next.isNotEmpty()) Own.reminder(d, me, after.id, next, at)
-            if (phoneZone != null && me != null) zoned = guessZone(d, me, phoneZone)
+            if (guess != null && me != null) zoned = guessZone(d, me, guess)
             true
         }
         if (saved && (next.isNotEmpty() || zoned)) changed()
