@@ -49,6 +49,8 @@ class SyncedReminders(
         if (wrote) changed()
     }
 
+    override fun accountRead(): Boolean = db().let { d -> d.tx { d.kv(SyncEngine.PULLED) != null } }
+
     /**
      * Saves one reminder from the list or the editor: only the fields the person changed, diffed against [before]
      * (what the screen started from), as the web does. A field another device edited since the screen was read keeps

@@ -72,6 +72,14 @@ class SyncEngineTest {
         assertFalse(quiet.changed)
     }
 
+    /** A joined phone's zone guess waits for a pull that read everything (JobZoneTest): the round says so. */
+    @Test fun aRoundThatReadEverythingMarksTheAccountRead() {
+        val da = Dev(a)
+        assertFalse(da.reminders.accountRead())
+        da.round()
+        assertTrue(da.reminders.accountRead())
+    }
+
     @Test fun twoDevicesExchangeRecordsBothWays() {
         val phone = Dev(a)
         val laptop = Dev(b)

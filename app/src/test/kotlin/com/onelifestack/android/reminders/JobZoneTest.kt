@@ -4,7 +4,9 @@ import com.onelifestack.android.account.MemorySecrets
 import com.onelifestack.android.onboarding.Onboarding
 import com.onelifestack.android.onboarding.Reminder
 import com.onelifestack.android.sync.Own
+import com.onelifestack.android.sync.SyncEngine
 import com.onelifestack.android.sync.SyncedReminders
+import com.onelifestack.core.contract.JsonString
 import com.onelifestack.android.usage.MemoryLocalStore
 import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.core.sync.SyncDb
@@ -59,11 +61,36 @@ class JobZoneTest {
         assertEquals(Own.madeUpHlc(me), zoneField()!!.h)
     }
 
-    @Test fun aJoinedPhonesJobCheckNeverGuesses() = runTest {
+    @Test fun aJoinedPhoneGuessesNothingBeforeItHasReadTheAccount() = runTest {
         existingInstall(Onboarding.Path.PAIRED)
         jobCheck()
         assertNull(zoneField())
-        assertEquals(inUtc, armed.last()) // the account's zone (none yet) until sync brings it
+        assertEquals(inUtc, armed.last()) // the account's zone may still arrive with the first pull
+    }
+
+    /**
+     * Device run finding: a phone that joined an account with no zone said "Reminder times follow UTC (not chosen
+     * yet)". As wellbeing #20/#36: once a pull has read the account and it has no zone, this phone's zone is guessed,
+     * with the lowest stamp, so a real zone set on any device still wins.
+     */
+    @Test fun aJoinedPhoneWhoseAccountHasNoZoneGuessesItsOwnWithTheLowestStamp() = runTest {
+        existingInstall(Onboarding.Path.PAIRED)
+        db.tx { db.setKv(SyncEngine.PULLED, "1") }
+        jobCheck()
+        assertEquals(kolkata, (zoneField()!!.v as JsonString).value)
+        assertEquals(Own.madeUpHlc(me), zoneField()!!.h)
+        assertEquals(inKolkata, armed.last())
+    }
+
+    @Test fun aJoinedPhoneKeepsTheAccountsZone() = runTest {
+        existingInstall(Onboarding.Path.PAIRED)
+        val other = "bbbbbbbb-0000-4000-8000-000000000002"
+        db.tx {
+            Own.settings(db, other, mapOf("timezone" to JsonString("Europe/London")), t - 60_000)
+            db.setKv(SyncEngine.PULLED, "1")
+        }
+        jobCheck()
+        assertEquals("Europe/London", (zoneField()!!.v as JsonString).value)
     }
 
     @Test fun beforeOnboardingEndsTheJobGuessesNothing() = runTest {
