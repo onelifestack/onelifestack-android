@@ -42,6 +42,16 @@ class HandoverProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (!callerAllowed(Binder.getCallingUid())) throw SecurityException("Not a OneLifeStack app")
+        // a store that can't be read answers nothing (the wellbeing app asks again later); nothing crosses the binder
+        return try {
+            answer(method, arg, extras)
+        } catch (e: Exception) {
+            android.util.Log.w("OneLifeStack", "handover: $method not answered", e)
+            null
+        }
+    }
+
+    private fun answer(method: String, arg: String?, extras: Bundle?): Bundle? {
         return when (method) {
             Handover.STATE -> Bundle().apply { putString(Handover.JSON, Handover.stateJson(source().state())) }
             Handover.PAGE -> {

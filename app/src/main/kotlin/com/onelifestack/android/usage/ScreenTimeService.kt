@@ -118,10 +118,12 @@ class ScreenTimeService private constructor(
     val handover: HandoverProvider.Source = object : HandoverProvider.Source {
         override fun state(): Handover.State {
             val handed = handedOverMark.active()
-            val me = ownDevice() ?: return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = false, handedOver = handed)
+            // handed over: asked on every wellbeing check, so answered without opening the database
+            val me = ownDevice()
+            if (handed || me == null) return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = false, handedOver = handed)
             val db = store()
             // the rule remindersNow and ReminderRunner.tick keep: shown here once onboarded, until handed over
-            val on = !handed && Onboarding.finished(secrets)
+            val on = Onboarding.finished(secrets)
             return Handover.State(
                 remindersOn = on,
                 reminderIds = if (on) HandoverExport.shownReminderIds(db) else emptySet(),

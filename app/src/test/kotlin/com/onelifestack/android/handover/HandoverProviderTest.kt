@@ -127,6 +127,18 @@ class HandoverProviderTest {
         assertEquals(1, source.imported)
     }
 
+    @Test fun aFailureReadingTheStoreAnswersNothingInsteadOfCrossingTheBinder() {
+        HandoverProvider.sourceForTest = object : HandoverProvider.Source {
+            override fun state(): Handover.State = throw IllegalStateException("database locked")
+            override fun page(kind: Handover.Kind, after: String?): String = throw RuntimeException("keystore")
+            override fun imported() = throw IllegalStateException("disk full")
+        }
+        ShadowBinder.setCallingUid(Process.myUid())
+        assertNull(call(Handover.STATE))
+        assertNull(call(Handover.PAGE, Handover.Kind.HOURS.wire))
+        assertNull("not told: the wellbeing app tries again", call(Handover.IMPORTED))
+    }
+
     @Test fun anUnknownMethodOrKindAnswersNothing() {
         ShadowBinder.setCallingUid(Process.myUid())
         assertNull(call("drop_everything"))
