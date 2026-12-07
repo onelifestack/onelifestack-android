@@ -126,6 +126,8 @@ class EverydaySync(
                             throw e
                         }
                         res = res.copy(pushed = res.pushed + r.accepted, skipped = res.skipped + r.skipped)
+                        // the server took this phone's changes: from now on an unlinked answer erases ([Everyday.everSynced])
+                        db.tx { if (db.kv(Everyday.PUSHED) == null) db.setKv(Everyday.PUSHED, "1") }
                     }
                     db.tx { db.dropOutbox(g.upTo) }
                 }
@@ -301,6 +303,9 @@ object Everyday {
 
     /** Server ids this phone had before (newline-separated): their rows are already here under the current id. */
     const val FORMER_IDS = "everyday.formerIds"
+
+    /** Set once a push was accepted by the server: this phone's own changes reached the account ([everSynced]). */
+    const val PUSHED = "everyday.pushed"
     val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
     /**
@@ -379,7 +384,7 @@ object Everyday {
         db.tx {
             if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx false
             db.clearEveryday()
-            for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED)) db.deleteKv(k)
+            for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED, PUSHED)) db.deleteKv(k)
             db.setKv(SYNC, "off")
             db.setKv(NOTICE, NOTICE_UNLINKED)
             // a read under way with the server's id is refused and reads again under the local one
@@ -389,12 +394,12 @@ object Everyday {
     }
 
     /**
-     * Whether this phone ever had an account device or anything synced: a device id (now or before), a pull cursor, a
-     * wipe point, or a queued change (nothing is queued without a device, [NoOutbox]). A phone that never synced has
-     * only local history, which an unlinked sign-in must not erase.
+     * Whether anything was ever exchanged with the account: a push the server accepted ([PUSHED]) or account data
+     * pulled down here (a pull cursor). A phone that never synced has only local history, which an unlinked sign-in
+     * must not erase. A device id, a former id, a wipe point or a queued change alone don't count: a first push that
+     * failed leaves all of them while nothing reached the server (review of the #33 fixes).
      */
-    fun everSynced(db: LocalStore): Boolean =
-        listOf(DEVICE, FORMER_IDS, CURSOR, WIPED).any { db.kv(it) != null } || db.outbox(1).isNotEmpty()
+    fun everSynced(db: LocalStore): Boolean = db.kv(PUSHED) != null || db.kv(CURSOR) != null
 
     /** Raises this phone's clock (kv `st.hlc`) to [stamp] when that is later; never lowers it. */
     fun raiseClock(db: LocalStore, stamp: String) {

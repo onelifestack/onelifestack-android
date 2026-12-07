@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -328,6 +329,30 @@ class EverydayRunnerTest {
         assertEquals("the local history stays", kept, db.hours.values.map { it.seconds })
         assertFalse(Everyday.syncChoice(db))
         assertNull(Everyday.notice(db))
+    }
+
+    /**
+     * Review of the #33 fixes: after that failed first push the phone keeps its server device id and queued outbox, but
+     * nothing ever reached the server; a second turn-on answered unlinked on the device list still keeps the hours.
+     */
+    @Test fun aSecondTurnOnAfterAFailedFirstPushStillKeepsNeverSyncedHistory() = runTest {
+        history()
+        val kept = db.hours.values.map { it.seconds }
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(0) { r.turnOn() }
+        assertNotNull("the device id is still kept", db.kv(Everyday.DEVICE))
+
+        server.beforePush = null
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.turnOn() }
+
+        assertEquals("nothing reached the server: the history stays", kept, db.hours.values.map { it.seconds })
+        assertFalse(Everyday.syncChoice(db))
+        assertNull("no unlinked notice: nothing was erased", Everyday.notice(db))
+        assertEquals(0, erasedCalls)
     }
 
     /** A phone that did sync before still erases when turning on again finds it unlinked. */
