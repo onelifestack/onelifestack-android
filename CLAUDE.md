@@ -16,6 +16,9 @@ reinstall. JVM and Robolectric tests, lint and assemble pass. Emulator pass and 
 issue stays open. Then #32: the controller's rulings on PR #30's review (sync gap said and offered, reminders fail
 open, main-app screens react, re-import, import off Home with keyset paging, CI Robolectric cache) plus the review of
 those fixes. PR says "Refs #23"; the emulator pass is owed under #25. See STATUS.md.
+2026-12-07: develop merged (#26, #27); the wellbeing app tells the main app at once when its sync turns on
+or off (`Handover.SYNC`); a reinstalled wellbeing app leaves the main app's reminders on until it imports again
+(mark vs `firstInstallTime`). Unit tests pass (app 476, wellbeing 330, core 81); lint and the emulator not run.
 feat/issue-20 (from develop, develop merged in incl. #26; PR #27): existing installs left on UTC by the skipped starters are
 repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps; `JobWiringTest`
 pins `remindersNow` to it; seen to fail with the call removed), and re-armed;

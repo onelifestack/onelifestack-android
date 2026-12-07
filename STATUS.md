@@ -4,6 +4,28 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 ## Wellbeing handover from the main app, one notification per slot (feat/issue-23 from develop 3efa9aa6, 2026-12-07)
 p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were never run (see "Not run").
 
+### Develop merged, sync said at once, reinstall keeps reminders (2026-12-07)
+- **Merged origin/develop** (#26 site, #27 zone repair) at 0a6289f: CLAUDE.md/STATUS.md keep both sides;
+  `OnboardingFlowTest.controller()` has develop's `zone`/`store`/`log` and this branch's `tabsData`; the auto-merged
+  main-app `AppController` (`zoneIfDone` at a DONE start) compiled and passed as is.
+- **Sync said at once** (7ce7194): the main app learned the wellbeing app's sync only with STATE/IMPORTED, so its
+  "no longer reaches your account" block could stay ~15 min after sync was turned on in the card. New provider call
+  `Handover.SYNC` (extra `wellbeingSync`, answers `ok`, no database opened). The wellbeing app sends it in the
+  background (`ScreenTimeService.syncChangedSoon`) after every turn-on/turn-off (Settings or the card; a failed
+  turn-on says off), only once the main app was told (`MainAppSync`). An older main app answers nothing and hears it
+  with the next STATE. Tests (failed first): `HandoverSyncTest` (flag off, SYNC on, `syncGap()` false; off again),
+  `MainAppSyncTest` (told only after the handover; an unreachable main app is logged).
+  Not covered: a Home already on screen in the main app shows the change at its next read (`handedOverChanges` only
+  emits on the mark), and sync switched off by a round (device removed from the account) still waits for the next STATE.
+- **Reinstall** (82f102f): `HandedOver.active()` was `marked && wellbeingInstalled`, so a reinstalled wellbeing app
+  (not onboarded, nothing imported) left the main app silent. `mark()` now stamps `handed_over_at`; a mark older than
+  the wellbeing app's `firstInstallTime` is ignored until the next IMPORTED stamps it again. An update keeps
+  `firstInstallTime`; a mark with no time counts as older (fail open). Wall clock on both sides: a clock set back
+  between import and reinstall could still hide it. Test (failed with the check off): `WellbeingReinstallTest`.
+- **Ran here** (`--max-workers=2`, one module at a time): `:app:testDebugUnitTest` 476 (1 skipped),
+  `:wellbeing:testDebugUnitTest` 330 (1 skipped), `:core:testDebugUnitTest` 81, 0 failed. **Not run**: lint, assemble,
+  `loop gate`, emulator/adb (the pass runs under #25).
+
 ### Controller's rulings on the independent review of PR #30 (#32, 2026-12-07)
 PR #30's new body (with "Refs #23", since the emulator pass is owed under #25, and "Closes #32") is written but not
 applied: `gh pr edit` was refused to this worker, so the worker applies it. Each ruling is its own commit; nothing
