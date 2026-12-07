@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.zoneFromAccount
 import com.onelifestack.wellbeing.sync.SyncedReminders
+import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.ScreenTimeService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,
+        unlinkedNotice = UnlinkedNotice(screenTime::store),
+        deleteEverything = {
+            try {
+                screenTime.everyday.deleteEverything()
+            } finally {
+                ScreenTimeService.checkSoon(app) // the reminders may have gone (deleted, or erased): the alarm is set again
+                screenTime.syncChangedSoon() // unlinked elsewhere, the erase turned sync off: a handed-over main app hears it
+            }
+        },
+        deleteLocal = {
+            try {
+                screenTime.everyday.deleteLocal()
+            } finally {
+                ScreenTimeService.checkSoon(app) // the reminders went: the alarm is set again
+            }
+        },
     )
 
     init {

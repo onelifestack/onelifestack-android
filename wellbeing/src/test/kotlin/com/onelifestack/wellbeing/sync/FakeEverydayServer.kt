@@ -38,10 +38,14 @@ class FakeEverydayServer(var clock: () -> Long) {
     /** Only calls by this name (as in [callLog]) hang. */
     var hangOnly: String? = null
 
+    /** An error answered to a call by name (as in [callLog]) instead of serving it, e.g. a 401 `device_unlinked`. */
+    var refuse: (String) -> ApiError? = { null }
+
     private suspend fun enter(name: String) {
         calls++
         callLog += name
         if (hang || name == hangOnly) awaitCancellation()
+        refuse(name)?.let { throw it }
     }
 
     /** Sizes of the batches the server took, in order. */

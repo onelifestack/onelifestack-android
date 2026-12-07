@@ -90,6 +90,21 @@ class HttpBearerTest {
         assertEquals(1, w.seen.size)
     }
 
+    /** This phone was unlinked from another device: no refresh can help, so the answer stands as it came. */
+    @Test fun aDeviceUnlinked401IsNotRenewed() = runBlocking {
+        val w = FakeWire().answer(401, """{"status":401,"code":"device_unlinked","detail":"This device was unlinked"}""")
+        val h = Holder("A1")
+        try {
+            http(w, h).send("GET", "/api/devices", bearer = "A1")
+            fail()
+        } catch (e: ApiError) {
+            assertEquals(401, e.status)
+            assertEquals(ApiError.DEVICE_UNLINKED, e.code)
+        }
+        assertEquals(1, w.seen.size)
+        assertEquals(emptyList<String>(), h.renewed)
+    }
+
     @Test fun aRefreshThatCantReachTheServerIsANetworkError() = runBlocking {
         val w = FakeWire()
         val h = Holder("A1").apply { refreshFails = true }

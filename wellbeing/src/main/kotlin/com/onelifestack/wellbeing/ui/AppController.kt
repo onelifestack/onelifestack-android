@@ -36,6 +36,21 @@ class AppController(
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
     private val resetNotice: Notice? = null,
+    /**
+     * Settings' "Delete everything", once confirmed: the account's everyday data on the server, then here
+     * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteEverything]). Null: no such button (tests of the rest).
+     */
+    private val deleteEverything: (suspend () -> Unit)? = null,
+    /**
+     * Set when this phone was unlinked from the account elsewhere and its everyday data erased
+     * ([com.onelifestack.wellbeing.sync.UnlinkedNotice]): told above every screen until the person dismisses it.
+     */
+    private val unlinkedNotice: Notice? = null,
+    /**
+     * Signed out, Settings' "Delete all screen-time data on this phone", once confirmed: this phone's copy only
+     * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteLocal]). Null: no such button (tests of the rest).
+     */
+    private val deleteLocal: (suspend () -> Unit)? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -69,9 +84,37 @@ class AppController(
     @Volatile private var noticeDismissed = false
 
     private fun readNotice() {
+        readUnlinked()
         val n = resetNotice ?: return
         if (noticeDismissed) return
         _historyReset.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    private val _unlinked = MutableStateFlow(false)
+
+    /** "This phone was unlinked … erased here" shows above every screen while true. */
+    val unlinked: StateFlow<Boolean> = _unlinked
+
+    /** An OK being stored: a read meanwhile mustn't show the notice again. */
+    @Volatile private var unlinkedDismissing = false
+
+    private fun readUnlinked() {
+        val n = unlinkedNotice ?: return
+        if (unlinkedDismissing) return
+        _unlinked.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    /** "OK" under the unlinked notice: gone for good (until another unlink). */
+    fun dismissUnlinked() {
+        unlinkedDismissing = true
+        _unlinked.value = false
+        io {
+            try {
+                unlinkedNotice?.seen()
+            } finally {
+                unlinkedDismissing = false
+            }
+        }
     }
 
     /** "OK" under the notice: it never shows again (until another reset). */
@@ -440,8 +483,68 @@ class AppController(
             }
             return
         }
-        _screen.value = s.copy(syncAsk = on && !v.syncOn, note = null, error = null)
+        _screen.value = s.copy(syncAsk = on && !v.syncOn, deleteAsk = false, note = null, error = null)
     }
+
+    // ---- Settings → Sync & data: Delete everything ----
+
+    /**
+     * "Delete everything" (signed in, sync on or off), or signed out "Delete all screen-time data on this phone": what
+     * it deletes shows first, with its confirm.
+     */
+    fun deleteAsk() {
+        val s = _screen.value as? Screen.Settings ?: return
+        if (s.view == null) return
+        if (s.busy || (if (s.deletesLocally) deleteLocal else deleteEverything) == null) return
+        _screen.value = s.copy(deleteAsk = true, syncAsk = false, note = null, error = null)
+    }
+
+    /** "Keep it": nothing is deleted. */
+    fun deleteCancel() {
+        val s = _screen.value as? Screen.Settings ?: return
+        _screen.value = s.copy(deleteAsk = false)
+    }
+
+    /**
+     * Confirmed under [Everyday.DELETE_ASK], and only there: the server first, then this phone's everyday data and
+     * outbox; Settings, read again, says it is done ([Everyday.DELETED]) or that nothing was deleted.
+     */
+    fun deleteConfirm() {
+        val s = _screen.value as? Screen.Settings ?: return
+        if (!s.deleteAsk || s.busy) return
+        if (s.deletesLocally) {
+            val local = deleteLocal ?: return
+            _screen.value = s.copy(busy = true)
+            // no call is made: only this phone's database can fail
+            io({ tabs?.goSettings(error = Everyday.DELETE_LOCAL_FAILED, localDelete = s.localDelete) }) {
+                local()
+                tabs?.goSettings(note = Everyday.DELETED_LOCAL)
+            }
+            return
+        }
+        val del = deleteEverything ?: return
+        _screen.value = s.copy(busy = true)
+        io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
+            // a notice still showing from an earlier erase isn't this delete's
+            val noticeBefore = unlinkedPending()
+            try {
+                del()
+            } catch (e: com.onelifestack.core.net.ApiError) {
+                log("delete everything: $e", null)
+                if (isUnlinked(e)) {
+                    // erased now: the notice says it all; nothing erased (never synced): say so, offer the phone's delete
+                    if (!noticeBefore && unlinkedPending()) tabs?.goSettings()
+                    else tabs?.goSettings(error = Everyday.DELETE_UNLINKED, localDelete = true)
+                    return@io
+                }
+                tabs?.goSettings(error = if (e.status == 401) Everyday.DELETE_SIGNED_OUT else Everyday.DELETE_FAILED)
+                return@io
+            }
+            tabs?.goSettings(note = Everyday.DELETED)
+        }
+    }
+
+    private fun unlinkedPending() = runCatching { unlinkedNotice?.pending() == true }.getOrDefault(false)
 
     /** "Not now" under the privacy copy: sync stays as it was. */
     fun syncCancel() {
@@ -463,10 +566,26 @@ class AppController(
         }
         _screen.value = s.copy(busy = true)
         io({ tabs?.goSettings(error = SYNC_FAILED) }) {
-            on()
+            try {
+                on()
+            } catch (e: com.onelifestack.core.net.ApiError) {
+                log("turn sync on: $e", null)
+                // unlinked: erased (the notice says it all), or a phone that never synced kept its data: sign in again
+                tabs?.goSettings(error = if (isUnlinked(e)) unlinkedNote(SYNC_SIGN_IN_AGAIN) else SYNC_FAILED)
+                return@io
+            }
             tabs?.goSettings()
         }
     }
+
+    private fun isUnlinked(e: com.onelifestack.core.net.ApiError) =
+        e.status == 401 && e.code == com.onelifestack.core.net.ApiError.DEVICE_UNLINKED
+
+    /**
+     * After a `device_unlinked` answer: nothing when this phone's data was erased (the unlinked notice says it all),
+     * else [nothingErased].
+     */
+    private fun unlinkedNote(nothingErased: String): String? = if (unlinkedPending()) null else nothingErased
 
     // ---- Settings → Sync & data: Sign in ----
 
@@ -557,6 +676,11 @@ class AppController(
         /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
         const val SYNC_NOT_YET = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this phone."
         const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
+        /**
+         * Turning on found the sign-in unlinked from the account, and this phone had never synced, so nothing was
+         * erased (new wording, for the owner's review).
+         */
+        const val SYNC_SIGN_IN_AGAIN = "Your sign-in on this phone has ended, so sync stays off. Your screen time and reminders are still on this phone. Sign in again to turn sync on."
         const val SIGNED_IN = "You're signed in. You can turn sync on below."
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."

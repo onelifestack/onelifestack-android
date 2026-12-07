@@ -14,6 +14,7 @@ import com.onelifestack.wellbeing.sync.FakeEverydayServer
 import com.onelifestack.wellbeing.sync.LocalDevice
 import com.onelifestack.wellbeing.sync.NoOutbox
 import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import com.onelifestack.wellbeing.usage.Today
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -90,6 +91,7 @@ class SyncSettingsTest {
     }
 
     private val signIn = OwnSignIn()
+    private var localFails = false
     private val launched = ArrayList<AppController.Launch>()
     private val browser = ArrayList<Any>()
 
@@ -103,6 +105,12 @@ class SyncSettingsTest {
             turnOnSync = runner::turnOn,
             turnOffSync = runner::turnOff,
             account = signIn,
+            deleteEverything = { runner.deleteEverything() },
+            unlinkedNotice = UnlinkedNotice { store },
+            deleteLocal = {
+                check(!localFails) { "database unreadable" }
+                runner.deleteLocal()
+            },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
@@ -158,6 +166,37 @@ class SyncSettingsTest {
         assertEquals(Everyday.OFF, s.syncText)
     }
 
+    /** PR #31 review 1: an unlinked sign-in at the first turn-on keeps the never-synced history and says sign in again. */
+    @Test fun turningOnWithAnUnlinkedSignInKeepsThisPhonesHistoryAndSaysSignInAgain() = runTest {
+        history()
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        turnOn(c)
+
+        val s = c.settings
+        assertTrue("kept", db.hours.isNotEmpty())
+        assertFalse(Sync.syncChoice(db))
+        assertEquals(AppController.SYNC_SIGN_IN_AGAIN, s.error)
+        assertNull(s.view!!.syncNote)
+        assertFalse("no erased banner", c.unlinked.value)
+        assertFalse(s.busy)
+    }
+
+    /** Review 7: a notice an earlier build stored as its copy still shows above every screen, and OK removes it. */
+    @Test fun anUnlinkedNoticeStoredAsCopyByAnEarlierBuildStillShowsUntilOk() = runTest {
+        db.setKv(
+            Sync.NOTICE,
+            "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on.",
+        )
+        val c = settings()
+        assertTrue(c.unlinked.value)
+        assertEquals(EverydayRunner.UNLINKED, c.settings.view!!.syncNote)
+        c.dismissUnlinked()
+        advanceUntilIdle()
+        assertNull(db.kv(Sync.NOTICE))
+        assertFalse(c.unlinked.value)
+    }
+
     @Test fun aServerThatNeverAnswersEndsInTheSameError() = runTest {
         history()
         server.hang = true
@@ -205,6 +244,233 @@ class SyncSettingsTest {
         turnOn(c) // on again: the notice goes
         assertNull(c.settings.view!!.syncNote)
         assertTrue(c.settings.view!!.syncOn)
+    }
+
+    // ---- Delete everything ----
+
+    @Test fun deleteEverythingAsksThenDeletesOnTheServerAndHere() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        store.tx { Own.hour(store, db.kv(Sync.DEVICE)!!, "com.b", now - 3_600_000, 60, now) } // queued, not sent
+        assertTrue(server.log.isNotEmpty())
+
+        c.deleteConfirm() // never without its question shown first
+        advanceUntilIdle()
+        assertFalse(server.callLog.contains("deleteAll"))
+
+        c.deleteAsk()
+        assertTrue(c.settings.deleteAsk)
+        c.deleteConfirm()
+        advanceUntilIdle()
+
+        assertEquals("the server got the DELETE", 1, server.callLog.count { it == "deleteAll" })
+        assertTrue(server.log.isEmpty())
+        assertTrue("local rows cleared", db.hours.isEmpty())
+        assertTrue("outbox cleared", db.outboxRows.isEmpty())
+        val s = c.settings
+        assertFalse(s.deleteAsk)
+        assertFalse(s.busy)
+        assertEquals(Everyday.DELETED, s.note)
+        assertNull(s.error)
+        assertTrue("sync stays as it was", s.view!!.syncOn)
+    }
+
+    @Test fun deleteEverythingWorksWithSyncOffToo() = runTest {
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertEquals(1, server.callLog.count { it == "deleteAll" })
+        assertTrue(db.hours.isEmpty())
+        assertEquals(Everyday.DELETED, c.settings.note)
+    }
+
+    @Test fun keepItDeletesNothing() = runTest {
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteCancel()
+        assertFalse(c.settings.deleteAsk)
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertFalse(server.callLog.contains("deleteAll"))
+        assertTrue(db.hours.isNotEmpty())
+    }
+
+    @Test fun aFailedDeleteKeepsEverythingHereAndSaysSo() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(0, ApiError.NETWORK, "no answer") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue("nothing deleted here", db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_FAILED, c.settings.error)
+        assertFalse(c.settings.busy)
+    }
+
+    /** Review 3: unlinked elsewhere, the delete erased this phone's data: Settings doesn't say "nothing was deleted". */
+    @Test fun aDeleteAnsweredUnlinkedSaysSoNotNothingDeleted() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        val s = c.settings
+        assertTrue(db.hours.isEmpty())
+        assertNull("the notice says it all", s.error)
+        assertEquals(EverydayRunner.UNLINKED, s.view!!.syncNote)
+        assertFalse(s.busy)
+    }
+
+    @Test fun aDeleteWhenSignedOutSaysSignIn() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, "unauthorized", "You're signed out.") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_SIGNED_OUT, c.settings.error)
+    }
+
+    // ---- unlinked from another device: the one-time notice ----
+
+    /** Erased by the job (app closed): told above every screen, once, until OK; not again in a new start. */
+    @Test fun theUnlinkedNoticeShowsAboveEveryScreenUntilOk() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        assertFalse(c.unlinked.value)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        runCatching { runner.round() } // the job's round
+
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertTrue("told on Home, where the erased data is missed", c.unlinked.value)
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        assertTrue(c.unlinked.value)
+        assertEquals(EverydayRunner.UNLINKED, c.settings.view!!.syncNote)
+
+        c.dismissUnlinked()
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertNull("seen: gone for good", Sync.notice(db))
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertFalse("a new start doesn't tell it again", settings().unlinked.value)
+    }
+
+    @Test fun aRemovedPhonesNoteIsNotTheUnlinkedBanner() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        server.unlink(db.kv(Sync.DEVICE)!!) // removed (404 on the push), not device_unlinked: no erase, no banner
+        runner.round()
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertEquals(EverydayRunner.REMOVED, Sync.notice(db))
+    }
+
+    /**
+     * PR #31 review 4 (replaces "signed out there is no delete"): signed out, the delete is still offered, for this
+     * phone's copy only; it asks, deletes here, makes no call and says the server was not touched.
+     */
+    @Test fun signedOutTheDeleteStillWorksOnThisPhoneOnly() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        val c = settings()
+        c.deleteAsk()
+        assertTrue(c.settings.deleteAsk)
+        val calls = server.calls
+        c.deleteConfirm()
+        advanceUntilIdle()
+
+        assertTrue("deleted here", db.hours.isEmpty())
+        assertEquals("nothing asked of the server", calls, server.calls)
+        val s = c.settings
+        assertEquals(Everyday.DELETED_LOCAL, s.note)
+        assertNull(s.error)
+        assertFalse(s.deleteAsk)
+        assertFalse(s.busy)
+        assertTrue("the copy says it is this phone only", Everyday.DELETE_LOCAL.contains("on this phone"))
+    }
+
+    @Test fun signedOutKeepItDeletesNothing() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteCancel()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+    }
+
+    /** PR #31 review 4: a delete answered unlinked that erased nothing (never synced) says so instead of nothing. */
+    @Test fun aDeleteAnsweredUnlinkedThatErasedNothingSaysSo() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        val s = c.settings
+        assertTrue("nothing erased: never synced", db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_UNLINKED, s.error)
+        assertFalse(c.unlinked.value)
+        assertFalse(s.busy)
+
+        // still looks signed in (the main app's token not yet refused): the on-phone delete is what's offered now
+        assertTrue(s.view!!.signedIn)
+        assertTrue(s.localDelete)
+        val calls = server.calls
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue("deleted here", db.hours.isEmpty())
+        assertEquals("no call", calls, server.calls)
+        assertEquals(Everyday.DELETED_LOCAL, c.settings.note)
+    }
+
+    /** Review of the fixes, 5: an unlinked notice left from an earlier erase isn't taken as this delete's erase. */
+    @Test fun aLeftoverUnlinkedNoticeDoesntHideADeleteThatErasedNothing() = runTest {
+        db.setKv(Sync.NOTICE, Sync.NOTICE_UNLINKED) // erased earlier, not dismissed; no device since
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_UNLINKED, c.settings.error)
+    }
+
+    /** Review of the fixes, 7: the on-phone delete makes no call, so its failure doesn't blame the connection. */
+    @Test fun aFailedOnPhoneDeleteSaysSoWithoutBlamingTheConnection() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        localFails = true
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_LOCAL_FAILED, c.settings.error)
+        assertFalse(c.settings.busy)
+    }
+
+    /** The privacy copy promises the button: it names where it is, and the button is there under that name. */
+    @Test fun thePrivacyCopyMatchesTheButton() {
+        assertTrue(Everyday.PRIVACY.contains("You can delete all of it at any time in Settings, under Sync & data."))
+        assertTrue(Everyday.DELETE.startsWith("Delete"))
     }
 
     // ---- signed out: Sign in first ----

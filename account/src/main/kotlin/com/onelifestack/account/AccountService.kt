@@ -68,7 +68,10 @@ abstract class AccountService : Service() {
         override fun accessToken(): String? {
             check()
             return try {
-                runBlocking { holder().accessToken() }
+                runBlocking { holder().checkedAccessToken() }
+            } catch (e: DeviceUnlinked) {
+                // the phone's sign-in ended because this device was unlinked elsewhere: the borrowing apps erase too
+                throw IllegalStateException(UNLINKED)
             } catch (e: IOException) {
                 // only these cross a binder: the client turns it back into an IOException
                 throw IllegalStateException(NETWORK)
@@ -104,5 +107,8 @@ abstract class AccountService : Service() {
 
         /** The holder couldn't read its own sign-in (e.g. a lost Keystore key). */
         const val UNAVAILABLE = "unavailable"
+
+        /** The sign-in ended because this device was unlinked elsewhere ([DeviceUnlinked]); an older client reads it as offline. */
+        const val UNLINKED = "unlinked"
     }
 }

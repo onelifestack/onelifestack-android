@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -225,6 +226,211 @@ class EverydayRunnerTest {
         assertNull(Everyday.notice(db))
         assertTrue(Everyday.syncChoice(db))
         assertTrue(server.dev(new).sync)
+    }
+
+    /**
+     * A bare 404 `not_found` on a push may be a route this server doesn't have (an older server), not a removed
+     * device: the device list says which. Still listed: the round fails, nothing is re-registered, the outbox stays.
+     */
+    @Test fun aBare404OnAPushIsCheckedAgainstTheDeviceListFirst() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        store.tx { Own.hour(store, id, "com.b", hour, 60, now) }
+        server.refuse = { if (it == "push") ApiError(404, "not_found", "Not found") else null }
+        val registered = server.registerCalls
+        server.callLog.clear()
+
+        failsWith(404) { r.round() }
+
+        assertEquals(listOf("devices", "pull", "push", "devices"), server.callLog)
+        assertEquals("not registered again", registered, server.registerCalls)
+        assertEquals(id, db.kv(Everyday.DEVICE))
+        assertTrue(Everyday.syncChoice(db))
+        assertNull(Everyday.notice(db))
+        assertEquals("the outbox stays for the next round", 1, db.outboxRows.size)
+    }
+
+    // ---- unlinked from another device: 401 device_unlinked ----
+
+    private suspend fun syncedWithData(r: EverydayRunner): String {
+        history()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        store.tx {
+            Own.hour(store, id, "com.b", hour, 60, now) // queued, not sent
+            Own.settings(store, id, mapOf("displayName" to com.onelifestack.core.contract.JsonString("Me")), now)
+        }
+        return id
+    }
+
+    private fun assertErased() {
+        assertTrue("usage gone", db.hours.isEmpty() && db.sessions.isEmpty())
+        assertTrue("settings and reminders gone", db.allFields(com.onelifestack.core.sync.FieldTable.SETTINGS).isEmpty())
+        assertTrue("outbox gone", db.outboxRows.isEmpty())
+        assertNull("no device id", db.kv(Everyday.DEVICE))
+        assertNull(db.kv(Everyday.CURSOR))
+        assertNull(db.kv(Everyday.WIPED))
+        assertNull(db.kv(Everyday.FORMER_IDS))
+        assertFalse("sync off", Everyday.syncChoice(db))
+        assertEquals(EverydayRunner.UNLINKED, Everyday.notice(db))
+    }
+
+    @Test fun deviceUnlinkedOnAPullErasesThisPhonesEverydayData() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val registered = server.registerCalls
+
+        failsWith(401) { r.round() }
+
+        assertErased()
+        assertEquals("not registered again", registered, server.registerCalls)
+        server.refuse = { null }
+        val calls = server.calls
+        assertNull("no more rounds: the phone has no device", r.round())
+        assertEquals("nothing sent after the erase", calls, server.calls)
+    }
+
+    /**
+     * PR #31 review 1: hours kept only on this phone (no device ever) survive an unlinked sign-in at turn-on: sync stays
+     * off, the sign-in goes (Settings offers Sign in again), and nothing says data was erased.
+     */
+    @Test fun neverSyncedHistorySurvivesDeviceUnlinkedWhileTurningOn() = runTest {
+        history()
+        val kept = db.hours.toMap()
+        var forgot = 0
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, forgetSignIn = { forgot++ }, erased = { erasedCalls++ })
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+
+        failsWith(401) { r.turnOn() }
+
+        assertEquals("the local history stays", kept, db.hours.toMap())
+        assertFalse(Everyday.syncChoice(db))
+        assertNull("no unlinked notice: nothing was erased", Everyday.notice(db))
+        assertNull(db.kv(Everyday.DEVICE))
+        assertEquals("the sign-in goes", 1, forgot)
+        assertEquals(0, erasedCalls)
+    }
+
+    /**
+     * Review of the fixes, 9: never synced, the first push fails, and switching the server back off is answered
+     * unlinked: the history still stays (the snapshot taken before turning on decides, not the device just made).
+     */
+    @Test fun neverSyncedHistorySurvivesAnUnlinkedSwitchOffAfterAFailedFirstPush() = runTest {
+        history()
+        val kept = db.hours.values.map { it.seconds }
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(0) { runner().turnOn() }
+        // re-keyed to the server's id by the first join, but every hour is still here
+        assertEquals("the local history stays", kept, db.hours.values.map { it.seconds })
+        assertFalse(Everyday.syncChoice(db))
+        assertNull(Everyday.notice(db))
+    }
+
+    /**
+     * Review of the #33 fixes: after that failed first push the phone keeps its server device id and queued outbox, but
+     * nothing ever reached the server; a second turn-on answered unlinked on the device list still keeps the hours.
+     */
+    @Test fun aSecondTurnOnAfterAFailedFirstPushStillKeepsNeverSyncedHistory() = runTest {
+        history()
+        val kept = db.hours.values.map { it.seconds }
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(0) { r.turnOn() }
+        assertNotNull("the device id is still kept", db.kv(Everyday.DEVICE))
+
+        server.beforePush = null
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.turnOn() }
+
+        assertEquals("nothing reached the server: the history stays", kept, db.hours.values.map { it.seconds })
+        assertFalse(Everyday.syncChoice(db))
+        assertNull("no unlinked notice: nothing was erased", Everyday.notice(db))
+        assertEquals(0, erasedCalls)
+    }
+
+    /** A phone that did sync before still erases when turning on again finds it unlinked. */
+    @Test fun aPhoneThatSyncedBeforeStillErasesWhenTurningOnFindsItUnlinked() = runTest {
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        syncedWithData(r)
+        r.turnOff()
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+
+        failsWith(401) { r.turnOn() }
+
+        assertErased()
+        assertEquals("the reminders went: the alarm is set again", 1, erasedCalls)
+    }
+
+    /** Review 6: a background erase (the job's round) sets the reminder alarm again; an answer that erases nothing doesn't. */
+    @Test fun anUnlinkedEraseInTheRoundAsksForAReminderCheckOnce() = runTest {
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        syncedWithData(r)
+        server.refuse = { if (it == "pull" || it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertEquals(1, erasedCalls)
+        runCatching { r.deleteEverything() } // a second unlinked answer erases nothing more
+        assertEquals(1, erasedCalls)
+    }
+
+    /** Review 7: the notice is kept as its kind, so the copy can change; one stored as copy by an earlier build still reads. */
+    @Test fun theNoticeIsStoredAsAKindAndAnOldCopyStillReads() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertEquals(Everyday.NOTICE_UNLINKED, db.kv(Everyday.NOTICE))
+
+        db.setKv(
+            Everyday.NOTICE,
+            "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on.",
+        )
+        assertEquals(Everyday.NOTICE_UNLINKED, Everyday.noticeKind(db))
+        assertEquals("rewritten as its kind", Everyday.NOTICE_UNLINKED, db.kv(Everyday.NOTICE))
+        assertTrue(UnlinkedNotice { store }.pending())
+
+        db.setKv(Everyday.NOTICE, "This phone was removed from your account. Sync is off; turn it on again.")
+        assertEquals(EverydayRunner.REMOVED, Everyday.notice(db))
+        assertEquals(Everyday.NOTICE_REMOVED, db.kv(Everyday.NOTICE))
+    }
+
+    @Test fun deviceUnlinkedOnTheSwitchOffErases() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        r.turnOff() // no error for the person: off here either way
+        assertErased()
+    }
+
+    @Test fun deviceUnlinkedOnThePresencePingErases() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        ping = Ping(now, now)
+        server.refuse = { if (it == "putPresence") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertErased()
+    }
+
+    @Test fun aPlain401MeansSignInAgainAndErasesNothing() = runTest {
+        val r = runner()
+        val id = syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, "unauthorized", "You're signed out. Sign in again.") else null }
+
+        failsWith(401) { r.round() }
+
+        assertEquals(id, db.kv(Everyday.DEVICE))
+        assertTrue(Everyday.syncChoice(db))
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(1, db.outboxRows.values.count { it.t == "usage_hour" })
+        assertNull(Everyday.notice(db))
     }
 
     // ---- a server that never answers ----

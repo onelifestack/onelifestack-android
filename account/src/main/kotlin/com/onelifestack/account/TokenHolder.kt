@@ -86,6 +86,34 @@ class TokenHolder(
     }
 
     /**
+     * [accessToken], but a sign-in that ended because this device was unlinked elsewhere ([unlinked]) is
+     * [DeviceUnlinked] rather than null, so the app erases instead of only asking to sign in again.
+     */
+    suspend fun checkedAccessToken(): String? = accessToken() ?: if (unlinked()) throw DeviceUnlinked() else null
+
+    /** [renew], with [checkedAccessToken]'s [DeviceUnlinked]. */
+    suspend fun checkedRenew(failed: String): String? = renew(failed) ?: if (unlinked()) throw DeviceUnlinked() else null
+
+    /**
+     * The API itself answered 401 `device_unlinked` (no refresh was tried: none can help): this sign-in is over, as if
+     * the refresh had been refused for that reason. Tokens dropped locally (the server already ended the session),
+     * [unlinked] kept. Nothing stored: nothing to do.
+     */
+    suspend fun signOutUnlinked() {
+        lock.withLock {
+            if (runCatching { secrets.getString(Secrets.ACCESS) }.getOrNull() != null) discard(unlinked = true)
+        }
+    }
+
+    /**
+     * The last sign-in ended because this device was unlinked on another device or browser (the refresh was refused
+     * with [TokenRefused.DEVICE_UNLINKED]), and nobody signed in or out since. Kept across restarts. Off the main thread.
+     */
+    fun unlinked(): Boolean = runCatching {
+        secrets.getString(Secrets.UNLINKED) != null && secrets.getString(Secrets.ACCESS) == null
+    }.getOrDefault(false)
+
+    /**
      * For a caller that read a token a while ago (a sync round, a screen held open): this phone's current access
      * token, refreshed if needed, when [token] is it or one it replaced in this process; anything else (a pairing's
      * token) as it is. An `IOException` as [accessToken].
@@ -154,7 +182,13 @@ class TokenHolder(
         )
         t.refresh?.let { values[Secrets.REFRESH] = it.encodeToByteArray() }
         secrets.putAll(values)
+        forgetUnlinked()
         return read().also { publish(it) }
+    }
+
+    /** A sign-in is held again (stored here, or written by another path of the app): an old unlink no longer counts. */
+    private fun forgetUnlinked() {
+        runCatching { if (secrets.get(Secrets.UNLINKED) != null) secrets.remove(Secrets.UNLINKED) }
     }
 
     /** The tokens were changed or removed by someone else in this process (the app's own sign-out, a wipe). */
@@ -174,7 +208,7 @@ class TokenHolder(
         } catch (e: TokenRefused) {
             failures = 0
             coolUntil = 0
-            discard()
+            discard(unlinked = e.error == TokenRefused.DEVICE_UNLINKED)
             return@withContext null
         } catch (e: IOException) {
             failures++
@@ -201,14 +235,27 @@ class TokenHolder(
         }
     }
 
-    /** Drops the tokens and says signed out, even if the write fails (the in-memory copy is gone anyway). Under [lock]. */
-    private fun discard() {
+    /**
+     * Drops the tokens and says signed out, even if the write fails (the in-memory copy is gone anyway). [unlinked]:
+     * the server said this device was unlinked elsewhere, kept as [Secrets.UNLINKED]; any other end clears it. Under [lock].
+     */
+    private fun discard(unlinked: Boolean = false) {
+        // the tokens first: while one is still stored, a caller outside the lock ([current]) clears the reason
         try {
             secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // `secret_store_write_failed`: SharedPreferences has already dropped them in memory
+        }
+        try {
+            if (unlinked) secrets.putAll(mapOf(Secrets.UNLINKED to "1".encodeToByteArray()))
+            else secrets.remove(Secrets.UNLINKED)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // not kept (`secret_store_write_failed`): this end then reads as a plain sign-out and nothing is erased;
+            // the tokens are gone anyway, so nothing more is sent from this sign-in
         }
         publish(AccountState.SignedOut)
     }
@@ -220,6 +267,7 @@ class TokenHolder(
         val access = secrets.getString(Secrets.ACCESS)
         if ((access == null) != (_state.value == AccountState.SignedOut)) publish(read())
         if (access == null) return null
+        forgetUnlinked() // signed in by a path that doesn't go through [store] (a pairing): a later sign-out is plain
         return Current(access, secrets.getString(Secrets.REFRESH), secrets.getString(Secrets.ACCESS_UNTIL)?.toLongOrNull())
     }
 

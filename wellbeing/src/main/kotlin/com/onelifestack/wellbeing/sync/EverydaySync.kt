@@ -69,7 +69,9 @@ data class Ping(val usageUntil: Long?, val inUseSince: Long?) {
  *            answered it, so a round killed half-way sends the rest next time and never a batch twice
  *   presence this phone's ping ([ping]: in use or idle), so the account's other devices route reminders (#13); a
  *            failed ping never fails the round (it is only fresh for 10 minutes anyway)
- * A 404 on a push = unlinked; a 409 `sync_paused` anywhere = paused, the outbox kept. Anything else is thrown.
+ * A 404 on a push = unlinked, once the device list confirms this device is gone (a bare 404 may be a missing route);
+ * a 409 `sync_paused` anywhere = paused, the outbox kept. Anything else is thrown, 401 `device_unlinked` included
+ * ([EverydayRunner] erases on it).
  *   clock    moves up to the stamps received (at most a day ahead: one bad clock can't drag ours for good) and to the
  *            account's wipe point however far ahead it is: the server skips any change stamped below it
  *   wipe     a wipe point newer than the last one seen (kv `everyday.wipedAt`) deletes every local everyday row and
@@ -118,11 +120,14 @@ class EverydaySync(
                         val r = try {
                             api.push(deviceId, g.changes)
                         } catch (e: ApiError) {
-                            // only a push names this device: there a 404 means the server doesn't know it (unlinked)
-                            if (e.status == 404) return res.copy(unlinked = true)
+                            // only a push names this device, but a bare 404 `not_found` may also be a route this
+                            // server doesn't have: the device list says whether this device is really gone
+                            if (e.status == 404 && api.devices().none { it.id == deviceId }) return res.copy(unlinked = true)
                             throw e
                         }
                         res = res.copy(pushed = res.pushed + r.accepted, skipped = res.skipped + r.skipped)
+                        // the server took this phone's changes: from now on an unlinked answer erases ([Everyday.everSynced])
+                        db.tx { if (db.kv(Everyday.PUSHED) == null) db.setKv(Everyday.PUSHED, "1") }
                     }
                     db.tx { db.dropOutbox(g.upTo) }
                 }
@@ -140,7 +145,7 @@ class EverydaySync(
                 try {
                     api.putPresence(deviceId, p.usageUntil, p.inUseSince)
                 } catch (e: ApiError) {
-                    if (Everyday.isSyncPaused(e)) throw e // paused below
+                    if (Everyday.isSyncPaused(e) || Everyday.isUnlinked(e)) throw e // paused below; unlinked: erased
                     // anything else: the next round pings again; the data above is already sent
                 }
             }
@@ -298,10 +303,26 @@ object Everyday {
 
     /** Server ids this phone had before (newline-separated): their rows are already here under the current id. */
     const val FORMER_IDS = "everyday.formerIds"
+
+    /** Set once a push was accepted by the server: this phone's own changes reached the account ([everSynced]). */
+    const val PUSHED = "everyday.pushed"
     val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
-    /** What Settings says once, until sync is turned on again (kv; the job finds it while the app is closed). */
+    /**
+     * What Settings says once, until sync is turned on again (kv; the job finds it while the app is closed). Holds a
+     * kind ([NOTICE_UNLINKED], [NOTICE_REMOVED]), never the copy, so the wording can change without stranding a stored
+     * notice; [noticeKind] reads one stored as copy by an earlier build.
+     */
     const val NOTICE = "everyday.notice"
+    const val NOTICE_UNLINKED = "unlinked"
+    const val NOTICE_REMOVED = "removed"
+
+    /**
+     * The copy earlier builds stored in [NOTICE] (frozen: never edit these, they only recognise what is already on a
+     * phone).
+     */
+    private const val LEGACY_UNLINKED = "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
+    private const val LEGACY_REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
 
     /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
     val lock = Mutex()
@@ -324,10 +345,61 @@ object Everyday {
 
     fun syncChoice(db: LocalStore): Boolean = db.kv(SYNC) == "on"
 
-    /** The notice for Settings ([NOTICE]), or null. */
-    fun notice(db: LocalStore): String? = db.tx { db.kv(NOTICE) }
+    /**
+     * The kind of notice kept for Settings ([NOTICE]), or null. A notice an earlier build stored as its copy is
+     * rewritten as its kind here (once); anything else unknown is no notice.
+     */
+    fun noticeKind(db: LocalStore): String? = db.tx {
+        when (val v = db.kv(NOTICE)) {
+            null -> null
+            NOTICE_UNLINKED, NOTICE_REMOVED -> v
+            LEGACY_UNLINKED -> NOTICE_UNLINKED.also { db.setKv(NOTICE, it) }
+            LEGACY_REMOVED -> NOTICE_REMOVED.also { db.setKv(NOTICE, it) }
+            else -> null
+        }
+    }
+
+    /** The notice for Settings, as the person reads it ([EverydayRunner.UNLINKED], [EverydayRunner.REMOVED]), or null. */
+    fun notice(db: LocalStore): String? = when (noticeKind(db)) {
+        NOTICE_UNLINKED -> EverydayRunner.UNLINKED
+        NOTICE_REMOVED -> EverydayRunner.REMOVED
+        else -> null
+    }
 
     internal fun isSyncPaused(e: ApiError) = e.status == 409 && e.code == "sync_paused"
+
+    /** 401 `device_unlinked`: this phone was unlinked from the account elsewhere ([eraseUnlinked]); any other 401 isn't. */
+    fun isUnlinked(e: Throwable) = e is ApiError && e.status == 401 && e.code == ApiError.DEVICE_UNLINKED
+
+    /**
+     * This phone was unlinked from the account on another device or browser (401 `device_unlinked`): its everyday
+     * data is erased here, as "delete everything" empties it (every everyday table and the outbox), with the device
+     * id, former ids, cursor and last wipe point, and sync is off; [notice] says so once (until sync is turned on
+     * again). One transaction. Only when this phone had an account device or the sync choice on, so a second answer
+     * (the holder keeps saying it until someone signs in) erases nothing more and tells nothing twice. The local id
+     * ([LocalDevice.KEY]) and the screen-time reader's state stay: what was read before isn't read again. Answers
+     * whether it erased.
+     */
+    suspend fun eraseUnlinked(db: LocalStore): Boolean = lock.withLock {
+        db.tx {
+            if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx false
+            db.clearEveryday()
+            for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED, PUSHED)) db.deleteKv(k)
+            db.setKv(SYNC, "off")
+            db.setKv(NOTICE, NOTICE_UNLINKED)
+            // a read under way with the server's id is refused and reads again under the local one
+            db.tracker()?.let { db.putTracker(it.copy(version = it.version + 1)) }
+            true
+        }
+    }
+
+    /**
+     * Whether anything was ever exchanged with the account: a push the server accepted ([PUSHED]) or account data
+     * pulled down here (a pull cursor). A phone that never synced has only local history, which an unlinked sign-in
+     * must not erase. A device id, a former id, a wipe point or a queued change alone don't count: a first push that
+     * failed leaves all of them while nothing reached the server (review of the #33 fixes).
+     */
+    fun everSynced(db: LocalStore): Boolean = db.kv(PUSHED) != null || db.kv(CURSOR) != null
 
     /** Raises this phone's clock (kv `st.hlc`) to [stamp] when that is later; never lowers it. */
     fun raiseClock(db: LocalStore, stamp: String) {
@@ -436,6 +508,22 @@ object Everyday {
             if (SERVER_HLC.matches(wipedAt)) raiseClock(db, wipedAt)
         }
         wipedAt
+    }
+
+    /**
+     * Signed out, "Delete all screen-time data on this phone": the everyday tables and the outbox are emptied here only;
+     * nothing is asked of the server. The device id, sync choice, cursor and wipe point stay, so a later sign-in goes on
+     * from where it was (the server's copy is not pulled back down). A read under way is refused (its version
+     * bumped) and reads again over the emptied tables.
+     *
+     * Known limit (PR #31 review, for the owner): with a device kept, the hour in progress at the delete is counted
+     * again from zero, and once signed in that partial hour replaces the server's (newer stamp).
+     */
+    suspend fun deleteLocal(db: LocalStore) = lock.withLock {
+        db.tx {
+            db.clearEveryday()
+            db.tracker()?.let { db.putTracker(it.copy(version = it.version + 1)) }
+        }
     }
 
     /**

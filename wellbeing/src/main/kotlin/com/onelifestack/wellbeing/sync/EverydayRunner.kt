@@ -23,6 +23,10 @@ import java.time.ZoneId
  * A round that finds the phone removed from the account ([RoundResult.unlinked]) registers again here, after the
  * round, since [Everyday.lock] is not reentrant: the rows and the outbox move to the new id and, the old device gone,
  * the choice is off ([Everyday.ensureDevice]); Settings then says so ([REMOVED]) until sync is turned on again.
+ *
+ * A 401 `device_unlinked` from any of it (the API's answer, or the account's refresh refused for that reason) means
+ * this phone was unlinked from the account on another device or browser: its everyday data is erased, sync is off and
+ * Settings says so once ([UNLINKED], [Everyday.eraseUnlinked]). Any other 401 only means "sign in again".
  */
 class EverydayRunner(
     private val store: () -> LocalStore,
@@ -33,15 +37,33 @@ class EverydayRunner(
     /** This phone's presence for each round's ping (the tracker and the screen); null: none. */
     private val ping: suspend () -> Ping? = { null },
     private val timeoutMs: Long = Everyday.TIMEOUT_MS,
+    /**
+     * After an unlinked erase: this app's own sign-in is dropped too (the web forgets it), so Settings offers Sign in
+     * rather than a switch that would only be refused again.
+     */
+    private val forgetSignIn: suspend () -> Unit = {},
+    /**
+     * After an unlinked erase actually erased (the reminders went with it): the app sets the reminder alarm again, as
+     * after "Delete everything". Errors are ignored: the data is gone either way.
+     */
+    private val erased: suspend () -> Unit = {},
 ) {
     private val mutex = Mutex()
 
-    /** Turns sync on (after the privacy copy was confirmed). Throws the failing step's error, the choice back off. */
+    /**
+     * Turns sync on (after the privacy copy was confirmed). Throws the failing step's error, the choice back off.
+     *
+     * A 401 `device_unlinked` here erases only a phone that had synced before ([Everyday.everSynced], read before the
+     * choice is set on): a phone that never synced keeps all its local history, sync stays off, and only the sign-in
+     * is dropped, so Settings offers Sign in again (the unlinked sign-in can't add a device anyway).
+     */
     suspend fun turnOn() = mutex.withLock {
         val db = store()
-        db.tx {
-            db.setKv(Everyday.SYNC, "on")
-            db.deleteKv(Everyday.NOTICE)
+        val synced = db.tx {
+            Everyday.everSynced(db).also {
+                db.setKv(Everyday.SYNC, "on")
+                db.deleteKv(Everyday.NOTICE)
+            }
         }
         var switchedOn: String? = null
         try {
@@ -50,20 +72,87 @@ class EverydayRunner(
             switchedOn = id
             roundLocked(db, id)
         } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
+            if (Everyday.isUnlinked(e)) {
+                // sync off either way; the server no longer knows this phone, so no switch to set
+                if (synced) erase(db) else keepLocal(db)
+                throw e
+            }
             db.tx { db.setKv(Everyday.SYNC, "off") }
             // the server's switch back off too, as far as it can be reached, so it matches the phone's choice
-            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id) } }
+            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id, erases = synced) } }
             throw e
         }
     }
 
-    /** The server's switch off, bounded; a failure is left for the next turn-on or turn-off. */
-    private suspend fun serverOff(id: String) {
+    /**
+     * The server's switch off, bounded; a failure is left for the next turn-on or turn-off. [erases]: a
+     * `device_unlinked` answer erases this phone's everyday data (false: only for a phone that never synced before).
+     */
+    private suspend fun serverOff(id: String, erases: Boolean = true) {
         try {
             Everyday.bounded(timeoutMs) { api.setSync(id, false) }
         } catch (e: ApiError) {
-            // off here whatever the server says: a paused phone sends nothing
+            // off here whatever the server says: a paused phone sends nothing; unlinked elsewhere: erased too
+            if (Everyday.isUnlinked(e)) {
+                if (erases) erase(store()) else keepLocal(store())
+            }
         }
+    }
+
+    /** Unlinked while turning on a phone that never synced: its history stays, sync is off, the sign-in goes. */
+    private suspend fun keepLocal(db: LocalStore) = withContext(NonCancellable) {
+        db.tx { db.setKv(Everyday.SYNC, "off") }
+        forget()
+    }
+
+    /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
+    private suspend fun erase(db: LocalStore) = withContext(NonCancellable) {
+        val gone = Everyday.eraseUnlinked(db)
+        forget()
+        if (gone) {
+            try {
+                erased()
+            } catch (e: Exception) {
+                // the reminder check runs again on the next job anyway
+            }
+        }
+    }
+
+    private suspend fun forget() {
+        try {
+            forgetSignIn()
+        } catch (e: Exception) {
+            // the data is gone either way; the sign-in ends on its next refusal
+        }
+    }
+
+    /** [block], erasing this phone's everyday data first when the server says it was unlinked elsewhere. */
+    private suspend fun <T> unlinkedErases(db: LocalStore, block: suspend () -> T): T = try {
+        block()
+    } catch (e: ApiError) {
+        if (Everyday.isUnlinked(e)) erase(db)
+        throw e
+    }
+
+    /**
+     * Settings' "Delete everything" (after its confirm): [Everyday.deleteEverything] on the server, then here. Signed in
+     * only; works with sync on or off (the server may hold this phone's data from before). Throws the server's error,
+     * nothing deleted here then; unlinked elsewhere, this phone's data is erased anyway (and the error thrown). Not
+     * cancellable (bounded instead): once the server may have deleted, leaving Settings must not skip the local clear.
+     */
+    suspend fun deleteEverything() = withContext(NonCancellable) {
+        mutex.withLock {
+            val db = store()
+            unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api) } }
+        }
+    }
+
+    /**
+     * Signed out, Settings' "Delete all screen-time data on this phone" (after its confirm): this phone's everyday data
+     * only ([Everyday.deleteLocal]); no call. Not cancellable, like [deleteEverything].
+     */
+    suspend fun deleteLocal() = withContext(NonCancellable) {
+        mutex.withLock { Everyday.deleteLocal(store()) }
     }
 
     /**
@@ -84,7 +173,7 @@ class EverydayRunner(
     suspend fun round(): RoundResult? = mutex.withLock {
         val db = store()
         val id = db.tx { db.kv(Everyday.DEVICE) } ?: return@withLock null
-        roundLocked(db, id)
+        unlinkedErases(db) { roundLocked(db, id) }
     }
 
     private suspend fun roundLocked(db: LocalStore, id: String): RoundResult {
@@ -94,7 +183,7 @@ class EverydayRunner(
                 Everyday.ensureDevice(db, api, deviceName(), now, phoneZone(), timeoutMs)
             } finally {
                 // the round only runs with the choice on: off now means the device was gone from the account
-                db.tx { if (!Everyday.syncChoice(db)) db.setKv(Everyday.NOTICE, REMOVED) }
+                db.tx { if (!Everyday.syncChoice(db)) db.setKv(Everyday.NOTICE, Everyday.NOTICE_REMOVED) }
             }
         }
         return r
@@ -102,5 +191,11 @@ class EverydayRunner(
 
     companion object {
         const val REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
+
+        /**
+         * Told once after this phone was unlinked from the account on another device or browser (401
+         * `device_unlinked`): its everyday data was erased here (new wording, for the owner's review).
+         */
+        const val UNLINKED = "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
     }
 }

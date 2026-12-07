@@ -92,6 +92,17 @@ class HttpTokenEndpointTest {
         }
     }
 
+    /** This phone was unlinked from another device: the refresh token is refused with that reason (problem+json). */
+    @Test fun aDeviceUnlinkedRefreshIsRefusedAsUnlinked() = runTest {
+        answer = { 401 to """{"status":401,"title":"Unauthorized","code":"device_unlinked","detail":"This device was unlinked"}""" }
+        try {
+            endpoint.refresh("r1")
+            fail()
+        } catch (e: TokenRefused) {
+            assertEquals(TokenRefused.DEVICE_UNLINKED, e.error)
+        }
+    }
+
     @Test fun aServerErrorIsNotARefusal() = runTest {
         // a 500 or a 503 while the server restarts says nothing about the sign-in: try again later
         answer = { 503 to "" }

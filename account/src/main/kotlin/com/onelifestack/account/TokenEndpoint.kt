@@ -21,7 +21,22 @@ data class Tokens(val access: String, val refresh: String?, val expiresInSec: Lo
  * The accounts host said no to a code or a refresh token (400 `invalid_grant`, or 401): the sign-in is over. Only
  * this ends a sign-in; a network failure or a server error is an [IOException] and keeps it.
  */
-class TokenRefused(val error: String) : Exception(error)
+class TokenRefused(val error: String) : Exception(error) {
+    companion object {
+        /**
+         * The refresh token was refused because this device was unlinked from the account on another device or
+         * browser (a 401 problem+json with this `code`, docs/API.md "Errors"): the apps erase their local data on it.
+         */
+        const val DEVICE_UNLINKED = "device_unlinked"
+    }
+}
+
+/**
+ * This phone's sign-in ended because the device was unlinked from the account on another device or browser
+ * ([TokenRefused.DEVICE_UNLINKED]). Not an `IOException` (that means "offline, keep everything") and not a plain
+ * sign-out (that never erases): the app erases its local data and says so once.
+ */
+class DeviceUnlinked : Exception(TokenRefused.DEVICE_UNLINKED)
 
 /** `POST /oauth2/token` as the public client `ols-android` (PKCE, no secret). */
 interface TokenEndpoint {
@@ -71,12 +86,13 @@ class HttpTokenEndpoint(
     )
 
     /**
-     * Only `invalid_grant` refuses a refresh token (it signs the phone out); any other 400/401 (a bad request, a
-     * proxy's page during a deploy) is an [IOException] and every token is kept.
+     * Only `invalid_grant` refuses a refresh token (it signs the phone out), or a 401 whose problem `code` is
+     * `device_unlinked` ([TokenRefused.DEVICE_UNLINKED]: signed out, and the apps erase); any other 400/401 (a bad
+     * request, a proxy's page during a deploy) is an [IOException] and every token is kept.
      */
     override suspend fun refresh(refreshToken: String): Tokens = post(
         "grant_type" to "refresh_token", "client_id" to clientId, "refresh_token" to refreshToken,
-        refused = { it == "invalid_grant" },
+        refused = { it == "invalid_grant" || it == TokenRefused.DEVICE_UNLINKED },
     )
 
     private suspend fun post(vararg fields: Pair<String, String>, refused: (String?) -> Boolean): Tokens {
@@ -84,7 +100,9 @@ class HttpTokenEndpoint(
         val req = Request.Builder().url(endpoints().token).header("Accept", "application/json").post(form).build()
         return client.newCall(req).await().use { r ->
             val o = json(r)
-            val error = o?.optString("error")?.ifEmpty { null }
+            // OAuth's `error`, or (only for an unlinked device, on a 401) the problem details' `code`
+            val unlinked = r.code == 401 && o?.optString("code") == TokenRefused.DEVICE_UNLINKED
+            val error = if (unlinked) TokenRefused.DEVICE_UNLINKED else o?.optString("error")?.ifEmpty { null }
             when {
                 (r.code == 400 || r.code == 401) && refused(error) -> throw TokenRefused(error ?: "invalid_grant")
                 !r.isSuccessful -> throw IOException("token endpoint ${r.code}${error?.let { " $it" }.orEmpty()}")

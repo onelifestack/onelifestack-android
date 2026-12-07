@@ -167,6 +167,7 @@ interface UsageDao {
     @Query("delete from st_kv where `key` = :key") fun deleteKv(key: String)
     @Query("update st_outbox set change = :change where seq = :seq") fun replaceOutbox(seq: Long, change: String)
     @Query("delete from st_outbox where seq = :seq") fun deleteOutbox(seq: Long)
+    @Query("select * from st_outbox where seq > :after order by seq limit :limit") fun outboxAfter(after: Long, limit: Int): List<OutboxEntity>
     @Query("delete from st_usage_hour where hlc is null or hlc <= :h") fun dropHoursStampedUpTo(h: String)
     @Query("delete from st_session where hlc is null or hlc <= :h") fun dropSessionsStampedUpTo(h: String)
     @Query("delete from st_app where hlc is null or hlc <= :h") fun dropAppsStampedUpTo(h: String)
@@ -302,6 +303,7 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
     override fun deleteKv(key: String) = dao.deleteKv(key)
     override fun replaceOutbox(seq: Long, c: Change) = dao.replaceOutbox(seq, RowJson.change(c))
     override fun deleteOutbox(seq: Long) = dao.deleteOutbox(seq)
+    override fun outboxAfter(afterSeq: Long, limit: Int) = dao.outboxAfter(afterSeq, limit).map { it.seq to RowJson.change(it.change) }
     override fun dropStampedUpTo(hlc: String) {
         dao.dropHoursStampedUpTo(hlc)
         dao.dropSessionsStampedUpTo(hlc)

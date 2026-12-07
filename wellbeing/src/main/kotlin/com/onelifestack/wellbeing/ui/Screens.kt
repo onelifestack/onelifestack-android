@@ -3,6 +3,7 @@ package com.onelifestack.wellbeing.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 /** The main app's screens, without the account ones. Buttons are at least 48 dp tall; every screen scrolls. */
@@ -35,23 +37,50 @@ fun AppScreens(model: AppController, screen: Screen) {
     // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
     BackHandler(enabled = Nav.back(screen) != Nav.Back.Exit) { model.back() }
     val reset by model.historyReset.collectAsStateWithLifecycle()
-    Column {
-        if (reset) HistoryResetNotice(model::dismissHistoryReset)
-        Box(Modifier.weight(1f)) { WithTabBar(screen, model) { ScreenBody(model, screen) } }
+    val unlinked by model.unlinked.collectAsStateWithLifecycle()
+    BoxWithConstraints {
+        // at most [NOTICES_MAX] of the screen, but never so little that OK and a line of text can't show (landscape)
+        val cap = maxOf(maxHeight * NOTICES_MAX, NOTICE_MIN).coerceAtMost(maxHeight)
+        Column {
+            // one notice at a time (the unlinked one first; the other shows after its OK): its text scrolls within
+            // the cap, its OK stays in view
+            if (unlinked || reset) Column(Modifier.heightIn(max = cap).testTag(NOTICES_TAG)) {
+                if (unlinked) OneTimeNotice(com.onelifestack.wellbeing.sync.EverydayRunner.UNLINKED, model::dismissUnlinked)
+                else OneTimeNotice(HISTORY_RESET, model::dismissHistoryReset)
+            }
+            Box(Modifier.weight(1f)) { WithTabBar(screen, model) { ScreenBody(model, screen) } }
+        }
     }
 }
 
-/** Once after a lost Keystore key: the database could not be read, so it started anew. */
+/** The share of the screen's height a one-time notice may take (PR #31 review 2: large font). */
+private const val NOTICES_MAX = 0.4f
+
+/** A notice's floor: its padding (24), spacing (8), the 48 dp OK and one line of text at font scale 2.0 (48). */
+private val NOTICE_MIN = 128.dp
+internal const val NOTICES_TAG = "notices"
+
+/**
+ * Told once above every screen, until OK: after a lost Keystore key (the database could not be read, so it started
+ * anew), or after this phone was unlinked from the account elsewhere (its everyday data erased). The text scrolls
+ * within the height it is given; OK is outside the scroll, always reachable.
+ */
 @Composable
-private fun HistoryResetNotice(onOk: () -> Unit) = Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(HISTORY_RESET, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
-        TextButton(onClick = onOk, modifier = Modifier.heightIn(min = 48.dp)) { Text("OK") }
+private fun OneTimeNotice(text: String, onOk: () -> Unit) =
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text,
+                Modifier.weight(1f, fill = false).heightIn(min = 24.dp).verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            TextButton(onClick = onOk, modifier = Modifier.heightIn(min = 48.dp)) { Text("OK") }
+        }
     }
-}
 
 internal const val HISTORY_RESET =
     "Your history on this phone was reset. This phone's secure key store lost the key that protected it, so the screen time and reminders kept here couldn't be read any more and were deleted."
