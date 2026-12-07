@@ -310,13 +310,13 @@ private fun AppRows(rows: List<Insights.AppRow>, onOpen: ((Insights.AppRow) -> U
 
 /** Home's summary of every device (above this phone's own list). */
 @Composable
-internal fun HomeSummaryView(model: AppController, s: HomeSummary) {
+internal fun HomeSummaryView(model: AppController, s: HomeSummary, usageOff: Boolean) {
     Small(s.dateLine)
     Text(s.greeting, style = MaterialTheme.typography.headlineMedium)
     s.stale.forEach { Note(it) }
     if (s.noUsage) {
         Section("Screen time today") {
-            Body("No screen time yet. Time on this phone is counted once Usage Access is on.")
+            Body(HomeModel.noUsageText(usageOff))
         }
     } else {
         val order = s.split.map { it.id }

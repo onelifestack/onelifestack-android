@@ -196,7 +196,7 @@ private fun SyncOffer(model: AppController, s: Screen.Home) = when {
 internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val context = LocalContext.current
     s.handover?.let { HandoverCard(model, s, it) }
-    s.summary?.let { HomeSummaryView(model, it) }
+    s.summary?.let { HomeSummaryView(model, it, s.usageOff) }
     Title("Today on this phone")
     if (s.usageOff) {
         Error("Screen time is off: Usage Access isn't on for My Digital Well Being, so time on this phone isn't being counted. Missing time is shown as missing, not as zero.")

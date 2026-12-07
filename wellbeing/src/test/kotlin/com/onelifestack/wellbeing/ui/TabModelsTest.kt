@@ -155,4 +155,15 @@ class TabModelsTest {
         assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), week.bars.map { it.label })
         assertEquals("Mon 9 Mar – Sun 15 Mar", week.title)
     }
+
+    /**
+     * Device run finding: after Delete everything, Home said "counted once Usage Access is on" with Usage Access on.
+     * With access on, an empty day says nothing is counted yet; the Usage Access line only when it is off.
+     */
+    @Test fun anEmptyDayBlamesUsageAccessOnlyWhenItIsOff() {
+        assertEquals(HomeModel.NO_USAGE_YET, HomeModel.noUsageText(usageOff = false))
+        assertEquals(HomeModel.NO_USAGE_ACCESS_OFF, HomeModel.noUsageText(usageOff = true))
+        assertTrue(HomeModel.NO_USAGE_ACCESS_OFF.contains("Usage Access"))
+        assertTrue(!HomeModel.NO_USAGE_YET.contains("Usage Access"))
+    }
 }
