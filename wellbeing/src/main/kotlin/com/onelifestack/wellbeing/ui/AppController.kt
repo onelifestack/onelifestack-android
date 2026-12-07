@@ -320,7 +320,10 @@ class AppController(
         }
     }
 
-    /** Sync on from the card: null when on, else what to say (it stays off). */
+    /**
+     * Sync on from the card: null when on, else what to say (it stays off). Answered 401 `device_unlinked`: the sign-in
+     * is over (this app marked itself signed out), so the card turns to its Sign in offer, never "check your connection".
+     */
     private suspend fun turnOnFromCard(): String? {
         val on = turnOnSync ?: return SYNC_NOT_YET
         return try {
@@ -328,6 +331,14 @@ class AppController(
             null
         } catch (e: CancellationException) {
             throw e
+        } catch (e: com.onelifestack.core.net.ApiError) {
+            log("sync not turned on from the handover card: $e", null)
+            if (isUnlinked(e)) {
+                offerSignedOut = true
+                null // the card's Sign in copy says it (HANDOVER_SIGN_IN); an erase has its own notice too
+            } else {
+                SYNC_FAILED
+            }
         } catch (e: Exception) {
             log("sync not turned on from the handover card", e)
             SYNC_FAILED

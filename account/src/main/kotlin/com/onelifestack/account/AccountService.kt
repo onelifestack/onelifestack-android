@@ -94,6 +94,18 @@ abstract class AccountService : Service() {
             }
         }
 
+        override fun unlinked(token: String?) {
+            check()
+            if (token == null) return
+            try {
+                runBlocking { holder().signOutUnlinked(token) }
+            } catch (e: RuntimeException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalStateException(UNAVAILABLE)
+            }
+        }
+
         override fun listen(listener: IAccountListener?) {
             check()
             listener?.let { listeners.register(it) }

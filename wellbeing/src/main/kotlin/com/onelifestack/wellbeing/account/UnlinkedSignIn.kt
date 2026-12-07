@@ -1,0 +1,76 @@
+package com.onelifestack.wellbeing.account
+
+import com.onelifestack.account.Secrets
+import kotlinx.coroutines.CancellationException
+import java.security.MessageDigest
+
+/**
+ * Whether this app counts as signed in, after a 401 `device_unlinked` (fix of the unlink device run). The phone's
+ * sign-in may be the main app's, which learns of the unlink only on its own next call: until then its state still says
+ * signed in, and Home's card offered "Turn sync on", which the server refused again.
+ *
+ * So an unlinked answer ([unlinked]) keeps its own mark here: a hash of the access token the server refused (kept in
+ * this app's [secrets], never the token). While the mark is there this app is signed out, whatever the account's state
+ * says. It goes when the account itself says signed out (from then on its state is the truth again), when the account
+ * hands out another token (the person signed in again, in the main app or here), or on a sign-in finished here
+ * ([signedInHere]). [unlinked] also tells the account ([forget]): this app's own sign-in ends, and the main app is
+ * asked to drop the same session ([com.onelifestack.account.AccountClient.signOutUnlinked]).
+ */
+class UnlinkedSignIn(
+    private val secrets: Secrets,
+    /** The account's own answer: signed in (the main app's sign-in, or this app's). */
+    private val accountSignedIn: suspend () -> Boolean,
+    /** The account's current access token, null when signed out; may throw (offline, unlinked). */
+    private val token: suspend () -> String?,
+    /** The token the server just refused (the last one handed out for a call); null if none is known. */
+    private val refused: () -> String?,
+    /** Ends the sign-in on the account's side (this app's own; the main app is told). */
+    private val forget: suspend () -> Unit = {},
+) {
+    /** A 401 `device_unlinked`: marked signed out here first, then the account is told. */
+    suspend fun unlinked() {
+        runCatching { secrets.putAll(mapOf(MARK to (refused()?.let(::hash) ?: ANY).encodeToByteArray())) }
+        forget()
+    }
+
+    /** Signed in for this app: the account says so and no unlinked mark stands (see the class). */
+    suspend fun signedIn(): Boolean {
+        val inAccount = accountSignedIn()
+        val mark = runCatching { secrets.getString(MARK) }.getOrNull() ?: return inAccount
+        if (!inAccount) {
+            clear()
+            return false
+        }
+        if (mark == ANY) return false // no token to tell a new sign-in by: until the account says signed out
+        val now = try {
+            token()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { // offline, or the account's refresh refused as unlinked: still signed out
+            return false
+        }
+        if (now == null) {
+            clear()
+            return false
+        }
+        if (hash(now) == mark) return false
+        clear() // another token: signed in again since
+        return true
+    }
+
+    /** This app's own sign-in finished: the mark goes. */
+    fun signedInHere() = clear()
+
+    private fun clear() {
+        runCatching { secrets.remove(MARK) }
+    }
+
+    private fun hash(token: String): String =
+        MessageDigest.getInstance("SHA-256").digest(token.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+    companion object {
+        /** Kept in this app's secrets, apart from the account's own names. */
+        const val MARK = "wellbeing_unlinked_sign_in"
+        private const val ANY = "any"
+    }
+}

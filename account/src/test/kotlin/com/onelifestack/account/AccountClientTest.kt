@@ -186,6 +186,34 @@ class AccountClientTest {
         assertNull(holderSecrets.getString(Secrets.ACCESS))
     }
 
+    /**
+     * Fix of the unlink device run: the API answered 401 `device_unlinked` to the holder's token, here first. The main
+     * app (holder) drops that session at once, so both apps agree the phone is signed out without the main app opened.
+     */
+    @Test fun anUnlinkedAnswerToTheHoldersTokenSignsTheHolderOut() = runTest {
+        holderInstalled()
+        val c = client()
+        assertEquals(holderToken, c.accessToken())
+        assertEquals(holderToken, c.lastToken)
+        c.signOutUnlinked()
+        assertNull(holderSecrets.getString(Secrets.ACCESS))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+        assertTrue("the main app erases too", holder.unlinked())
+        assertEquals(AccountState.SignedOut, c.state())
+    }
+
+    /** A report that arrives after the person signed in again in the main app leaves the new sign-in alone. */
+    @Test fun aLateUnlinkedReportLeavesANewerHolderSignInAlone() = runTest {
+        holderInstalled()
+        val c = client()
+        c.accessToken()
+        val newer = FakeTokenEndpoint.jwt("user-1", n = 8)
+        holderSecrets.putAll(mapOf(Secrets.ACCESS to newer.encodeToByteArray()))
+        c.signOutUnlinked()
+        assertEquals(newer, holderSecrets.getString(Secrets.ACCESS))
+        assertEquals(AccountState.SignedIn("user-1"), c.state())
+    }
+
     @Test fun anUnlinkedOwnSignInIsDeviceUnlinked() = runTest {
         val ownEndpoint = FakeTokenEndpoint().apply { refreshAnswer = { throw TokenRefused(TokenRefused.DEVICE_UNLINKED) } }
         val mine = TokenHolder(ownSecrets, { ownEndpoint }, now = { 0L })

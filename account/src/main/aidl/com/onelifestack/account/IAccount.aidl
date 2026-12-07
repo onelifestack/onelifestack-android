@@ -18,4 +18,10 @@ interface IAccount {
 
     /** Told of every change (a sign-out above all) while the caller stays bound. */
     void listen(IAccountListener listener);
+
+    /**
+     * The caller's API call with this token was answered 401 device_unlinked: the holder ends that sign-in too (only
+     * while the token is still its own). Added after version 1, last, so older holders simply ignore it.
+     */
+    void unlinked(String token);
 }
