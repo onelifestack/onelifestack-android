@@ -1,5 +1,6 @@
 package com.onelifestack.wellbeing.account
 
+import com.onelifestack.account.DeviceUnlinked
 import com.onelifestack.account.Secrets
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
@@ -31,8 +32,27 @@ class UnlinkedSignIn(
      * it never got one): marked signed out here first, then the account is told.
      */
     suspend fun unlinked(refused: String?) {
-        runCatching { secrets.putAll(mapOf(MARK to (refused?.let(::hash) ?: ANY).encodeToByteArray())) }
+        val mark = if (refused != null) hash(refused) else markNow()
+        runCatching { if (mark == null) secrets.remove(MARK) else secrets.putAll(mapOf(MARK to mark.encodeToByteArray())) }
         forget(refused)
+    }
+
+    /**
+     * No token known for the refused call: the account's token at this moment stands for that sign-in (PR #38 review
+     * 3), so a sign-out and sign-in in the main app before the next read still counts as a new sign-in. Null (no mark)
+     * when the account already says signed out: the account itself is the truth then ([DeviceUnlinked] means the same:
+     * its sign-in ended as unlinked). If the account can't be asked now (offline, unbound), [ANY]: signed out here until
+     * the account says signed out or a sign-in finishes here. That is the safe side (never "signed in" on a dead
+     * sign-in), at the cost that a sign-out and sign-in in the main app before the next read goes unnoticed until then.
+     */
+    private suspend fun markNow(): String? = try {
+        token()?.let(::hash)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DeviceUnlinked) {
+        null
+    } catch (e: Exception) {
+        ANY
     }
 
     /** Signed in for this app: the account says so and no unlinked mark stands (see the class). */

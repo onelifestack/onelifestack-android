@@ -98,6 +98,42 @@ class UnlinkedSignInTest {
         assertFalse(offline.signedIn())
     }
 
+    /**
+     * PR #38 review 3: the refused call's token isn't known (null). The mark is the account's token at that moment, not
+     * "any": a sign-out and sign-in again in the main app between two reads here counts as a new sign-in.
+     */
+    @Test fun noRefusedTokenMarksTheAccountsTokenNowSoASignOutAndInAgainCounts() = runTest {
+        signIn.unlinked(null)
+        assertFalse("signed out on the same sign-in", signIn.signedIn())
+        // signed out and back in, in the main app, with no read here in between
+        token = "B1"
+        assertTrue(signIn.signedIn())
+        assertNull(secrets.getString(UnlinkedSignIn.MARK))
+    }
+
+    @Test fun noRefusedTokenAndTheAccountSignedOutLeavesNoMark() = runTest {
+        token = null
+        signIn.unlinked(null)
+        assertNull(secrets.getString(UnlinkedSignIn.MARK))
+        val unlinkedAccount = UnlinkedSignIn(secrets, { true }, { throw com.onelifestack.account.DeviceUnlinked() })
+        unlinkedAccount.unlinked(null)
+        assertNull("the account's own sign-in ended as unlinked: it says signed out", secrets.getString(UnlinkedSignIn.MARK))
+    }
+
+    /** The account can't be asked at the unlink: signed out here until the account says signed out (the safe side). */
+    @Test fun noRefusedTokenAndNoAnswerStaysSignedOutUntilTheAccountSaysSo() = runTest {
+        var offline = true
+        val s = UnlinkedSignIn(secrets, { accountIn }, { if (offline) throw java.io.IOException("offline") else token })
+        s.unlinked(null)
+        offline = false
+        token = "B1"
+        assertFalse(s.signedIn())
+        accountIn = false
+        assertFalse(s.signedIn())
+        accountIn = true
+        assertTrue(s.signedIn())
+    }
+
     @Test fun theMarkHoldsNoToken() = runTest {
         signIn.unlinked("A1")
         assertFalse(secrets.values.values.any { it.decodeToString().contains("A1") })
