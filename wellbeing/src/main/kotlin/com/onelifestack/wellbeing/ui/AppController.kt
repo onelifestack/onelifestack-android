@@ -557,7 +557,10 @@ class AppController(
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         const val NO_BROWSER = "There's no browser on this phone to sign in with."
-        const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the background."
+        // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
+        const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
+            "background, usually within 15 minutes; some phones delay that. Until then OneLifeStack keeps counting your " +
+            "time and showing your reminders."
         const val HANDOVER_WAITING = "Waiting for Usage Access and notifications to be on for My Digital Well Being. " +
             "Until then OneLifeStack keeps counting your time and showing your reminders."
 
