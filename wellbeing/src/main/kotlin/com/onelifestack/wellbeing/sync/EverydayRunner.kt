@@ -1,0 +1,106 @@
+package com.onelifestack.wellbeing.sync
+
+import com.onelifestack.core.net.ApiError
+import com.onelifestack.wellbeing.usage.LocalStore
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+
+/**
+ * Everyday sync as the app runs it: Settings turns it on or off, the 15-minute job and "sync soon" run a round. Pure
+ * over its pieces, so the JVM tests drive it with the in-memory server. One thing at a time in this process ([mutex]):
+ * a round never starts half-way through turning sync on (the choice is on before the phone has a device), and a
+ * round's follow-up (registering again) runs before the next round.
+ *
+ * Turning on, in this order: the person's choice on (kv `everyday.sync`), then [Everyday.ensureDevice] (register and
+ * re-key; it only switches the server on for a new id), then [Everyday.setSync] on (the server's switch), then one
+ * round (the history goes up). Any step failing (or stopped) puts the choice back to off, so the phone never looks
+ * synced when it isn't, and, once the server's switch was on, that switch back off as far as it can be reached. Every
+ * server call here is bounded ([Everyday.TIMEOUT_MS]).
+ *
+ * A round that finds the phone removed from the account ([RoundResult.unlinked]) registers again here, after the
+ * round, since [Everyday.lock] is not reentrant: the rows and the outbox move to the new id and, the old device gone,
+ * the choice is off ([Everyday.ensureDevice]); Settings then says so ([REMOVED]) until sync is turned on again.
+ */
+class EverydayRunner(
+    private val store: () -> LocalStore,
+    private val api: EverydayApi,
+    private val deviceName: () -> String,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val phoneZone: () -> ZoneId = ZoneId::systemDefault,
+    /** This phone's presence for each round's ping (the tracker and the screen); null: none. */
+    private val ping: suspend () -> Ping? = { null },
+    private val timeoutMs: Long = Everyday.TIMEOUT_MS,
+) {
+    private val mutex = Mutex()
+
+    /** Turns sync on (after the privacy copy was confirmed). Throws the failing step's error, the choice back off. */
+    suspend fun turnOn() = mutex.withLock {
+        val db = store()
+        db.tx {
+            db.setKv(Everyday.SYNC, "on")
+            db.deleteKv(Everyday.NOTICE)
+        }
+        var switchedOn: String? = null
+        try {
+            val id = Everyday.ensureDevice(db, api, deviceName(), now, phoneZone(), timeoutMs)
+            Everyday.bounded(timeoutMs) { Everyday.setSync(db, api, id, true) }
+            switchedOn = id
+            roundLocked(db, id)
+        } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
+            db.tx { db.setKv(Everyday.SYNC, "off") }
+            // the server's switch back off too, as far as it can be reached, so it matches the phone's choice
+            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id) } }
+            throw e
+        }
+    }
+
+    /** The server's switch off, bounded; a failure is left for the next turn-on or turn-off. */
+    private suspend fun serverOff(id: String) {
+        try {
+            Everyday.bounded(timeoutMs) { api.setSync(id, false) }
+        } catch (e: ApiError) {
+            // off here whatever the server says: a paused phone sends nothing
+        }
+    }
+
+    /**
+     * Turns sync off: the choice first, at once (no round starts from now on; one already running finishes what it
+     * started), then the server's switch once that round is done, as far as it can be reached (the next turn-on sets
+     * it again anyway).
+     */
+    suspend fun turnOff() {
+        val db = store()
+        db.tx { db.setKv(Everyday.SYNC, "off") }
+        mutex.withLock {
+            val id = db.tx { db.kv(Everyday.DEVICE) } ?: return
+            serverOff(id)
+        }
+    }
+
+    /** One round (the job, "sync soon"); null before the phone has a device. Throws what the round throws. */
+    suspend fun round(): RoundResult? = mutex.withLock {
+        val db = store()
+        val id = db.tx { db.kv(Everyday.DEVICE) } ?: return@withLock null
+        roundLocked(db, id)
+    }
+
+    private suspend fun roundLocked(db: LocalStore, id: String): RoundResult {
+        val r = EverydaySync(db, api, id, now, phoneZone, ping, timeoutMs).round()
+        if (r.unlinked) {
+            try {
+                Everyday.ensureDevice(db, api, deviceName(), now, phoneZone(), timeoutMs)
+            } finally {
+                // the round only runs with the choice on: off now means the device was gone from the account
+                db.tx { if (!Everyday.syncChoice(db)) db.setKv(Everyday.NOTICE, REMOVED) }
+            }
+        }
+        return r
+    }
+
+    companion object {
+        const val REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
+    }
+}

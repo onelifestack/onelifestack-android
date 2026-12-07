@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.usage.ScreenTimeService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Builds [AppController] with the Android pieces and keeps it across rotation. All behaviour lives there. */
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -22,9 +24,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         db = { screenTime.store() },
         self = { screenTime.deviceId() },
         now = System::currentTimeMillis,
-        // an edit re-arms the next reminder check soon (the job runs a check after its read)
-        changed = { ScreenTimeService.checkSoon(app) },
+        // an edit re-arms the next reminder check soon (the job runs a check after its read), and goes up with sync on
+        changed = {
+            ScreenTimeService.checkSoon(app)
+            ScreenTimeService.syncSoon(app)
+        },
     )
+
+    /** Sign in from Settings: the main app's (it opens), or this app's own in the browser. */
+    private val account = object : AppController.Account {
+        override suspend fun startSignIn() = screenTime.startSignIn()
+        override suspend fun finishSignIn(redirect: String) = screenTime.finishSignIn(redirect)
+        override suspend fun cancelSignIn() = screenTime.cancelSignIn()
+    }
 
     val controller = AppController(
         scope = viewModelScope,
@@ -32,12 +44,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onboarding = Onboarding(screenTime.secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         tabsData = AndroidTabsData(app, screenTime, reminders),
+        turnOnSync = { screenTime.everyday.turnOn() },
+        turnOffSync = screenTime.everyday::turnOff,
+        account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        resetNotice = screenTime.historyReset,
     )
 
     init {
         controller.start()
         ScreenTimeService.schedule(app)
+        // this app's sign-in redirect on only while its own sign-in is under way (the Keystore and a bind: off main)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                screenTime.tidySignIn()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "sign-in redirect not tidied", e)
+            }
+        }
     }
 
     private companion object {

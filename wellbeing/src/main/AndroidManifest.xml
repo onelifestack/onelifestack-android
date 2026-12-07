@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <!-- Everyday sync with the account's server (Task 3). Nothing uses the network in this version. TLS only:
-         cleartext is off below. -->
+    <!-- Everyday sync with the account's server and this app's own sign-in, only once the person signs in and turns
+         sync on in Settings. TLS only: cleartext is off below. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
-    <!-- Task 3: this app borrows the phone's OneLifeStack account from the main app's account service, which only apps
-         signed with the same key may bind (a signature permission, declared by the :account module). Not used yet. -->
+    <!-- This app borrows the phone's OneLifeStack account from the main app's account service (AccountClient), which
+         only apps signed with the same key may bind (a signature permission, declared by the :account module). -->
     <uses-permission android:name="com.onelifestack.permission.ACCOUNT" />
     <!-- Screen time: Usage Access, turned on by the person in system settings after a reason screen. A special
          access, not a runtime grant, hence ProtectedPermissions. Granted to this app only: a grant to the main app
@@ -29,6 +29,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- The main app, the phone's sign-in holder: its account service (bound) and its launcher (Sign in there)
+             must be visible on Android 11+. -->
+        <package android:name="com.onelifestack.app" />
     </queries>
     <application
         android:allowBackup="false"
@@ -46,6 +49,25 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- This app's own sign-in (main app absent): the accounts page redirects to the one Android redirect the server
+             knows, the main app's scheme. Off here, so the main app's redirect never has a second claimant; switched on
+             (OwnRedirect) only while this app's own sign-in is under way with the main app absent. It forwards to
+             MainActivity and closes. -->
+        <activity
+            android:name=".account.SignInRedirectActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- the scheme only: a URI without a host can't be matched on its path (com.onelifestack.app:/oauth2redirect) -->
+                <data android:scheme="com.onelifestack.app" />
             </intent-filter>
         </activity>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" tools:node="remove" />

@@ -57,7 +57,7 @@ interface ReminderStore {
 /**
  * Onboarding on first open (the main app's rules, spec 5.7, without the account steps): Usage Access (a plain reason
  * first, then system settings) → notifications (Android 13+) → starter reminders and this phone's time zone. Every
- * step can be skipped. No name step (this phone is named by its maker and model until an account comes, Task 3) and
+ * step can be skipped. No name step (this phone is named by its maker and model, on the account too) and
  * no sync step (sync is off until it is turned on in Settings, after its privacy copy). Kept in [Secrets] after every
  * step, so it resumes after the process dies (for example while the person is in system settings).
  */

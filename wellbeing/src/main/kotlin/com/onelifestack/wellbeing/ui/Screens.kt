@@ -2,6 +2,7 @@ package com.onelifestack.wellbeing.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +16,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -30,8 +34,27 @@ import androidx.compose.ui.unit.dp
 fun AppScreens(model: AppController, screen: Screen) {
     // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
     BackHandler(enabled = Nav.back(screen) != Nav.Back.Exit) { model.back() }
-    WithTabBar(screen, model) { ScreenBody(model, screen) }
+    val reset by model.historyReset.collectAsStateWithLifecycle()
+    Column {
+        if (reset) HistoryResetNotice(model::dismissHistoryReset)
+        Box(Modifier.weight(1f)) { WithTabBar(screen, model) { ScreenBody(model, screen) } }
+    }
 }
+
+/** Once after a lost Keystore key: the database could not be read, so it started anew. */
+@Composable
+private fun HistoryResetNotice(onOk: () -> Unit) = Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(HISTORY_RESET, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        TextButton(onClick = onOk, modifier = Modifier.heightIn(min = 48.dp)) { Text("OK") }
+    }
+}
+
+internal const val HISTORY_RESET =
+    "Your history on this phone was reset. This phone's secure key store lost the key that protected it, so the screen time and reminders kept here couldn't be read any more and were deleted."
 
 @Composable
 private fun ScreenBody(model: AppController, screen: Screen) {

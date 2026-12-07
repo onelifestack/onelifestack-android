@@ -1,8 +1,8 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// My Digital Well Being (phase 2b): screen time and reminders, out of the main app. Works fully without an account:
-// nothing here talks to the network yet (account and everyday sync come in Task 3).
+// My Digital Well Being (phase 2b): screen time and reminders, out of the main app. Works fully without an account;
+// signed in (the main app's sign-in, or this app's own), the person may turn on everyday sync with the account's server.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -13,7 +13,7 @@ plugins {
 // Every permission in the merged manifest must be listed here. Adding one needs the owner's yes.
 val allowedPermissions = setOf(
     "com.onelifestack.wellbeing.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-    // INTERNET: everyday sync with the account's server (Task 3); nothing uses the network in this version.
+    // INTERNET: everyday sync with the account's server and this app's own sign-in, once the person turns them on.
     "android.permission.INTERNET",
     // WAKE_LOCK: WorkManager (the 15-minute usage read) holds a wake lock while a job runs.
     "android.permission.WAKE_LOCK",
@@ -24,7 +24,7 @@ val allowedPermissions = setOf(
     "android.permission.PACKAGE_USAGE_STATS",
     // POST_NOTIFICATIONS: reminders (Android 13+), asked for in onboarding after a reason, skippable.
     "android.permission.POST_NOTIFICATIONS",
-    // The OneLifeStack account service's signature permission: this app borrows the phone's account (Task 3).
+    // The OneLifeStack account service's signature permission: this app borrows the phone's account (AccountClient).
     "com.onelifestack.permission.ACCOUNT",
 )
 
@@ -48,8 +48,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
-        // Read by Task 3 (account and everyday sync); nothing calls a server in this version. Release has none until
-        // the owner names the production servers.
+        // The account's server (everyday sync) and accounts host (sign-in). Release has none until the owner names the
+        // production servers: there, Sign in and sync say they can't reach OneLifeStack.
         debug {
             buildConfigField("String", "SERVER_URL", "\"$debugServerUrl\"")
             buildConfigField("String", "ACCOUNTS_URL", "\"$debugAccountsUrl\"")
@@ -76,9 +76,10 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
-    // The Keystore-wrapped secrets store (its own file and alias here); the account itself comes in Task 3.
+    // The Keystore-wrapped secrets store (its own file and alias here), and the phone's account: the main app's
+    // sign-in borrowed through its account service, else this app's own browser sign-in (PKCE).
     implementation(project(":account"))
-    // The contract types, HLC and record shapes this app shares with the main app.
+    // The contract types, HLC and record shapes this app shares with the main app, and the HTTP client (OkHttp).
     implementation(project(":core"))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)

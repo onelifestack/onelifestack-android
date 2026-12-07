@@ -185,8 +185,12 @@ class FakeServerApi : ServerApi {
         p.nonce = B64.encode(nonce)
     }
 
+    /** Sign-ins made through the browser (PKCE): the server refuses them as claimers (403 `pkce_claimer`). */
+    val pkceSessions = HashSet<String>()
+
     override suspend fun pairClaim(token: String, code: String, claimerCommit: String): PairClaimed {
         user(token)
+        if (token in pkceSessions) throw ApiError(403, "pkce_claimer", "a browser sign-in can't approve by code")
         val p = pairs.values.find { it.code == code } ?: throw ApiError(404, "not_found", "unknown code")
         if (p.claimer != null) throw ApiError(409, "already_claimed", "x")
         p.claimer = token

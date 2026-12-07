@@ -1,0 +1,84 @@
+package com.onelifestack.wellbeing.sync
+
+import com.onelifestack.core.contract.JsonString
+import com.onelifestack.core.sync.EventRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.wellbeing.usage.MemoryLocalStore
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * As the server's retention: usage hours, sessions and reminder events dated on or before the same calendar day
+ * 13 months ago, in the account's time zone, go (every device's, here too).
+ */
+class RetentionTest {
+    private fun ms(s: String) = Instant.parse(s).toEpochMilli()
+
+    @Test fun cutoffInAZoneWithoutDst() {
+        val kolkata = ZoneId.of("Asia/Kolkata") // +05:30 all year
+        // today 2026-12-05 → last day kept away: 2025-11-05; everything from 2025-11-06 00:00 local stays
+        assertEquals(ms("2025-11-05T18:30:00Z"), Retention.cutoff(ms("2026-12-05T12:00:00Z"), kolkata))
+        assertEquals(ms("2025-11-06T00:00:00Z"), Retention.cutoff(ms("2026-12-05T00:00:00Z"), ZoneId.of("UTC")))
+    }
+
+    @Test fun cutoffInADstZoneUsesThatDaysOffset() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        // now in summer (+02), the cutoff day in winter (+01): 2025-03-16T00:00+01:00
+        assertEquals(ms("2025-03-15T23:00:00Z"), Retention.cutoff(ms("2026-04-15T10:00:00Z"), berlin))
+        // now in winter, the cutoff day in summer: 2025-10-16T00:00+02:00
+        assertEquals(ms("2025-10-15T22:00:00Z"), Retention.cutoff(ms("2026-11-15T10:00:00Z"), berlin))
+        // the local day, not the UTC one: 2026-11-15T23:30Z is already the 16th in Berlin
+        assertEquals(ms("2025-10-16T22:00:00Z"), Retention.cutoff(ms("2026-11-15T23:30:00Z"), berlin))
+    }
+
+    @Test fun aShortMonthClampsAsTheServerDoes() {
+        // 2026-03-31 minus 13 months = 2025-02-28 → from 2025-03-01
+        assertEquals(ms("2025-03-01T00:00:00Z"), Retention.cutoff(ms("2026-03-31T12:00:00Z"), ZoneId.of("UTC")))
+    }
+
+    @Test fun pruneDropsRowsBeforeTheBoundaryDayOfEveryDevice() {
+        val db = MemoryLocalStore()
+        val zone = ZoneId.of("UTC")
+        val now = ms("2026-12-05T12:00:00Z")
+        val before = ms("2025-11-06T00:00:00Z")
+        for ((dev, start) in listOf("a" to before - 3_600_000, "b" to before - 3_600_000, "a" to before, "b" to before + 3_600_000)) {
+            db.putHour(UsageHourRec(dev, "com.x", start, 60, "h"))
+            db.putSession(SessionRec("$dev|com.x|$start", dev, "com.x", start, start + 7_200_000, "h"))
+            db.addEvent(EventRec("r|s|$dev|done|$start", "r", dev, "s", "done", start))
+        }
+        db.addEvent(EventRec("r|s|a|done|${before - 1}", "r", "a", "s", "done", before - 1))
+        Retention.prune(db, now, zone)
+        assertEquals(listOf(before, before + 3_600_000), db.hours.values.map { it.hourStart }.sorted())
+        // a session is dated by its start, even when it ends after the boundary
+        assertEquals(listOf(before, before + 3_600_000), db.sessions.values.map { it.start }.sorted())
+        assertEquals(listOf(before, before + 3_600_000), db.events.values.map { it.at }.sorted())
+    }
+
+    @Test fun withSyncOffThePhoneStillPrunesInTheAccountsZone() {
+        val db = MemoryLocalStore()
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        db.tx { Own.settings(db, "0f8fad5b-d9cb-469f-a165-70867728950e", mapOf("timezone" to JsonString("Asia/Tokyo")), 1L) }
+        val now = ms("2026-12-05T12:00:00Z") // 21:00 in Tokyo; the first day kept there: 2025-11-06 (Tokyo)
+        val before = Retention.cutoff(now, tokyo)
+        assertEquals(ms("2025-11-05T15:00:00Z"), before)
+        for (start in listOf(before - 3_600_000, before)) {
+            db.putHour(UsageHourRec("a", "com.x", start, 60, null))
+            db.putSession(SessionRec("a|com.x|$start", "a", "com.x", start, start + 60_000, null))
+        }
+        assertEquals(null, db.kv(Everyday.SYNC)) // never synced
+        Retention.pruneHere(db, now, ZoneId.of("America/New_York"))
+        assertEquals(listOf(before), db.hours.values.map { it.hourStart })
+        assertEquals(listOf(before), db.sessions.values.map { it.start })
+    }
+
+    @Test fun theZoneIsTheAccountsWhenSetElseThePhones() {
+        val db = MemoryLocalStore()
+        val phone = ZoneId.of("America/New_York")
+        assertEquals(phone, Retention.zone(db, phone))
+        db.tx { Own.settings(db, "0f8fad5b-d9cb-469f-a165-70867728950e", mapOf("timezone" to JsonString("Asia/Tokyo")), 1L) }
+        assertEquals(ZoneId.of("Asia/Tokyo"), Retention.zone(db, phone))
+    }
+}
