@@ -198,7 +198,7 @@ class AccountClientTest {
         c.signOutUnlinked()
         assertNull(holderSecrets.getString(Secrets.ACCESS))
         assertEquals(AccountState.SignedOut, holder.state.value)
-        assertTrue("the main app erases too", holder.unlinked())
+        assertTrue("the unlinked flag is kept, as after a refused refresh", holder.unlinked())
         assertEquals(AccountState.SignedOut, c.state())
     }
 

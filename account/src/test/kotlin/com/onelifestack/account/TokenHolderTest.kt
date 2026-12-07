@@ -145,7 +145,7 @@ class TokenHolderTest {
         assertNull(secrets.getString(Secrets.ACCESS))
         assertNull(secrets.getString(Secrets.REFRESH))
         assertEquals(AccountState.SignedOut, holder.state.value)
-        assertTrue("the apps erase on it", holder.unlinked())
+        assertTrue("kept as after a refused refresh (an app that reads it can tell an unlink from a sign-out)", holder.unlinked())
     }
 
     @Test fun aPlainRefusalOrSignOutIsNotUnlinked() = runTest {

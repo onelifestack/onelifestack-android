@@ -10,8 +10,10 @@ the device check.
    the mark stands, whatever the account's state says. The mark goes when the account says signed out, hands out another
    token (signed in again, either app) or a sign-in finishes here. It also tells the main app over the existing account
    service: new `IAccount.unlinked(token)` (appended last, so an older holder ignores it), and the holder drops that
-   session (`TokenHolder.signOutUnlinked(token)`, unlinked kept, so the main app erases as after a refused refresh) only
-   while the token is still its own (a late report never ends a newer sign-in). A card turn-on answered
+   session (`TokenHolder.signOutUnlinked(token)`: its tokens go and the `UNLINKED` flag is set) only while the token is
+   still its own (a late report never ends a newer sign-in). The main app's shared sign-in ends there: bound apps hear
+   signed out, and the main app asks to sign in again on its next start (root, device and keys kept). The main app
+   erases nothing on a report: nothing in app/src/main reads the flag (`UnlinkedReportTest` pins this). A card turn-on answered
    `device_unlinked` turns the card to Sign in (no note; `HANDOVER_SIGN_IN` on the card), never `SYNC_FAILED`. The
    Handover provider's `SYNC` was not used: it carries sync on/off, not the sign-in. Tests: `UnlinkedSignInTest`
    (incl. the round's erase then the card offers Sign in with the account still signed in; the card's turn-on answered
