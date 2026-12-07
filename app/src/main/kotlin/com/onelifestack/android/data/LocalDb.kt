@@ -152,6 +152,21 @@ interface UsageDao {
     fun hoursBetween(from: Long, to: Long): List<UsageHourEntity>
     @Query("select * from st_reminder_event where at >= :from order by at, id") fun eventsFrom(from: Long): List<EventEntity>
     @Query("select * from st_session order by start, id") fun allSessions(): List<SessionEntity>
+
+    // the handover's keyset pages (p2b Task 4): an index range each, never the whole table
+    @Query(
+        "select * from st_usage_hour where device_id = :d and (hour_start > :h or (hour_start = :h and app_id > :a)) " +
+            "order by hour_start, app_id limit :n",
+    )
+    fun hoursAfter(d: String, h: Long, a: String, n: Int): List<UsageHourEntity>
+    @Query("select * from st_session where device_id = :d and id > :after order by id limit :n")
+    fun sessionsAfter(d: String, after: String, n: Int): List<SessionEntity>
+    @Query("select * from st_reminder_event where device_id = :d and id > :after order by id limit :n")
+    fun eventsAfter(d: String, after: String, n: Int): List<EventEntity>
+    @Query("select * from st_app where app_id > :after order by app_id limit :n") fun appsAfter(after: String, n: Int): List<AppEntity>
+    @Query("select * from st_pickups where day > :after order by day limit :n") fun pickupsAfter(after: String, n: Int): List<PickupEntity>
+    @Query("select exists(select 1 from st_usage_hour where device_id = :d)") fun hasHourOf(d: String): Boolean
+    @Query("select exists(select 1 from st_reminder)") fun hasReminder(): Boolean
 }
 
 @Database(
@@ -255,6 +270,16 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
         dao.hoursBetween(from, to).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
     override fun eventsFrom(from: Long) = dao.eventsFrom(from).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
     override fun allSessions() = dao.allSessions().map { it.toRec() }
+
+    override fun hoursAfter(device: String, hourStart: Long, appId: String, limit: Int) =
+        dao.hoursAfter(device, hourStart, appId, limit).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun sessionsAfter(device: String, after: String, limit: Int) = dao.sessionsAfter(device, after, limit).map { it.toRec() }
+    override fun eventsAfter(device: String, after: String, limit: Int) =
+        dao.eventsAfter(device, after, limit).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
+    override fun appsAfter(after: String, limit: Int) = dao.appsAfter(after, limit).map { it.toRec() }
+    override fun pickupsAfter(after: String, limit: Int) = dao.pickupsAfter(after, limit).map { it.day to it.count }
+    override fun hasHourOf(device: String) = dao.hasHourOf(device)
+    override fun hasReminder() = dao.hasReminder()
 
     private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
     private fun SessionEntity.toRec() = SessionRec(id, deviceId, appId, start, end, hlc)
