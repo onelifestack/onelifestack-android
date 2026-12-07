@@ -1,6 +1,37 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Unlink device run findings (fix/unlink-signed-out, from develop 0939d61, 2026-12-07)
+Five findings of the latest device run, one commit each, test first. No emulator or adb here; the controller re-runs
+the device check.
+1. **FAIL: signed out after an unlink** (b422835). The main app (holder) learns of an unlink only on its own next call,
+   so wellbeing's card still offered "Turn sync on" and a tap said "check your connection". Design: wellbeing keeps its
+   own mark (`UnlinkedSignIn`: a SHA-256 of the refused token in its secrets, never the token) and is signed out while
+   the mark stands, whatever the account's state says. The mark goes when the account says signed out, hands out another
+   token (signed in again, either app) or a sign-in finishes here. It also tells the main app over the existing account
+   service: new `IAccount.unlinked(token)` (appended last, so an older holder ignores it), and the holder drops that
+   session (`TokenHolder.signOutUnlinked(token)`, unlinked kept, so the main app erases as after a refused refresh) only
+   while the token is still its own (a late report never ends a newer sign-in). A card turn-on answered
+   `device_unlinked` turns the card to Sign in (no note; `HANDOVER_SIGN_IN` on the card), never `SYNC_FAILED`. The
+   Handover provider's `SYNC` was not used: it carries sync on/off, not the sign-in. Tests: `UnlinkedSignInTest`
+   (incl. the round's erase then the card offers Sign in with the account still signed in; the card's turn-on answered
+   unlinked, red first), `TokenHolderTest.anUnlinkedReportEndsOnlyTheSessionItWasAbout`, `AccountClientTest` (holder
+   signed out; a late report leaves a newer sign-in).
+2. **Main app reminder form a11y** (4872514): day buttons (`DayToggle`), the device and Done check rows and the On row
+   are `toggleable` with their role. `ReminderFormSemanticsTest` (Robolectric Compose, `app/src/testDebug`; compose
+   ui-test, androidx.test core/ext-junit and `ui-test-manifest` added to :app's test deps as in :wellbeing), red first.
+3. **This phone named as the account names it** (68bac6c): the device list's name for this phone's device (kv
+   `everyday.name`, kept on join and every round, so a rename follows) goes into its `device_meta`; the model only
+   while none is known; an unlinked erase forgets it. `AccountDeviceNameTest`, red first.
+4. **Empty Home day** (bd73935): `HomeModel.noUsageText` names Usage Access only when it is off; with access on
+   "Nothing counted today yet. Time on this phone shows here as you use it." (new copy for the owner). Test first.
+5. **Joined phone's zone** (656474f): once a pull read everything (kv `st.pulled`, set by `SyncEngine`'s round) and no
+   zone is stored, a PAIRED phone guesses its zone with the lowest stamp (`zoneIfUnset`), as wellbeing #20/#36. Left:
+   between two guesses the higher device id still wins. `JobZoneTest` (red first), `SyncEngineTest`.
+- **Unit tests:** `:app` 487 (1 skipped), `:wellbeing` 398 (1 skipped), `:core` 82, `:account` 60, 0 failed.
+- **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass.
+- **Not run:** `loop gate`, emulator/adb (the controller's device check), assemble.
+
 ## Device pass findings (fix/devpass-findings, from develop bcca39b, 2026-12-07)
 The emulator pass's seven findings, rulings as given, one commit each with its test first. The controller re-runs
 the device pass; no emulator or adb was run here.
