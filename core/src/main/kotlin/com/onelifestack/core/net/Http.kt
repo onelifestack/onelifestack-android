@@ -26,8 +26,17 @@ class ApiError(
     message: String,
     val retryAfterSeconds: Long? = null,
     val fieldErrors: Map<String, String> = emptyMap(),
+    /**
+     * For a 401 [DEVICE_UNLINKED] answer: the bearer token that very call sent ([Http.send] sets it), so the caller
+     * can tell the token's holder which sign-in ended (not whichever token was handed out last). Never in
+     * [toString] or the message; not to be logged or stored.
+     */
+    val refusedBearer: String? = null,
 ) : Exception(message) {
     override fun toString() = "ApiError($status, $code)"
+
+    /** This error, about the call that sent [bearer] ([refusedBearer]). */
+    fun about(bearer: String?): ApiError = ApiError(status, code, message.orEmpty(), retryAfterSeconds, fieldErrors, bearer)
 
     companion object {
         const val NETWORK = "network"
@@ -119,7 +128,8 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock, privat
         return try {
             sendOnce(method, path, body, first, headers, maxBody, tooLarge)
         } catch (e: ApiError) {
-            if (e.status != 401 || e.code == ApiError.DEVICE_UNLINKED) throw e // unlinked: no refresh can help
+            if (e.status != 401) throw e
+            if (e.code == ApiError.DEVICE_UNLINKED) throw e.about(first) // no refresh can help
             // the access token ran out or was rotated by another caller: one retry with the renewed token
             val renewed = try {
                 h.renew(first)
@@ -127,7 +137,11 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock, privat
                 throw networkError()
             }
             if (renewed == null || renewed == first) throw e
-            sendOnce(method, path, body, renewed, headers, maxBody, tooLarge)
+            try {
+                sendOnce(method, path, body, renewed, headers, maxBody, tooLarge)
+            } catch (again: ApiError) {
+                throw if (again.status == 401 && again.code == ApiError.DEVICE_UNLINKED) again.about(renewed) else again
+            }
         }
     }
 

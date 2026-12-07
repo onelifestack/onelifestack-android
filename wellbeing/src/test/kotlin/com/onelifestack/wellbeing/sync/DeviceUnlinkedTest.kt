@@ -47,7 +47,7 @@ class DeviceUnlinkedTest {
     private val db = MemoryLocalStore()
     private val store = NoOutbox(db)
     // as ScreenTimeService: the erase also drops this app's own sign-in, so Settings offers Sign in, not the switch
-    private val runner = EverydayRunner({ store }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") }, forgetSignIn = holder::signOutUnlinked)
+    private val runner = EverydayRunner({ store }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") }, forgetSignIn = { holder.signOutUnlinked() })
     private val device = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
     private fun signedIn(until: Long) = secrets.putAll(

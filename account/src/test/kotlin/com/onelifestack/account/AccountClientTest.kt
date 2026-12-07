@@ -194,8 +194,7 @@ class AccountClientTest {
         holderInstalled()
         val c = client()
         assertEquals(holderToken, c.accessToken())
-        assertEquals(holderToken, c.lastToken)
-        c.signOutUnlinked()
+        c.signOutUnlinked(holderToken)
         assertNull(holderSecrets.getString(Secrets.ACCESS))
         assertEquals(AccountState.SignedOut, holder.state.value)
         assertTrue("the unlinked flag is kept, as after a refused refresh", holder.unlinked())
@@ -206,12 +205,21 @@ class AccountClientTest {
     @Test fun aLateUnlinkedReportLeavesANewerHolderSignInAlone() = runTest {
         holderInstalled()
         val c = client()
-        c.accessToken()
+        val refused = c.accessToken()
         val newer = FakeTokenEndpoint.jwt("user-1", n = 8)
         holderSecrets.putAll(mapOf(Secrets.ACCESS to newer.encodeToByteArray()))
-        c.signOutUnlinked()
+        c.signOutUnlinked(refused)
         assertEquals(newer, holderSecrets.getString(Secrets.ACCESS))
         assertEquals(AccountState.SignedIn("user-1"), c.state())
+    }
+
+    /** A call that never got a token (the holder's refresh said unlinked) has nothing to report: the holder is left. */
+    @Test fun anUnlinkedReportWithoutATokenTellsTheHolderNothing() = runTest {
+        holderInstalled()
+        val c = client()
+        c.accessToken()
+        c.signOutUnlinked(null)
+        assertEquals(holderToken, holderSecrets.getString(Secrets.ACCESS))
     }
 
     @Test fun anUnlinkedOwnSignInIsDeviceUnlinked() = runTest {

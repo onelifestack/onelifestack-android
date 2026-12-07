@@ -14,7 +14,8 @@ import java.security.MessageDigest
  * says. It goes when the account itself says signed out (from then on its state is the truth again), when the account
  * hands out another token (the person signed in again, in the main app or here), or on a sign-in finished here
  * ([signedInHere]). [unlinked] also tells the account ([forget]): this app's own sign-in ends, and the main app is
- * asked to drop the same session ([com.onelifestack.account.AccountClient.signOutUnlinked]).
+ * asked to drop the same session ([com.onelifestack.account.AccountClient.signOutUnlinked]): its tokens go and it
+ * asks to sign in again on its next start. The main app erases nothing on that report.
  */
 class UnlinkedSignIn(
     private val secrets: Secrets,
@@ -22,15 +23,16 @@ class UnlinkedSignIn(
     private val accountSignedIn: suspend () -> Boolean,
     /** The account's current access token, null when signed out; may throw (offline, unlinked). */
     private val token: suspend () -> String?,
-    /** The token the server just refused (the last one handed out for a call); null if none is known. */
-    private val refused: () -> String?,
-    /** Ends the sign-in on the account's side (this app's own; the main app is told). */
-    private val forget: suspend () -> Unit = {},
+    /** Ends the sign-in on the account's side (this app's own; the main app is told about the refused token). */
+    private val forget: suspend (refused: String?) -> Unit = {},
 ) {
-    /** A 401 `device_unlinked`: marked signed out here first, then the account is told. */
-    suspend fun unlinked() {
-        runCatching { secrets.putAll(mapOf(MARK to (refused()?.let(::hash) ?: ANY).encodeToByteArray())) }
-        forget()
+    /**
+     * A 401 `device_unlinked` to a call that sent [refused] (that call's own token, `ApiError.refusedBearer`; null when
+     * it never got one): marked signed out here first, then the account is told.
+     */
+    suspend fun unlinked(refused: String?) {
+        runCatching { secrets.putAll(mapOf(MARK to (refused?.let(::hash) ?: ANY).encodeToByteArray())) }
+        forget(refused)
     }
 
     /** Signed in for this app: the account says so and no unlinked mark stands (see the class). */

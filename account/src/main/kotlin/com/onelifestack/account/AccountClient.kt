@@ -111,17 +111,9 @@ class AccountClient(
      * A current access token, or null when signed out. An `IOException` when it can't be refreshed now;
      * [DeviceUnlinked] when the sign-in ended because this device was unlinked elsewhere (the app erases its data).
      */
-    suspend fun accessToken(): String? = handedOut(tokenNow())
-
-    /** The last token handed out by [accessToken] or [renew]: the one an API answer is about ([signOutUnlinked]). */
-    @Volatile var lastToken: String? = null
-        private set
-
-    private fun handedOut(token: String?): String? = token?.also { lastToken = it }
-
-    private suspend fun tokenNow(): String? {
+    suspend fun accessToken(): String? {
         if (connect() == Source.OwnSignIn) return own.checkedAccessToken().also { _state.value = own.state.value }
-        val r = remote ?: return reconnected { tokenNow() }
+        val r = remote ?: return reconnected { accessToken() }
         return withContext(Dispatchers.IO) {
             try {
                 r.accessToken()
@@ -139,21 +131,22 @@ class AccountClient(
      * asked again (it refreshes on its side). Null: the 401 stands. [DeviceUnlinked] and `IOException` as [accessToken].
      */
     suspend fun renew(failed: String): String? =
-        if (connect() == Source.OwnSignIn) handedOut(own.checkedRenew(failed).also { _state.value = own.state.value })
+        if (connect() == Source.OwnSignIn) own.checkedRenew(failed).also { _state.value = own.state.value }
         else accessToken()?.takeIf { it != failed }
 
     /**
-     * The API answered 401 `device_unlinked`: this app's own sign-in is over ([TokenHolder.signOutUnlinked]). Borrowing
-     * the holder's, the main app is told about [lastToken] ([IAccount.unlinked]) and ends that session too, so both
-     * apps say signed out at once; it ignores a token it no longer holds. An older main app (no such call) or one that
-     * can't be reached hears the same answer on its next call or refresh.
+     * The API answered 401 `device_unlinked` to a call that sent [token] (`ApiError.refusedBearer`; null when the call
+     * never got one): this app's own sign-in is over ([TokenHolder.signOutUnlinked]). Borrowing the holder's, the main
+     * app is told about [token] ([IAccount.unlinked]) and drops that session too (its tokens go and every bound app
+     * hears signed out); it ignores a token it no longer holds, and with no [token] it isn't told. An older main app
+     * (no such call) or one that can't be reached hears the same answer on its next call or refresh.
      */
-    suspend fun signOutUnlinked() {
+    suspend fun signOutUnlinked(token: String? = null) {
         if (connect() == Source.OwnSignIn) {
             own.signOutUnlinked().also { _state.value = own.state.value }
             return
         }
-        val token = lastToken ?: return
+        token ?: return
         val r = remote ?: return
         withContext(Dispatchers.IO) {
             runCatching { r.unlinked(token) }

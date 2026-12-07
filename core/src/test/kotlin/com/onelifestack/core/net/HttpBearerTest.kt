@@ -100,9 +100,35 @@ class HttpBearerTest {
         } catch (e: ApiError) {
             assertEquals(401, e.status)
             assertEquals(ApiError.DEVICE_UNLINKED, e.code)
+            assertEquals("the token this call sent", "A1", e.refusedBearer)
+            assertEquals("ApiError(401, device_unlinked)", e.toString())
         }
         assertEquals(1, w.seen.size)
         assertEquals(emptyList<String>(), h.renewed)
+    }
+
+    /** PR #38 review 2: unlinked on the retry, the error is about the renewed token, the one that call sent. */
+    @Test fun aDeviceUnlinkedOnTheRetryIsAboutTheRenewedToken() = runBlocking {
+        val w = FakeWire().answer(401).answer(401, """{"status":401,"code":"device_unlinked"}""")
+        val h = Holder("A1")
+        try {
+            http(w, h).send("GET", "/api/devices", bearer = "A1")
+            fail()
+        } catch (e: ApiError) {
+            assertEquals(ApiError.DEVICE_UNLINKED, e.code)
+            assertEquals("A2", e.refusedBearer)
+        }
+    }
+
+    @Test fun anyOther401CarriesNoToken() = runBlocking {
+        val w = FakeWire().answer(401)
+        val h = Holder("A1").apply { renewTo = null }
+        try {
+            http(w, h).send("GET", "/api/devices", bearer = "A1")
+            fail()
+        } catch (e: ApiError) {
+            assertEquals(null, e.refusedBearer)
+        }
     }
 
     @Test fun aRefreshThatCantReachTheServerIsANetworkError() = runBlocking {

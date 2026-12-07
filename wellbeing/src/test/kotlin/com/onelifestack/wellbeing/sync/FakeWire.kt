@@ -24,6 +24,9 @@ class FakeWire {
     class Answer(val code: Int, val body: String = "", val fail: Boolean = false)
 
     val seen = mutableListOf<Seen>()
+
+    /** Runs as each request arrives, before it is answered (another caller acting meanwhile). */
+    var onRequest: (Request) -> Unit = {}
     val answers = ArrayDeque<Answer>()
 
     fun answer(code: Int, body: String = "") = apply { answers += Answer(code, body) }
@@ -34,6 +37,7 @@ class FakeWire {
             val req = chain.request()
             val text = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty()
             seen += Seen(req, text)
+            onRequest(req)
             val a = answers.removeFirstOrNull() ?: Answer(500, """{"code":"no_answer"}""")
             if (a.fail) throw IOException("dropped")
             Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(a.code).message("x")

@@ -1,6 +1,9 @@
 package com.onelifestack.wellbeing.account
 
 import com.onelifestack.core.net.ApiError
+import com.onelifestack.core.net.Bearers
+import com.onelifestack.core.net.Http
+import com.onelifestack.core.net.ServerClock
 import com.onelifestack.wellbeing.MemorySecrets
 import com.onelifestack.wellbeing.handover.HandoverOffer
 import com.onelifestack.wellbeing.onboarding.MemoryReminders
@@ -8,22 +11,27 @@ import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.sync.Everyday
 import com.onelifestack.wellbeing.sync.EverydayRunner
 import com.onelifestack.wellbeing.sync.FakeEverydayServer
+import com.onelifestack.wellbeing.sync.FakeWire
+import com.onelifestack.wellbeing.sync.HttpEverydayApi
 import com.onelifestack.wellbeing.sync.NoOutbox
 import com.onelifestack.wellbeing.ui.AppController
 import com.onelifestack.wellbeing.ui.Screen
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import com.onelifestack.wellbeing.usage.Today
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 import java.time.ZoneId
 
 /**
@@ -43,7 +51,6 @@ class UnlinkedSignInTest {
         secrets,
         accountSignedIn = { accountIn },
         token = { token },
-        refused = { "A1" },
         forget = { told++ },
     )
 
@@ -61,7 +68,7 @@ class UnlinkedSignInTest {
 
     @Test fun signedInUntilAnUnlinkThenSignedOutWhileTheAccountHandsOutTheSameToken() = runTest {
         assertTrue(signIn.signedIn())
-        signIn.unlinked()
+        signIn.unlinked("A1")
         assertEquals("the account is told", 1, told)
         assertFalse("the main app's cached sign-in doesn't count", signIn.signedIn())
         assertFalse("still, on the next read", signIn.signedIn())
@@ -72,7 +79,7 @@ class UnlinkedSignInTest {
     }
 
     @Test fun theAccountSayingSignedOutEndsTheMark() = runTest {
-        signIn.unlinked()
+        signIn.unlinked("A1")
         accountIn = false
         assertFalse(signIn.signedIn())
         accountIn = true // signed in again, even with a token that compares equal
@@ -80,19 +87,19 @@ class UnlinkedSignInTest {
     }
 
     @Test fun aSignInFinishedHereEndsTheMark() = runTest {
-        signIn.unlinked()
+        signIn.unlinked("A1")
         signIn.signedInHere()
         assertTrue(signIn.signedIn())
     }
 
     @Test fun anAccountThatCantBeAskedStaysSignedOut() = runTest {
-        signIn.unlinked()
-        val offline = UnlinkedSignIn(secrets, { true }, { throw java.io.IOException("offline") }, { null })
+        signIn.unlinked("A1")
+        val offline = UnlinkedSignIn(secrets, { true }, { throw java.io.IOException("offline") })
         assertFalse(offline.signedIn())
     }
 
     @Test fun theMarkHoldsNoToken() = runTest {
-        signIn.unlinked()
+        signIn.unlinked("A1")
         assertFalse(secrets.values.values.any { it.decodeToString().contains("A1") })
     }
 
@@ -106,7 +113,7 @@ class UnlinkedSignInTest {
         override suspend fun signedIn() = signIn.signedIn() // as ScreenTimeService.accountView
     }
 
-    private fun TestScope.onHome(): AppController {
+    private fun TestScope.onHome(signIn: UnlinkedSignIn = this@UnlinkedSignInTest.signIn): AppController {
         val c = AppController(
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
@@ -150,4 +157,45 @@ class UnlinkedSignInTest {
         assertTrue(c.home.handoverSignedOut)
         assertFalse(Everyday.syncChoice(db))
     }
+
+    // ---- the token the refused call itself sent (PR #38 review 2) ----
+
+    private fun sha256(t: String) =
+        MessageDigest.getInstance("SHA-256").digest(t.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+    /**
+     * The round's call is sent with T1; while it is in flight another call is handed T2; then T1's call is answered
+     * 401 `device_unlinked`. The mark and the report are about T1 (the call's own token), not the last one handed out.
+     * The account here is a main app that ignores the report and still answers T1 to a read.
+     */
+    @Test fun theMarkAndTheReportAreAboutTheTokenTheRefusedCallSent() = runTest {
+        val handOut = ArrayDeque(listOf("T1", "T2"))
+        val reported = mutableListOf<String?>()
+        val t1 = UnlinkedSignIn(secrets, { true }, { "T1" }, forget = { reported += it })
+        val wire = FakeWire().answer(401, """{"status":401,"code":"device_unlinked"}""")
+        var other: String? = null
+        wire.onRequest = { other = handOut.removeFirst() } // while T1's call is in flight, another call is handed T2
+        val http = Http("https://ols.test", wire.client, ServerClock { 0L }, object : Bearers {
+            override suspend fun fresh(token: String) = token
+            override suspend fun renew(failed: String): String? = null
+        })
+        val api = HttpEverydayApi(http) { handOut.removeFirst() }
+        val r = EverydayRunner({ NoOutbox(db) }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") }, forgetSignIn = t1::unlinked)
+        db.setKv(Everyday.DEVICE, "0f8fad5b-d9cb-469f-a165-70867728950e")
+        db.setKv(Everyday.SYNC, "on")
+        db.setKv(Everyday.CURSOR, "12")
+
+        // on real time: the wire answers on OkHttp's thread, which the test's virtual clock would time out
+        val failure = withContext(Dispatchers.Default) { runCatching { r.round() }.exceptionOrNull() }
+
+        assertEquals("unlinked", ApiError.DEVICE_UNLINKED, (failure as? ApiError)?.code ?: failure.toString())
+        assertEquals("Bearer T1", wire.seen.single().request.header("Authorization"))
+        assertEquals("T2", other)
+        assertEquals(listOf<String?>("T1"), reported)
+        assertEquals(sha256("T1"), secrets.getString(UnlinkedSignIn.MARK))
+        assertFalse("Sign in: the account still answers T1", t1.signedIn())
+        val c = onHome(t1)
+        assertTrue("the card says Sign in", c.home.handoverSignedOut)
+    }
 }
+

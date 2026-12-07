@@ -109,13 +109,12 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /**
      * This app's own record of a 401 `device_unlinked` ([UnlinkedSignIn]): signed out here even while the main app's
      * sign-in still says signed in (it learns of the unlink only on its own next call), and the main app is asked to
-     * drop the same session ([AccountClient.signOutUnlinked]).
+     * drop the same session, by the token the refused call sent ([AccountClient.signOutUnlinked]).
      */
     private val unlinkedSignIn = UnlinkedSignIn(
         secrets,
         accountSignedIn = { account.state() is AccountState.SignedIn },
         token = account::accessToken,
-        refused = { account.lastToken },
         forget = account::signOutUnlinked,
     )
 
