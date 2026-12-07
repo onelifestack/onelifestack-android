@@ -25,8 +25,9 @@ python3 -m http.server --directory wellbeing/site/dist 8000    # preview (always
 The build fails on: a broken internal link or anchor (on any page), an `<img>` without `alt`, duplicate ids, a page
 without exactly one `h1`, a missing `#delete` section on Support, an outside link to anywhere but onelifestack.com,
 Google Play or GitHub, or a colour pair below WCAG AA in light or dark. The contrast check reads the colour tokens from
-`src/site.css` itself (light `:root`, then the dark one over it), so there is no second list to keep in step; the pairs
-are `CONTRAST` in `build.py`: text 4.5:1, a control's edge (`--control`) and the focus ring 3:1. `--border` is
+`src/site.css` itself (light `:root`, then the dark one over it; the build fails if the dark block is missing), so
+there is no second list of colours to keep in step. Which pairs are checked is still a list, `CONTRAST` in `build.py`;
+add a pair there when a new text or control colour is added: text 4.5:1, a control's edge (`--control`) and the focus ring 3:1. `--border` is
 decoration only (cards, panels, rules, below 3:1 on purpose), and the build fails if a rule uses it for text or for a
 button's or summary's edge. Links under `WEB_APP` are the one exemption from the link check: the web app is served
 there by its own deploy, not from this folder.
@@ -65,10 +66,14 @@ refuses to run without `LAUNCH_CHECKLIST=done`. If a line can't be ticked, chang
 - [ ] **Android erases on an unlink from elsewhere** (android #24). Backs: the privacy policy's `#delete` "Removing a
   phone". Check: remove the phone from the account in the web app; the phone's data is gone the next time it
   connects; signing out on the phone itself erases nothing.
-- [ ] **Windows has the same choice and erases** (desktop #33). Not claimed now: the delete and erase lines name the
-  web app and the phone only, because neither is on onelifestack-desktop's `develop` (its erase work is in open PRs).
-  Once #33 is merged and released, and the Windows app has "Delete all screen-time data" and erases on an unlink from
-  elsewhere, add Windows back to Support `#delete` and the privacy policy's `#delete`.
+- [ ] **Windows** (desktop #33). The delete and erase lines name the web app and the phone only, because neither the
+  delete choice nor the erase is on onelifestack-desktop's `develop` (its erase work is in open PRs). Set
+  `WINDOWS_URL` only once a Windows installer with #33 is published; then check the Windows copy against that app
+  (the surfaces card: counts screen time and shows reminders while you work; the FAQ "Which devices does it run on?";
+  the privacy policy's "The desktop app counts the same") and add Windows back to Support `#delete` and the privacy
+  policy's `#delete` (the same choice, clears its copy, erases on an unlink from elsewhere). If no Windows app is out
+  at launch, leave `WINDOWS_URL` empty (its button reads "coming soon") and say "coming" in that FAQ answer and that
+  privacy line.
 - [ ] **Release servers set** in `wellbeing/build.gradle.kts`: `SERVER_URL` and `ACCOUNTS_URL` in the `release` block
   are `""` today, so a release build can't sign in or sync at all. Backs everything about signing in and sync: the
   three surfaces, the FAQ, `KEEP`, and the privacy policy's `#account` and `#sync`. Check: both are https URLs in the
@@ -77,6 +82,10 @@ refuses to run without `LAUNCH_CHECKLIST=done`. If a line can't be ticked, chang
   Then set `WEB_APP = "/app/"` in `build.py` and rebuild, so the hero's main button, the web card and the footer link
   open it. Check: `https://<DOMAIN>/app/` opens the web app and its Settings > Sync & data has "Delete all screen-time
   data", which Support and the privacy policy point to.
+- [ ] **The address**: `DOMAIN` in `build.py` is the one the owner chose (it becomes `CNAME`, canonical URLs and
+  the Play Console privacy and deletion URLs).
+- [ ] **The policy's owner items**: `EMAIL` (`hello@onelifestack.com`) is a mailbox someone reads; account deletion by
+  email, "not made for children under 13" and "we use it only to run My Digital Well Being" are the owner's policy.
 - [ ] **The build passes**: `python3 wellbeing/site/build.py` exits 0; then look at home, privacy and support at
   360 px, light and dark, and with large text.
 

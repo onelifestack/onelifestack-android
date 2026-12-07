@@ -304,8 +304,10 @@ def border_misuse(css):
 
 def check_contrast():
     css = (SRC / "site.css").read_text(encoding="utf-8")
-    problems = []
-    for scheme, tokens in zip(("light", "dark"), css_tokens(css)):
+    light, dark = css_tokens(css)
+    # dark is light plus the dark block: if that block went missing, dark would silently re-check the light colours
+    problems = [] if light and dark != light else ["contrast: no light :root or no dark :root colours found in site.css"]
+    for scheme, tokens in (("light", light), ("dark", dark)):
         for fg, bg, need in CONTRAST:
             gone = [t for t in (fg, bg) if t not in tokens]
             if gone: problems.append(f"contrast {scheme}: no --{gone[0]} colour in site.css"); continue

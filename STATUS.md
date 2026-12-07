@@ -34,6 +34,17 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   #64748B light / #94A3B8 dark, by hand 4.8:1 and 7.4:1 on the page); "Free" removed; `shots/README.md` lists the
   screenshot names and the build names the missing ones; `dist/` and `.publish/` git-ignored. The FAQ's `details`
   keep `--border` (its summary text identifies the control).
+  Review (android-reviewer on 797401a0..the fix commit, without my reasoning; it found nothing blocking and, by
+  hand, every contrast pair passing):
+  | Finding | Label | Done |
+  |---|---|---|
+  | Medium: delete copy names only the phone, but setting `WINDOWS_URL` early would leave a synced PC's copy unsaid | accepted | the Windows checklist line: `WINDOWS_URL` only with #33's installer, then add Windows back |
+  | Medium: Windows claims not tied to #33 (surfaces card, FAQ, privacy "desktop app counts") not on the list | accepted | named in the same line, with "say coming" if no Windows app at launch |
+  | Low/Medium: `DOMAIN` and the policy's owner items not on the list | accepted | two checklist lines |
+  | Low: the Windows line couldn't be ticked as written | accepted | reworded as a tickable condition |
+  | Low: a missing dark block would re-check light colours silently | accepted | the build fails then; README says `CONTRAST` is still a list of pairs |
+  | Low: `.motion` after first paint can jump the hero and on-screen reveals | accepted in part | reveal skips what is on screen at load; the hero's 14 px rise stays (CSP forbids the inline script that would avoid it) |
+  | Low: the decorative notification at 360 px with large text may wrap | not fixed | not new; needs a render |
   **Not run:** the build (`python wellbeing/site/build.py`, `python -c` and `node -e` all refused; only
   `python --version` ran), so the new contrast code and the motion change are desk-checked only, never executed or
   rendered; no 360 px render; `loop gate` (no app code changed).
