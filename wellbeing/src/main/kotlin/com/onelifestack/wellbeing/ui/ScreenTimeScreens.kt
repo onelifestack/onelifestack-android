@@ -166,7 +166,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
                 Body(AppController.SYNC_OFF_AHEAD)
                 Body(Everyday.PRIVACY)
                 s.handoverNote?.let { Error(it) }
-                if (s.handoverBusy) Busy() else Primary("Turn sync on", onClick = model::handoverTurnOnSync)
+                SyncOffer(model, s)
             } else {
                 s.handoverNote?.let { Error(it) }
             }
@@ -176,9 +176,20 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
             Body(AppController.SYNC_GAP)
             Body(Everyday.PRIVACY)
             s.handoverNote?.let { Error(it) }
-            if (s.handoverBusy) Busy() else Primary("Turn sync on", onClick = model::handoverTurnOnSync)
+            SyncOffer(model, s)
         }
     }
+}
+
+/** The card's way to sync: "Turn sync on", or, signed out (after an unlink), Sign in first (device pass finding 5). */
+@Composable
+private fun SyncOffer(model: AppController, s: Screen.Home) = when {
+    s.handoverBusy -> Busy()
+    s.handoverSignedOut -> {
+        Body(AppController.HANDOVER_SIGN_IN)
+        Primary("Sign in", onClick = model::handoverSignIn)
+    }
+    else -> Primary("Turn sync on", onClick = model::handoverTurnOnSync)
 }
 
 @Composable

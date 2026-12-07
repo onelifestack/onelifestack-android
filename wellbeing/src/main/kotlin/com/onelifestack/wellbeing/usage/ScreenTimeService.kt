@@ -289,6 +289,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
     }
 
+    override suspend fun signedIn(): Boolean = accountView().signedIn
+
     /** The open screen's listener for a finished import (Home reads its card again); the latest replaces the last. */
     @Volatile private var importDone: (() -> Unit)? = null
 

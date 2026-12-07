@@ -48,6 +48,8 @@ class HandoverCardTest {
             gate?.let { g -> gate = null; g.await(); return before } // answers what it read before it waited
             return before
         }
+        var signedIn = true
+        override suspend fun signedIn() = signedIn
         var importListener: (() -> Unit)? = null
         override fun onImportDone(listener: () -> Unit) { importListener = listener }
         override suspend fun agreeHandover(mainSyncOn: Boolean) {
@@ -61,8 +63,16 @@ class HandoverCardTest {
     private var turnOns = 0
     private var turnOnFails = false
 
+    private var signIns = 0
+    private val account = object : AppController.Account {
+        override suspend fun startSignIn(): Any? { signIns++; return null }
+        override suspend fun finishSignIn(redirect: String) = true
+        override suspend fun cancelSignIn() = Unit
+    }
+
     private fun TestScope.onHome(): AppController {
         val c = AppController(
+            account = account,
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
@@ -109,6 +119,30 @@ class HandoverCardTest {
         phone.importListener!!() // ...and said so
         advanceUntilIdle()
         assertNull("Home read the card again", c.home.handover)
+    }
+
+    /** Device pass finding 5: after an unlink this app is signed out, so the card offers Sign in, not "Turn sync on". */
+    @Test fun signedOutAfterAnUnlinkTheSyncCardOffersSignIn() = runTest {
+        phone.done = true
+        phone.mainSynced = true
+        phone.signedIn = false
+        val c = onHome()
+        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        assertTrue(c.home.handoverSignedOut)
+        c.handoverTurnOnSync()
+        advanceUntilIdle()
+        assertEquals("no turn-on that could only be refused", 0, turnOns)
+        c.handoverSignIn()
+        advanceUntilIdle()
+        assertEquals(1, signIns)
+
+        phone.signedIn = true // signed in again
+        c.onStart()
+        advanceUntilIdle()
+        assertFalse(c.home.handoverSignedOut)
+        c.handoverTurnOnSync()
+        advanceUntilIdle()
+        assertEquals(1, turnOns)
     }
 
     @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {
