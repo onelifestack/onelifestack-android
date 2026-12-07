@@ -78,9 +78,10 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   360 px, light and dark, with and without JS, and capture the pages for the PR.
 - **Re-check of the six #26 items (2026-12-07, later session):** all six read as done in the code at 24a808b2
   (checklist in the site README, `WEB_APP = ""`, motion only behind `.motion`, contrast from `site.css` with
-  `--border` guarded, "No ads", gallery skipped with `shots/README.md`); no change needed. Still not run: the build
-  (`python wellbeing/site/build.py` needs approval) and the desktop code check (the desktop checkout and `gh api`
-  refused), so the Windows wording stays the safe one: web app and phone only.
+  `--border` guarded, "No ads", gallery skipped with `shots/README.md`); no change needed. Desktop claim: the local
+  onelifestack-desktop checkout is on `develop` (not fetched: git and `gh api` refused) and a search of its source finds
+  no delete-all, erase or unlink code, which backs the web-and-phone-only wording. Still not run: the build
+  (`python wellbeing/site/build.py` needs approval); the contrast code is desk-checked (every pair by hand passes).
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
