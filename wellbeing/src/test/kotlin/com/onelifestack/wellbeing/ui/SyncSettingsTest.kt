@@ -161,6 +161,37 @@ class SyncSettingsTest {
         assertEquals(Everyday.OFF, s.syncText)
     }
 
+    /** PR #31 review 1: an unlinked sign-in at the first turn-on keeps the never-synced history and says sign in again. */
+    @Test fun turningOnWithAnUnlinkedSignInKeepsThisPhonesHistoryAndSaysSignInAgain() = runTest {
+        history()
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        turnOn(c)
+
+        val s = c.settings
+        assertTrue("kept", db.hours.isNotEmpty())
+        assertFalse(Sync.syncChoice(db))
+        assertEquals(AppController.SYNC_SIGN_IN_AGAIN, s.error)
+        assertNull(s.view!!.syncNote)
+        assertFalse("no erased banner", c.unlinked.value)
+        assertFalse(s.busy)
+    }
+
+    /** Review 7: a notice an earlier build stored as its copy still shows above every screen, and OK removes it. */
+    @Test fun anUnlinkedNoticeStoredAsCopyByAnEarlierBuildStillShowsUntilOk() = runTest {
+        db.setKv(
+            Sync.NOTICE,
+            "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on.",
+        )
+        val c = settings()
+        assertTrue(c.unlinked.value)
+        assertEquals(EverydayRunner.UNLINKED, c.settings.view!!.syncNote)
+        c.dismissUnlinked()
+        advanceUntilIdle()
+        assertNull(db.kv(Sync.NOTICE))
+        assertFalse(c.unlinked.value)
+    }
+
     @Test fun aServerThatNeverAnswersEndsInTheSameError() = runTest {
         history()
         server.hang = true

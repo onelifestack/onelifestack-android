@@ -292,13 +292,73 @@ class EverydayRunnerTest {
         assertEquals("nothing sent after the erase", calls, server.calls)
     }
 
-    @Test fun deviceUnlinkedWhileTurningOnErasesAndLeavesSyncOff() = runTest {
+    /**
+     * PR #31 review 1: hours kept only on this phone (no device ever) survive an unlinked sign-in at turn-on: sync stays
+     * off, the sign-in goes (Settings offers Sign in again), and nothing says data was erased.
+     */
+    @Test fun neverSyncedHistorySurvivesDeviceUnlinkedWhileTurningOn() = runTest {
         history()
+        val kept = db.hours.toMap()
+        var forgot = 0
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, forgetSignIn = { forgot++ }, erased = { erasedCalls++ })
         server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
-        failsWith(401) { runner().turnOn() }
+
+        failsWith(401) { r.turnOn() }
+
+        assertEquals("the local history stays", kept, db.hours.toMap())
         assertFalse(Everyday.syncChoice(db))
-        assertEquals(EverydayRunner.UNLINKED, Everyday.notice(db))
-        assertTrue("the local history went too", db.hours.isEmpty())
+        assertNull("no unlinked notice: nothing was erased", Everyday.notice(db))
+        assertNull(db.kv(Everyday.DEVICE))
+        assertEquals("the sign-in goes", 1, forgot)
+        assertEquals(0, erasedCalls)
+    }
+
+    /** A phone that did sync before still erases when turning on again finds it unlinked. */
+    @Test fun aPhoneThatSyncedBeforeStillErasesWhenTurningOnFindsItUnlinked() = runTest {
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        syncedWithData(r)
+        r.turnOff()
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+
+        failsWith(401) { r.turnOn() }
+
+        assertErased()
+        assertEquals("the reminders went: the alarm is set again", 1, erasedCalls)
+    }
+
+    /** Review 6: a background erase (the job's round) sets the reminder alarm again; an answer that erases nothing doesn't. */
+    @Test fun anUnlinkedEraseInTheRoundAsksForAReminderCheckOnce() = runTest {
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        syncedWithData(r)
+        server.refuse = { if (it == "pull" || it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertEquals(1, erasedCalls)
+        runCatching { r.deleteEverything() } // a second unlinked answer erases nothing more
+        assertEquals(1, erasedCalls)
+    }
+
+    /** Review 7: the notice is kept as its kind, so the copy can change; one stored as copy by an earlier build still reads. */
+    @Test fun theNoticeIsStoredAsAKindAndAnOldCopyStillReads() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertEquals(Everyday.NOTICE_UNLINKED, db.kv(Everyday.NOTICE))
+
+        db.setKv(
+            Everyday.NOTICE,
+            "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on.",
+        )
+        assertEquals(Everyday.NOTICE_UNLINKED, Everyday.noticeKind(db))
+        assertEquals("rewritten as its kind", Everyday.NOTICE_UNLINKED, db.kv(Everyday.NOTICE))
+        assertTrue(UnlinkedNotice { store }.pending())
+
+        db.setKv(Everyday.NOTICE, "This phone was removed from your account. Sync is off; turn it on again.")
+        assertEquals(EverydayRunner.REMOVED, Everyday.notice(db))
+        assertEquals(Everyday.NOTICE_REMOVED, db.kv(Everyday.NOTICE))
     }
 
     @Test fun deviceUnlinkedOnTheSwitchOffErases() = runTest {

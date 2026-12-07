@@ -42,15 +42,28 @@ class EverydayRunner(
      * rather than a switch that would only be refused again.
      */
     private val forgetSignIn: suspend () -> Unit = {},
+    /**
+     * After an unlinked erase actually erased (the reminders went with it): the app sets the reminder alarm again, as
+     * after "Delete everything". Errors are ignored: the data is gone either way.
+     */
+    private val erased: suspend () -> Unit = {},
 ) {
     private val mutex = Mutex()
 
-    /** Turns sync on (after the privacy copy was confirmed). Throws the failing step's error, the choice back off. */
+    /**
+     * Turns sync on (after the privacy copy was confirmed). Throws the failing step's error, the choice back off.
+     *
+     * A 401 `device_unlinked` here erases only a phone that had synced before ([Everyday.everSynced], read before the
+     * choice is set on): a phone that never synced keeps all its local history, sync stays off, and only the sign-in
+     * is dropped, so Settings offers Sign in again (the unlinked sign-in can't add a device anyway).
+     */
     suspend fun turnOn() = mutex.withLock {
         val db = store()
-        db.tx {
-            db.setKv(Everyday.SYNC, "on")
-            db.deleteKv(Everyday.NOTICE)
+        val synced = db.tx {
+            Everyday.everSynced(db).also {
+                db.setKv(Everyday.SYNC, "on")
+                db.deleteKv(Everyday.NOTICE)
+            }
         }
         var switchedOn: String? = null
         try {
@@ -60,29 +73,52 @@ class EverydayRunner(
             roundLocked(db, id)
         } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
             if (Everyday.isUnlinked(e)) {
-                erase(db) // sync off with it; the server no longer knows this phone, so no switch to set
+                // sync off either way; the server no longer knows this phone, so no switch to set
+                if (synced) erase(db) else keepLocal(db)
                 throw e
             }
             db.tx { db.setKv(Everyday.SYNC, "off") }
             // the server's switch back off too, as far as it can be reached, so it matches the phone's choice
-            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id) } }
+            switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id, erases = synced) } }
             throw e
         }
     }
 
-    /** The server's switch off, bounded; a failure is left for the next turn-on or turn-off. */
-    private suspend fun serverOff(id: String) {
+    /**
+     * The server's switch off, bounded; a failure is left for the next turn-on or turn-off. [erases]: a
+     * `device_unlinked` answer erases this phone's everyday data (false: only for a phone that never synced before).
+     */
+    private suspend fun serverOff(id: String, erases: Boolean = true) {
         try {
             Everyday.bounded(timeoutMs) { api.setSync(id, false) }
         } catch (e: ApiError) {
             // off here whatever the server says: a paused phone sends nothing; unlinked elsewhere: erased too
-            if (Everyday.isUnlinked(e)) erase(store())
+            if (Everyday.isUnlinked(e)) {
+                if (erases) erase(store()) else keepLocal(store())
+            }
         }
+    }
+
+    /** Unlinked while turning on a phone that never synced: its history stays, sync is off, the sign-in goes. */
+    private suspend fun keepLocal(db: LocalStore) = withContext(NonCancellable) {
+        db.tx { db.setKv(Everyday.SYNC, "off") }
+        forget()
     }
 
     /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
     private suspend fun erase(db: LocalStore) = withContext(NonCancellable) {
-        Everyday.eraseUnlinked(db, UNLINKED)
+        val gone = Everyday.eraseUnlinked(db)
+        forget()
+        if (gone) {
+            try {
+                erased()
+            } catch (e: Exception) {
+                // the reminder check runs again on the next job anyway
+            }
+        }
+    }
+
+    private suspend fun forget() {
         try {
             forgetSignIn()
         } catch (e: Exception) {
@@ -139,7 +175,7 @@ class EverydayRunner(
                 Everyday.ensureDevice(db, api, deviceName(), now, phoneZone(), timeoutMs)
             } finally {
                 // the round only runs with the choice on: off now means the device was gone from the account
-                db.tx { if (!Everyday.syncChoice(db)) db.setKv(Everyday.NOTICE, REMOVED) }
+                db.tx { if (!Everyday.syncChoice(db)) db.setKv(Everyday.NOTICE, Everyday.NOTICE_REMOVED) }
             }
         }
         return r

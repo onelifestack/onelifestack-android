@@ -435,9 +435,28 @@ class AppController(
         }
         _screen.value = s.copy(busy = true)
         io({ tabs?.goSettings(error = SYNC_FAILED) }) {
-            on()
+            try {
+                on()
+            } catch (e: com.onelifestack.core.net.ApiError) {
+                log("turn sync on: $e", null)
+                // unlinked: erased (the notice says it all), or a phone that never synced kept its data: sign in again
+                tabs?.goSettings(error = if (isUnlinked(e)) unlinkedNote(SYNC_SIGN_IN_AGAIN) else SYNC_FAILED)
+                return@io
+            }
             tabs?.goSettings()
         }
+    }
+
+    private fun isUnlinked(e: com.onelifestack.core.net.ApiError) =
+        e.status == 401 && e.code == com.onelifestack.core.net.ApiError.DEVICE_UNLINKED
+
+    /**
+     * After a `device_unlinked` answer: nothing when this phone's data was erased (the unlinked notice says it all),
+     * else [nothingErased].
+     */
+    private fun unlinkedNote(nothingErased: String): String? {
+        val erased = runCatching { unlinkedNotice?.pending() == true }.getOrDefault(false)
+        return if (erased) null else nothingErased
     }
 
     // ---- Settings → Sync & data: Sign in ----
@@ -529,6 +548,11 @@ class AppController(
         /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
         const val SYNC_NOT_YET = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this phone."
         const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
+        /**
+         * Turning on found the sign-in unlinked from the account, and this phone had never synced, so nothing was
+         * erased (new wording, for the owner's review).
+         */
+        const val SYNC_SIGN_IN_AGAIN = "Your sign-in on this phone has ended, so sync stays off. Your screen time and reminders are still on this phone. Sign in again to turn sync on."
         const val SIGNED_IN = "You're signed in. You can turn sync on below."
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."

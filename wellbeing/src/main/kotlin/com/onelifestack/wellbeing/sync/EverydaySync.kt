@@ -303,8 +303,21 @@ object Everyday {
     const val FORMER_IDS = "everyday.formerIds"
     val SERVER_HLC = Regex("^[0-9]{13}-[0-9]{4}-server$")
 
-    /** What Settings says once, until sync is turned on again (kv; the job finds it while the app is closed). */
+    /**
+     * What Settings says once, until sync is turned on again (kv; the job finds it while the app is closed). Holds a
+     * kind ([NOTICE_UNLINKED], [NOTICE_REMOVED]), never the copy, so the wording can change without stranding a stored
+     * notice; [noticeKind] reads one stored as copy by an earlier build.
+     */
     const val NOTICE = "everyday.notice"
+    const val NOTICE_UNLINKED = "unlinked"
+    const val NOTICE_REMOVED = "removed"
+
+    /**
+     * The copy earlier builds stored in [NOTICE] (frozen: never edit these, they only recognise what is already on a
+     * phone).
+     */
+    private const val LEGACY_UNLINKED = "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
+    private const val LEGACY_REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
 
     /** One round, device set-up or delete at a time: a re-key while a push runs would send old ids. */
     val lock = Mutex()
@@ -327,8 +340,26 @@ object Everyday {
 
     fun syncChoice(db: LocalStore): Boolean = db.kv(SYNC) == "on"
 
-    /** The notice for Settings ([NOTICE]), or null. */
-    fun notice(db: LocalStore): String? = db.tx { db.kv(NOTICE) }
+    /**
+     * The kind of notice kept for Settings ([NOTICE]), or null. A notice an earlier build stored as its copy is
+     * rewritten as its kind here (once); anything else unknown is no notice.
+     */
+    fun noticeKind(db: LocalStore): String? = db.tx {
+        when (val v = db.kv(NOTICE)) {
+            null -> null
+            NOTICE_UNLINKED, NOTICE_REMOVED -> v
+            LEGACY_UNLINKED -> NOTICE_UNLINKED.also { db.setKv(NOTICE, it) }
+            LEGACY_REMOVED -> NOTICE_REMOVED.also { db.setKv(NOTICE, it) }
+            else -> null
+        }
+    }
+
+    /** The notice for Settings, as the person reads it ([EverydayRunner.UNLINKED], [EverydayRunner.REMOVED]), or null. */
+    fun notice(db: LocalStore): String? = when (noticeKind(db)) {
+        NOTICE_UNLINKED -> EverydayRunner.UNLINKED
+        NOTICE_REMOVED -> EverydayRunner.REMOVED
+        else -> null
+    }
 
     internal fun isSyncPaused(e: ApiError) = e.status == 409 && e.code == "sync_paused"
 
@@ -341,19 +372,29 @@ object Everyday {
      * id, former ids, cursor and last wipe point, and sync is off; [notice] says so once (until sync is turned on
      * again). One transaction. Only when this phone had an account device or the sync choice on, so a second answer
      * (the holder keeps saying it until someone signs in) erases nothing more and tells nothing twice. The local id
-     * ([LocalDevice.KEY]) and the screen-time reader's state stay: what was read before isn't read again.
+     * ([LocalDevice.KEY]) and the screen-time reader's state stay: what was read before isn't read again. Answers
+     * whether it erased.
      */
-    suspend fun eraseUnlinked(db: LocalStore, notice: String) = lock.withLock {
+    suspend fun eraseUnlinked(db: LocalStore): Boolean = lock.withLock {
         db.tx {
-            if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx
+            if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx false
             db.clearEveryday()
             for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED)) db.deleteKv(k)
             db.setKv(SYNC, "off")
-            db.setKv(NOTICE, notice)
+            db.setKv(NOTICE, NOTICE_UNLINKED)
             // a read under way with the server's id is refused and reads again under the local one
             db.tracker()?.let { db.putTracker(it.copy(version = it.version + 1)) }
+            true
         }
     }
+
+    /**
+     * Whether this phone ever had an account device or anything synced: a device id (now or before), a pull cursor, a
+     * wipe point, or a queued change (nothing is queued without a device, [NoOutbox]). A phone that never synced has
+     * only local history, which an unlinked sign-in must not erase.
+     */
+    fun everSynced(db: LocalStore): Boolean =
+        listOf(DEVICE, FORMER_IDS, CURSOR, WIPED).any { db.kv(it) != null } || db.outbox(1).isNotEmpty()
 
     /** Raises this phone's clock (kv `st.hlc`) to [stamp] when that is later; never lowers it. */
     fun raiseClock(db: LocalStore, stamp: String) {

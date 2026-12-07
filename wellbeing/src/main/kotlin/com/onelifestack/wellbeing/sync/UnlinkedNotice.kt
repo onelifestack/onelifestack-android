@@ -9,10 +9,10 @@ import com.onelifestack.wellbeing.usage.LocalStore
  * closed. Seen: removed, unless another notice took its place meanwhile. Off the main thread.
  */
 class UnlinkedNotice(private val store: () -> LocalStore) : AppController.Notice {
-    override fun pending(): Boolean = Everyday.notice(store()) == EverydayRunner.UNLINKED
+    override fun pending(): Boolean = Everyday.noticeKind(store()) == Everyday.NOTICE_UNLINKED
 
     override fun seen() {
         val db = store()
-        db.tx { if (db.kv(Everyday.NOTICE) == EverydayRunner.UNLINKED) db.deleteKv(Everyday.NOTICE) }
+        db.tx { if (Everyday.noticeKind(db) == Everyday.NOTICE_UNLINKED) db.deleteKv(Everyday.NOTICE) }
     }
 }
