@@ -13,7 +13,7 @@ feat/issue-20 (from develop, develop merged in incl. #26; PR #27): existing inst
 repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps; `JobWiringTest`
 pins `remindersNow` to it; seen to fail with the call removed), and re-armed;
 the main app's twin is fixed the same way. Wellbeing never guesses the zone while signed in with sync on (owner
-ruling; the account's zone wins). Unit tests and lint pass; gate and `loop similar` not run (refused); the emulator
+ruling; the account's zone wins). Unit tests and lint pass (last at 713567a1); gate and `loop similar` not run (refused); the emulator
 pass is owed, run with the device passes (#25). Open for the owner: a pre-sync guess still goes up at first join. See STATUS.md.
 feat/issue-21 (from develop): My Digital Well Being's website in `wellbeing/site/` (`build.py`, as My Battery's) and
 `scripts/publish-wellbeing-site.sh`; not published. PR #26 fixes done: "Before publishing" checklist in the site's

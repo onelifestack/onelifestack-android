@@ -90,7 +90,7 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   :app:lintDebug`: BUILD SUCCESSFUL; `ExistingInstallZoneTest` 11/11, `JobZoneTest` 4/4, `JobWiringTest` 2/2 in each
   app, 0 skipped. Items 1-5 of the PR #27 brief re-read against the code and in place. **Still not run:** `loop gate
   android`, `loop similar`, adb and the emulator pass (owed, with the device passes, #25).
-- **Re-checks (2026-12-07, at 21cc7591, b50b004a and 846a862a):** origin/develop still 48015a6a, already merged;
+- **Re-checks (2026-12-07, at 21cc7591, b50b004a, 846a862a and 713567a1):** origin/develop still 48015a6a, already merged;
   items 1-5 of the PR #27 brief in place, nothing to change; the stale "#17 merges without conflicts" line is gone
   from both files. Each time `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest
   :wellbeing:lintDebug :app:lintDebug`: BUILD SUCCESSFUL, no failed or erroring suite (`JobWiringTest` 2/2 each app,
