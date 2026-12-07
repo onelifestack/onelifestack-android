@@ -11,7 +11,9 @@ p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were ne
   (SharedPreferences `handover`) stops usage reads and reminders: no tick, the alarm is cancelled and the
   notifications are cleared. Home then says "Screen time has moved to My Digital Well Being" and has an Open button.
   The bar loses Screen time and Reminders, and sync still runs. Uninstalling the wellbeing app brings both back.
-- **Wellbeing (`:wellbeing`)**: `ImportFromMainApp` runs after onboarding, on each start and job, until it's done. It
+- **Wellbeing (`:wellbeing`)**: `ImportFromMainApp` runs after onboarding, on each start and job, until it's done.
+  It waits until this app has usage access and can show notifications, and until the main app has something to hand
+  over. It
   writes everything under this phone's own id through `Own`, in one transaction, so nothing is counted or queued
   twice. Then it tells the main app. If the tell fails, the next start retries it without importing again. With no
   main app installed it does nothing.
@@ -30,8 +32,25 @@ p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were ne
   `OnboardingFlowTest.afterTheHandoverHomePointsToWellbeingAndTheTwoTabsAreGone`.
 - **Ran here** (`--rerun-tasks`): `:core:test :account:testDebugUnitTest :app:testDebugUnitTest
   :wellbeing:testDebugUnitTest :app:lintDebug :wellbeing:lintDebug :app:assembleDebug :wellbeing:assembleDebug
-  :app:compileDebugAndroidTestKotlin :wellbeing:compileDebugAndroidTestKotlin` → BUILD SUCCESSFUL. Wellbeing ran 282
-  tests with 1 skipped (already there) and 0 failed.
+  :app:compileDebugAndroidTestKotlin :wellbeing:compileDebugAndroidTestKotlin` → BUILD SUCCESSFUL, after the review
+  fixes. The app ran 444 tests and the wellbeing app 289; each had 1 skip that was already there, and 0 failed. Lint
+  had no errors (warnings not compared).
+- **Review** (android-reviewer on 3efa9aa6..cf056e7f, without my reasoning). Each accepted fix had its test fail first:
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 The main app was told to stop even when this app has no usage access or notifications | accepted | `ready` (usage access and notifications) gates the import and the tell. Test: `notImportedNorToldUntilThisAppCanCountAndShowReminders` |
+  | 2 With wellbeing sync off (the default), this phone's usage stops reaching the account after the handover | deferred to the owner | product choice: make sync a condition of the handover, or have Home ask for it. Needs the plan's text |
+  | 3 The reminder import re-stamps the main app's values over newer edits; a starter deleted there stays on here | accepted | a newer field synced in from another device stays, and a deletion is carried over. Tests: `aNewerEditFromAnotherDevice…`, `theMainAppsValueBeats…`, `aReminderDeletedInTheMainApp…` |
+  | 4 A `com.onelifestack.app` signed with another key was trusted if it answered | accepted | the key is checked before asking. Test: `aPackageOfThatNameSignedWithAnotherKeyIsNotAskedEvenIfItAnswers` |
+  | 5 A signed-out or empty main app was handed over for good | accepted | `hasData` false means not yet. Test: `aMainAppWithNothingToHandOverIsNotToldYet` |
+  | 6 Today's pickups were counted twice | accepted | only days before today come over. `importsOnceAndMarksDone` changed to assert it |
+  | 7 Heavy work in the main app on every check; the 3 s limit didn't hold | partly accepted | `state()` opens no database once handed over, and the lookup runs detached so the check stops waiting at 3 s. Still open: `hasData` and `page()` read whole tables before the handover, and the first Today waits for the import. No test for the timeout |
+  | 8 A stale answer could drop the marks | accepted | told is read before asking. Test: `anAnswerFromBeforeTheMainAppWasToldDoesntDropTheMarks` |
+  | 9 The main app's tick reads the mark once and can post once more | deferred | `imported()` clears its notifications and the alarm cancels itself. Small window |
+  | 10 The tab bar doesn't react to the handover by itself; Back to Time/Reminders skips the guard | deferred | the next screen change hides them, and a stale tap lands on Home. Follow-up |
+  | 11 Provider errors cross the binder | accepted | any failure answers null and is logged. Test: `aFailureReadingTheStoreAnswersNothingInsteadOfCrossingTheBinder` |
+  | 12 `device_meta` "counted until" may flip between the two apps (shared device id) | deferred, unverified | depends on whether the server echoes a device's own changes |
+- **Not reviewed:** the review fixes themselves (commits after cf056e7f).
 - **Not run**: `loop gate android` and adb/emulator (both need approval, refused to this worker). So nothing was
   checked on the Windows emulator: one slot giving one notification with both apps installed, and the main app's
   screens being gone after the import. Not checked against the plan text either: the web repo's p2b plan (Task 4)
