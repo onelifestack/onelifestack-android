@@ -8,6 +8,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,9 +81,24 @@ internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar {
             selected = t == current,
             onClick = { onPick(t) },
             icon = { Text(glyph(t), style = MaterialTheme.typography.titleMedium) },
-            label = { Text(t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) },
+            label = { TabLabel(t.label) },
         )
     }
+}
+
+/**
+ * A tab's label, whole at any font scale (device pass finding 6: "Scree…" at 2.0 on 360 dp): up to two lines, and
+ * shrunk step by step only when it still doesn't fit (never below 7 sp, so 14 sp at font scale 2.0). Centred.
+ */
+@Composable
+private fun TabLabel(text: String) {
+    val style = MaterialTheme.typography.labelMedium
+    BasicText(
+        text,
+        style = style.copy(color = LocalContentColor.current, textAlign = TextAlign.Center),
+        maxLines = 2,
+        autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
 }
 
 private fun glyph(t: Tab) = when (t) {
