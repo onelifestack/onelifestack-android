@@ -90,6 +90,10 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   :app:lintDebug`: BUILD SUCCESSFUL; `ExistingInstallZoneTest` 11/11, `JobZoneTest` 4/4, `JobWiringTest` 2/2 in each
   app, 0 skipped. Items 1-5 of the PR #27 brief re-read against the code and in place. **Still not run:** `loop gate
   android`, `loop similar`, adb and the emulator pass (owed, with the device passes, #25).
+- **Re-check (2026-12-07, at 21cc7591):** origin/develop is still 48015a6a (already merged); items 1-5 in place, the
+  stale "#17 merges without conflicts" line is gone from both files. `./gradlew --offline :wellbeing:testDebugUnitTest
+  :app:testDebugUnitTest :wellbeing:lintDebug :app:lintDebug`: BUILD SUCCESSFUL, no failed suite (same counts as
+  above). Still not run: `loop gate android`, `loop similar`, adb, the emulator pass (#25).
 
 ## Wellbeing: marketing website, not published (feat/issue-21 from develop 3efa9aa6, 2026-12-06)
 - **What:** `wellbeing/site/` (`build.py`, `src/site.css`, `src/site.js`, `src/icon.svg`, `legal/PRIVACY.md`,
