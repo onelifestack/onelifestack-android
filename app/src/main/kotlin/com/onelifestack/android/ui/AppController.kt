@@ -69,8 +69,9 @@ class AppController(
     val tabs: TabsController? = tabsData?.let { d ->
         TabsController(
             d, api, secrets,
-            show = { _screen.value = it },
+            show = { showTab(it) },
             current = { _screen.value },
+            handedOver = { handedOver },
             io = { onError, block -> io(onError, block) },
             email = { email },
             removedHere = {
@@ -95,6 +96,24 @@ class AppController(
 
         /** One reminder check (after the round: events from other devices are in). */
         suspend fun checkReminders() = Unit
+
+        /**
+         * My Digital Well Being imported this phone's screen time and reminders and is installed (p2b Task 4): Home
+         * points there, and the Screen time and Reminders tabs are gone. Reads a file: off the main thread.
+         */
+        fun handedOver(): Boolean = false
+
+        /**
+         * [handedOver] as it changes (the wellbeing app's import lands while any screen is up, review #4): its value
+         * now, then each change. Collected off the main thread.
+         */
+        fun handedOverChanges(): kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
+
+        /**
+         * Handed over while this app's sync was on, and My Digital Well Being's sync is off: this phone's screen time no
+         * longer reaches the account until it is turned on there (review #2). Reads a file: off the main thread.
+         */
+        fun syncGap(): Boolean = false
     }
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -116,7 +135,46 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return onboard(s)
+        if (handedOver) return Screen.Home(email, homeNote, handedOver = true, syncGap = syncGap)
         return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet, summary)
+    }
+
+    private val _handedOver = MutableStateFlow(false)
+
+    /** [ScreenTime.syncGap], read with each Home read once handed over. */
+    @Volatile private var syncGap = false
+
+    /**
+     * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), watched as it
+     * changes and read again with each Home read: the bar drops Screen time and Reminders, Home points there.
+     */
+    val handedOverState: StateFlow<Boolean> = _handedOver
+
+    val handedOver: Boolean get() = _handedOver.value
+
+    /**
+     * The handover flipped. On: Screen time, an app's page, Reminders or the editor leave for Home at once (review #4).
+     * Off (the wellbeing app removed): Home reads screen time again.
+     */
+    private fun handOver(on: Boolean) {
+        if (_handedOver.value == on) return
+        _handedOver.value = on // set before the screen is read: with showTab's re-check, one of the two sees the other
+        if (on) _screen.update { if (it.movedToWellbeing() || it is Screen.Home) home() else it }
+        if (!on && _screen.value is Screen.Home) {
+            _screen.value = home()
+            refreshHome()
+        }
+    }
+
+    /** The screens My Digital Well Being has taken over: never shown here once it has. */
+    private fun Screen.movedToWellbeing() = this is Screen.Time || this is Screen.AppDetail || this is Screen.Reminders || this is Screen.EditReminder
+
+    /** Every tab screen is shown through here: one of the moved screens, once handed over, lands on Home instead. */
+    private fun showTab(s: Screen) {
+        _screen.value = if (handedOver && s.movedToWellbeing()) home() else s
+        // a flip that landed between the check and the write (review of the fixes, 6): the screen is set before the
+        // mark is read again, so either this sees the flip or the flip sees this screen
+        if (handedOver) _screen.update { if (it.movedToWellbeing()) home() else it }
     }
 
     /** How this phone's onboarding began (cached off the main thread with [step]). */
@@ -155,6 +213,8 @@ class AppController(
         if (s == Onboarding.Step.USAGE && screenTime?.hasAccess() == true) s = o.usageDone()
         this.path = o.path()
         if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
+        // over already (an install from before #20's fix, or no device id when it ended): reminders follow this zone
+        if (s == Onboarding.Step.DONE) runCatching { o.zoneIfDone() }.onFailure { log("zone not set", it) }
         step = s
         suggestedName = o.deviceName() ?: name
     }
@@ -220,6 +280,13 @@ class AppController(
             readFailed = true
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }) {
+            handOver(runCatching { st.handedOver() }.onFailure { log("handover not read", it) }.getOrDefault(handedOver))
+            if (handedOver) {
+                syncGap = runCatching { st.syncGap() }.onFailure { log("sync gap not read", it) }.getOrDefault(syncGap)
+                (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+                syncNow() // the account's other data still syncs
+                return@io
+            }
             val t = st.refresh()
             if (gen != homeReads.get()) return@io // a newer read is out (or has answered): this one is stale
             val access = st.hasAccess()
@@ -403,7 +470,9 @@ class AppController(
                 cancelJobs()
                 // left the code step: the browser's sign-in is ended on the server and its tokens dropped
                 if (b.abandon != null) io { browser?.discard() }
-                when (val to = b.screen) {
+                // handed over: Back never returns to Screen time or Reminders, it goes Home (review #4)
+                val target = b.screen.let { if (handedOver && it.movedToWellbeing()) Screen.Home(email) else it }
+                when (val to = target) {
                     is Screen.Home -> {
                         _screen.value = home()
                         refreshHome()
@@ -679,8 +748,9 @@ class AppController(
                 refreshHome()
             }
             Tab.DEVICES -> goDevices()
-            Tab.TIME -> t?.goTime()
-            Tab.REMINDERS -> t?.goReminders()
+            // handed over to My Digital Well Being: these two are gone (a stale tap lands on Home)
+            Tab.TIME -> if (handedOver) _screen.value = home() else t?.goTime()
+            Tab.REMINDERS -> if (handedOver) _screen.value = home() else t?.goReminders()
             Tab.SETTINGS -> t?.goSettings()
         }
     }
@@ -815,6 +885,25 @@ class AppController(
         } catch (e: Exception) { // never crash the app over one step; say so and let the person retry
             log("step failed", e)
             onError("Something went wrong. Try again.")
+        }
+    }
+
+    // last, so every field is set before the watch can answer (it runs on another thread in the app)
+    init {
+        screenTime?.let { st ->
+            scope.launch(dispatcher) {
+                try {
+                    st.handedOverChanges().collect { on ->
+                        // the gap is read with the flip, so the moved block says it at once (review of the fixes, 6)
+                        if (on) syncGap = runCatching { st.syncGap() }.onFailure { log("sync gap not read", it) }.getOrDefault(syncGap)
+                        handOver(on)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) { // the next Home read reads the mark again
+                    log("handover not watched", e)
+                }
+            }
         }
     }
 

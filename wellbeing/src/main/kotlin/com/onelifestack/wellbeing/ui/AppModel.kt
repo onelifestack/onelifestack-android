@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.reminders.zoneFromAccount
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.ScreenTimeService
@@ -30,6 +31,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             ScreenTimeService.checkSoon(app)
             ScreenTimeService.syncSoon(app)
         },
+        // sync on: no zone guess at onboarding's end, start or a save; the account's zone wins (#20 ruling)
+        synced = { zoneFromAccount(screenTime.store()) },
     )
 
     /** Sign in from Settings: the main app's (it opens), or this app's own in the browser. */
@@ -45,8 +48,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onboarding = Onboarding(screenTime.secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         tabsData = AndroidTabsData(app, screenTime, reminders),
-        turnOnSync = { screenTime.everyday.turnOn() },
-        turnOffSync = screenTime.everyday::turnOff,
+        // either way (a failed turn-on is off again), a main app that was handed over hears it at once
+        turnOnSync = { try { screenTime.everyday.turnOn() } finally { screenTime.syncChangedSoon() } },
+        turnOffSync = { try { screenTime.everyday.turnOff() } finally { screenTime.syncChangedSoon() } },
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,

@@ -24,7 +24,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The five tabs of a signed-in phone (the canvas's Android pages). */
-enum class Tab(val label: String) { HOME("Home"), TIME("Screen time"), REMINDERS("Reminders"), DEVICES("Devices"), SETTINGS("Settings") }
+enum class Tab(val label: String) {
+    HOME("Home"), TIME("Screen time"), REMINDERS("Reminders"), DEVICES("Devices"), SETTINGS("Settings");
+
+    companion object {
+        /** The bar's tabs: without Screen time and Reminders once My Digital Well Being took them over. */
+        fun shown(handedOver: Boolean): List<Tab> = if (handedOver) entries - setOf(TIME, REMINDERS) else entries
+    }
+}
 
 /** Every synced row the screens read for a window of time. */
 data class UsageRows(

@@ -22,6 +22,12 @@ sealed interface Screen {
         val readFailed: Boolean = false,
         /** This phone's day, the next reminder and the done counts (null until read). */
         val summary: HomeSummary? = null,
+        /** The handover card: bring OneLifeStack's screen time over, or the sync gap after it (null: none). */
+        val handover: com.onelifestack.wellbeing.handover.HandoverOffer? = null,
+        /** The card's sync switch (on by default when it shows). */
+        val handoverSync: Boolean = true,
+        val handoverBusy: Boolean = false,
+        val handoverNote: String? = null,
     ) : Screen
 
     /** Screen time: a day or a week; [device] filters to one. */

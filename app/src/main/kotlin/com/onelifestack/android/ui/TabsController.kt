@@ -61,7 +61,16 @@ class TabsController(
     /** This phone was unlinked here (by its own Unlink): the app wipes and goes to Welcome. */
     private val removedHere: suspend () -> Unit,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /** My Digital Well Being took the reminders over: no reminder is saved, deleted or switched here (review #4). */
+    private val handedOver: () -> Boolean = { false },
 ) {
+    /** Handed over: the write is refused and Reminders is left ([show] lands on Home). True when refused. */
+    private fun refusedHandedOver(): Boolean {
+        if (!handedOver()) return false
+        show(Screen.Reminders(note = MOVED_TO_WELLBEING))
+        return true
+    }
+
     private fun token() = secrets.getString(Secrets.TOKEN) ?: throw ApiError(401, "unauthorized", "You're signed out.")
 
     /** The server's device list, or null when it can't be had (offline): the screens then use device_meta. */
@@ -190,6 +199,7 @@ class TabsController(
     }
 
     fun saveReminder(s: Screen.EditReminder, form: ReminderForm) {
+        if (refusedHandedOver()) return
         val bad = form.validate()
         if (bad.isNotEmpty()) {
             show(s.copy(form = form, errors = bad, error = null))
@@ -197,6 +207,7 @@ class TabsController(
         }
         show(s.copy(form = form, errors = emptyMap(), busy = true))
         io({ show(s.copy(form = form, busy = false, error = "That didn't save. Try again.")) }) {
+            if (refusedHandedOver()) return@io // handed over while the save waited
             val id = s.id ?: data.newId()
             // diffed against the saved values (not the normalised form), so hidden narrow hours are widened
             val saved = data.saveReminder(s.start?.saved(id), form.toReminder(id))
@@ -206,8 +217,10 @@ class TabsController(
 
     fun deleteReminder(s: Screen.EditReminder) {
         val id = s.id ?: return
+        if (refusedHandedOver()) return
         show(s.copy(busy = true))
         io({ show(s.copy(busy = false, error = "That didn't delete. Try again.")) }) {
+            if (refusedHandedOver()) return@io
             data.deleteReminder(id)
             goReminders("Deleted.")
         }
@@ -216,6 +229,7 @@ class TabsController(
     /** The switch on a reminder's row: only `on` changes, whatever else synced in since the list was read. */
     fun setOn(r: Reminder, on: Boolean) {
         io({ show(Screen.Reminders(error = it)) }) {
+            if (refusedHandedOver()) return@io
             val saved = data.saveReminder(r, r.copy(on = on))
             goReminders(if (saved) null else DELETED_ELSEWHERE)
         }
@@ -350,5 +364,8 @@ class TabsController(
          * not compared with the web's source here). The full stop matches the list's other notes.
          */
         const val DELETED_ELSEWHERE = "This reminder was deleted on another device."
+
+        /** Never seen in the app (the screen lands on Home, which says where reminders are now); for a bare controller. */
+        const val MOVED_TO_WELLBEING = "Reminders are in My Digital Well Being now."
     }
 }
