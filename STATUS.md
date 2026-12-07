@@ -58,6 +58,13 @@ p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were ne
 - **For the owner**: with a main app from before this change installed, the wellbeing app shows **no** reminders at
   all, including ones only it has, until the main app is updated or removed. That's wider than "not the same clock
   reminder". It's needed because an old main app can't say which ones it shows.
+- **For the owner, first:** review finding 2 (deferred). With wellbeing sync off, which is the default, this phone's
+  usage stops reaching the account once the handover happens.
+- **For the owner (cost):** the reinstall fix asks the main app on every wellbeing reminder check, so its process is
+  started each time, permanently. After the handover it answers without opening its database. The alternative is to
+  stop asking once told, which brings back two notifications per slot after a main-app reinstall.
+- Tried this run as CLAUDE.md and the skill write them: `../pipeline/bin/loop gate android` and `~/bin/winemu`. Both
+  were refused.
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
