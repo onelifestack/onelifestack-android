@@ -489,6 +489,24 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
             WorkManager.getInstance(context).enqueueUniqueWork(SYNC_SOON, androidx.work.ExistingWorkPolicy.KEEP, req)
         }
 
+        /**
+         * [syncSoon] for the app coming to the front: false when a round is already running (KEEP then ignores the
+         * request, and that round began before), so the caller doesn't count it. One waiting to start counts: it runs
+         * after now. Blocking (reads WorkManager's state): off the main thread.
+         */
+        fun syncSoonFresh(context: Context): Boolean {
+            val running = try {
+                WorkManager.getInstance(context).getWorkInfosForUniqueWork(SYNC_SOON).get()
+                    .any { it.state == androidx.work.WorkInfo.State.RUNNING }
+            } catch (e: Exception) {
+                if (e is InterruptedException) Thread.currentThread().interrupt()
+                false
+            }
+            if (running) return false
+            syncSoon(context)
+            return true
+        }
+
         /** The 15-minute read (WorkManager's shortest period). Kept if already scheduled; no input data. */
         fun schedule(context: Context) {
             val req = PeriodicWorkRequestBuilder<UsageWorker>(15, TimeUnit.MINUTES).build()

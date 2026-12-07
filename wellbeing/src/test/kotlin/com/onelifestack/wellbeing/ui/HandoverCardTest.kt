@@ -6,6 +6,7 @@ import com.onelifestack.wellbeing.handover.HandoverOffer
 import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.onboarding.MemoryReminders
 import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.sync.ForegroundRound
 import com.onelifestack.wellbeing.usage.Today
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,11 +73,13 @@ class HandoverCardTest {
     }
 
     private var fronts = 0
+    private var clock = 0L
+    private val foreground = com.onelifestack.wellbeing.sync.ForegroundRound(now = { clock }, syncOn = { true }, kick = { fronts++; true })
 
     private fun TestScope.onHome(): AppController {
         val c = AppController(
             account = account,
-            cameToFront = { fronts++ },
+            cameToFront = foreground::cameToFront, // wired as AppModel wires it
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
@@ -164,7 +167,12 @@ class HandoverCardTest {
     @Test fun comingToTheFrontAsksForASyncRound() = runTest {
         val c = onHome()
         val before = fronts
+        clock += ForegroundRound.GAP_MS
         c.onStart()
+        advanceUntilIdle()
+        assertEquals(before + 1, fronts)
+        clock += 60_000
+        c.onStart() // a minute later: within the window
         advanceUntilIdle()
         assertEquals(before + 1, fronts)
     }

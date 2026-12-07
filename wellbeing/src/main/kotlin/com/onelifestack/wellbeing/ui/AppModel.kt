@@ -47,7 +47,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val foreground = ForegroundRound(
         now = System::currentTimeMillis,
         syncOn = { screenTime.syncOn() },
-        kick = { ScreenTimeService.syncSoon(app) },
+        kick = { ScreenTimeService.syncSoonFresh(app) },
     )
 
     val controller = AppController(
