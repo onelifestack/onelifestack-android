@@ -506,6 +506,13 @@ object Everyday {
     }
 
     /**
+     * Signed out, "Delete all screen-time data on this phone": the everyday tables and the outbox are emptied here only;
+     * nothing is asked of the server. The device id, sync choice, cursor and wipe point stay, so a later sign-in goes on
+     * from where it was (the server's copy is not pulled back down).
+     */
+    suspend fun deleteLocal(db: LocalStore) = lock.withLock { db.tx { db.clearEveryday() } }
+
+    /**
      * Queues this phone's own history, which was never queued while it had no account device ([NoOutbox]): its usage
      * hours, sessions and reminder events dated within the server's 13 months ([Retention]), its device_meta, the
      * app_meta it stamped (made up or a category it picked), and every stamped reminder and settings field (one change

@@ -551,6 +551,8 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                 Body("Sign in with your OneLifeStack account to turn sync on.")
                 if (!s.busy) Primary("Sign in", onClick = model::signIn)
             }
+            // signed out, the delete is still here: this phone's copy only, and it says so
+            if (!s.busy) DeleteButton(model, s, Everyday.DELETE_LOCAL, Everyday.DELETE_LOCAL_ASK)
         } else {
             // the switch never turns sync on by itself: it first shows what sync keeps on the server
             SwitchRow("Sync", v.syncOn || s.syncAsk) { on -> if (!s.busy) model.syncSwitch(on) }
@@ -560,23 +562,27 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                 TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }
             // what the privacy copy promises: delete all of it at any time, here, sync on or off
-            if (!s.busy && !s.syncAsk) {
-                if (!s.deleteAsk) {
-                    TextButton(onClick = model::deleteAsk, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(Everyday.DELETE, color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    Error(Everyday.DELETE_ASK)
-                    Secondary(Everyday.DELETE_CONFIRM, onClick = model::deleteConfirm)
-                    TextButton(onClick = model::deleteCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
-                }
-            }
+            if (!s.busy && !s.syncAsk) DeleteButton(model, s, Everyday.DELETE, Everyday.DELETE_ASK)
         }
     }
     Section("About") {
         Body("My Digital Well Being ${v.version}")
     }
     if (s.busy) Busy()
+}
+
+/** Sync & data's delete: [label], then [ask] with its confirm once tapped. */
+@Composable
+private fun DeleteButton(model: AppController, s: Screen.Settings, label: String, ask: String) {
+    if (!s.deleteAsk) {
+        TextButton(onClick = model::deleteAsk, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(label, color = MaterialTheme.colorScheme.error)
+        }
+    } else {
+        Error(ask)
+        Secondary(Everyday.DELETE_CONFIRM, onClick = model::deleteConfirm)
+        TextButton(onClick = model::deleteCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
+    }
 }
 
 /** Centred column helper for the bar + page layout. */

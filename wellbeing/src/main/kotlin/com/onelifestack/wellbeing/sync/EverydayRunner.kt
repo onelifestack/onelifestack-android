@@ -148,6 +148,14 @@ class EverydayRunner(
     }
 
     /**
+     * Signed out, Settings' "Delete all screen-time data on this phone" (after its confirm): this phone's everyday data
+     * only ([Everyday.deleteLocal]); no call. Not cancellable, like [deleteEverything].
+     */
+    suspend fun deleteLocal() = withContext(NonCancellable) {
+        mutex.withLock { Everyday.deleteLocal(store()) }
+    }
+
+    /**
      * Turns sync off: the choice first, at once (no round starts from now on; one already running finishes what it
      * started), then the server's switch once that round is done, as far as it can be reached (the next turn-on sets
      * it again anyway).

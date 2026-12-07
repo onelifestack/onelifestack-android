@@ -106,6 +106,7 @@ class SyncSettingsTest {
             account = signIn,
             deleteEverything = { runner.deleteEverything() },
             unlinkedNotice = UnlinkedNotice { store },
+            deleteLocal = { runner.deleteLocal() },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
@@ -374,12 +375,54 @@ class SyncSettingsTest {
         assertEquals(EverydayRunner.REMOVED, Sync.notice(db))
     }
 
-    @Test fun signedOutThereIsNoDelete() = runTest {
+    /**
+     * PR #31 review 4 (replaces "signed out there is no delete"): signed out, the delete is still offered, for this
+     * phone's copy only; it asks, deletes here, makes no call and says the server was not touched.
+     */
+    @Test fun signedOutTheDeleteStillWorksOnThisPhoneOnly() = runTest {
         account = AccountView(signedIn = false, holder = false)
         history()
         val c = settings()
         c.deleteAsk()
-        assertFalse(c.settings.deleteAsk)
+        assertTrue(c.settings.deleteAsk)
+        val calls = server.calls
+        c.deleteConfirm()
+        advanceUntilIdle()
+
+        assertTrue("deleted here", db.hours.isEmpty())
+        assertEquals("nothing asked of the server", calls, server.calls)
+        val s = c.settings
+        assertEquals(Everyday.DELETED_LOCAL, s.note)
+        assertNull(s.error)
+        assertFalse(s.deleteAsk)
+        assertFalse(s.busy)
+        assertTrue("the copy says it is this phone only", Everyday.DELETE_LOCAL.contains("on this phone"))
+    }
+
+    @Test fun signedOutKeepItDeletesNothing() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteCancel()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+    }
+
+    /** PR #31 review 4: a delete answered unlinked that erased nothing (never synced) says so instead of nothing. */
+    @Test fun aDeleteAnsweredUnlinkedThatErasedNothingSaysSo() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        val s = c.settings
+        assertTrue("nothing erased: never synced", db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_UNLINKED, s.error)
+        assertFalse(c.unlinked.value)
+        assertFalse(s.busy)
     }
 
     /** The privacy copy promises the button: it names where it is, and the button is there under that name. */

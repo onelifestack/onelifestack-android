@@ -45,6 +45,11 @@ class AppController(
      * ([com.onelifestack.wellbeing.sync.UnlinkedNotice]): told above every screen until the person dismisses it.
      */
     private val unlinkedNotice: Notice? = null,
+    /**
+     * Signed out, Settings' "Delete all screen-time data on this phone", once confirmed: this phone's copy only
+     * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteLocal]). Null: no such button (tests of the rest).
+     */
+    private val deleteLocal: (suspend () -> Unit)? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -379,10 +384,14 @@ class AppController(
 
     // ---- Settings → Sync & data: Delete everything ----
 
-    /** "Delete everything" (signed in, sync on or off): what it deletes shows first, with its confirm. */
+    /**
+     * "Delete everything" (signed in, sync on or off), or signed out "Delete all screen-time data on this phone": what
+     * it deletes shows first, with its confirm.
+     */
     fun deleteAsk() {
         val s = _screen.value as? Screen.Settings ?: return
-        if (s.view?.signedIn != true || s.busy || deleteEverything == null) return
+        val v = s.view ?: return
+        if (s.busy || (if (v.signedIn) deleteEverything else deleteLocal) == null) return
         _screen.value = s.copy(deleteAsk = true, syncAsk = false, note = null, error = null)
     }
 
@@ -398,17 +407,30 @@ class AppController(
      */
     fun deleteConfirm() {
         val s = _screen.value as? Screen.Settings ?: return
-        val del = deleteEverything ?: return
         if (!s.deleteAsk || s.busy) return
+        if (s.view?.signedIn == false) {
+            val local = deleteLocal ?: return
+            _screen.value = s.copy(busy = true)
+            io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
+                local()
+                tabs?.goSettings(note = Everyday.DELETED_LOCAL)
+            }
+            return
+        }
+        val del = deleteEverything ?: return
         _screen.value = s.copy(busy = true)
         io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
             try {
                 del()
             } catch (e: com.onelifestack.core.net.ApiError) {
                 log("delete everything: $e", null)
-                // unlinked elsewhere: this phone's data was erased and Sync & data's notice says so; nothing to add
-                val unlinked = e.status == 401 && e.code == com.onelifestack.core.net.ApiError.DEVICE_UNLINKED
-                tabs?.goSettings(error = if (unlinked) null else if (e.status == 401) Everyday.DELETE_SIGNED_OUT else Everyday.DELETE_FAILED)
+                // unlinked elsewhere: erased, and the notice says so; nothing erased (never synced): say what happened
+                val error = when {
+                    isUnlinked(e) -> unlinkedNote(Everyday.DELETE_UNLINKED)
+                    e.status == 401 -> Everyday.DELETE_SIGNED_OUT
+                    else -> Everyday.DELETE_FAILED
+                }
+                tabs?.goSettings(error = error)
                 return@io
             }
             tabs?.goSettings(note = Everyday.DELETED)

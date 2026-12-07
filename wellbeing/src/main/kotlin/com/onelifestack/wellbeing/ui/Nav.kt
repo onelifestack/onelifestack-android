@@ -135,6 +135,20 @@ object Everyday {
     /** No answer, or a refusal: the server may not have deleted, and this phone kept everything. */
     const val DELETE_FAILED = "Your screen time and reminders couldn't be deleted, so they're still on this phone. Check your connection and try again."
     const val DELETE_SIGNED_OUT = "You're signed out, so nothing was deleted. Sign in again, then delete."
+
+    /**
+     * A delete answered "unlinked from the account" when this phone had nothing to erase (it never synced): nothing
+     * was deleted anywhere, and the sign-in is gone (new wording, for the owner's review).
+     */
+    const val DELETE_UNLINKED = "This phone is no longer linked to your account, so nothing was deleted from our server. Your screen time and reminders are still on this phone: delete them here below, or sign in again to delete them from our server too."
+
+    /**
+     * Signed out, the delete still offered (PR #31 review 4): this phone's copy only, and it says so (new wording, for
+     * the owner's review).
+     */
+    const val DELETE_LOCAL = "Delete all screen-time data on this phone"
+    const val DELETE_LOCAL_ASK = "Delete the screen time and reminders kept on this phone? You're signed out, so only this phone's copy is deleted: anything on our server stays until you sign in and use Delete everything. This can't be undone."
+    const val DELETED_LOCAL = "Deleted from this phone. Nothing on our server was touched."
 }
 
 /**

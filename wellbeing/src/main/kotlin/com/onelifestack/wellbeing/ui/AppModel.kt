@@ -58,6 +58,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 ScreenTimeService.checkSoon(app) // the reminders may have gone (deleted, or erased): the alarm is set again
             }
         },
+        deleteLocal = {
+            try {
+                screenTime.everyday.deleteLocal()
+            } finally {
+                ScreenTimeService.checkSoon(app) // the reminders went: the alarm is set again
+            }
+        },
     )
 
     init {
