@@ -22,23 +22,46 @@ object Retention {
         return lastDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
 
-    /** The account's time zone (settings `timezone`) when it has one, else the phone's. */
+    /**
+     * The account's time zone (settings `timezone`) when it has one this phone can read, else the phone's.
+     * [AccountSettings.read] already drops an unreadable zone; the `runCatching` keeps that true here whatever it does.
+     */
     fun zone(db: SyncDb, phone: ZoneId = ZoneId.systemDefault()): ZoneId {
         val s = AccountSettings.read(db)
-        return if (s.timezoneSet) ZoneId.of(s.timezone) else phone
+        if (!s.timezoneSet) return phone
+        return runCatching { ZoneId.of(s.timezone) }.getOrDefault(phone)
     }
+
+    /** kv: the cutoff (ms) of the last [prune], so a round only prunes again once the line has moved. */
+    const val PRUNED = "everyday.prunedBefore"
+
+    /** How many queued changes [prune] reads at a time. */
+    const val PAGE = 500
 
     /**
      * Deletes usage hours, sessions (by start) and reminder events (by time) dated before [cutoff], and their queued
-     * changes: the server would delete them again at once, so they are never sent.
+     * changes: the server would delete them again at once, so they are never sent. Only when the cutoff moved since
+     * the last prune ([PRUNED]: a new day, or another zone); the outbox is read [PAGE] changes at a time, never whole
+     * (it grows while sync is paused). Called in the caller's transaction.
+     *
+     * A change of a row already past the line, queued after the prune at that same line, waits for the next day's
+     * prune (the server deletes it on arrival meanwhile); every own write dates its rows now, so none is expected.
      */
     fun prune(db: LocalStore, nowMs: Long, zone: ZoneId) {
         val before = cutoff(nowMs, zone)
+        if (db.kv(PRUNED) == before.toString()) return
         db.dropOlderThan(before)
-        for ((seq, c) in db.outbox(Int.MAX_VALUE)) {
-            val at = dated(c) ?: continue
-            if (at < before) db.deleteOutbox(seq)
+        var after = Long.MIN_VALUE
+        while (true) {
+            val page = db.outboxAfter(after, PAGE)
+            for ((seq, c) in page) {
+                val at = dated(c) ?: continue
+                if (at < before) db.deleteOutbox(seq)
+            }
+            if (page.size < PAGE) break
+            after = page.last().first
         }
+        db.setKv(PRUNED, before.toString())
     }
 
     /** When a queued change's row is dated (an hour's start, a session's start, an event's time); null: undated. */

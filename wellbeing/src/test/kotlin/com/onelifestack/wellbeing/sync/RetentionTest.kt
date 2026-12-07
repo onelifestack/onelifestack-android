@@ -1,11 +1,16 @@
 package com.onelifestack.wellbeing.sync
 
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
 import com.onelifestack.core.contract.JsonString
 import com.onelifestack.core.sync.EventRec
 import com.onelifestack.core.sync.SessionRec
 import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.wellbeing.usage.LocalStore
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
@@ -134,5 +139,55 @@ class RetentionTest {
         Retention.pruneHere(db, now, ZoneId.of("UTC"))
         assertEquals("the row goes", 0, db.hours.size)
         assertEquals("the queued change waits for the round's prune", 1, db.outbox(Int.MAX_VALUE).size)
+        db.tx { Retention.prune(db, now, ZoneId.of("UTC")) } // the read left no mark that skips the round's prune
+        assertEquals("the round drops it", 0, db.outbox(Int.MAX_VALUE).size)
+    }
+
+    /**
+     * PR #31 review 3: a long outbox (sync paused for months) is pruned page by page, never read whole, and only when
+     * the cutoff has moved since the last prune.
+     */
+    @Test fun aLongOutboxIsPrunedInPagesAndOnlyWhenTheLineMoves() {
+        val mem = MemoryLocalStore()
+        var pages = 0
+        val db = object : LocalStore by mem {
+            override fun outbox(limit: Int): List<Pair<Long, Change>> {
+                check(limit <= Retention.PAGE) { "the whole outbox read ($limit)" }
+                return mem.outbox(limit)
+            }
+
+            override fun outboxAfter(afterSeq: Long, limit: Int): List<Pair<Long, Change>> {
+                check(limit <= Retention.PAGE) { "a page of $limit" }
+                pages++
+                return mem.outboxAfter(afterSeq, limit)
+            }
+        }
+        val zone = ZoneId.of("UTC")
+        val now = ms("2026-12-05T12:00:00Z")
+        val before = ms("2025-11-06T00:00:00Z")
+        val dev = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        val n = 50_000
+        fun hourChange(start: Long) = Change(
+            "usage_hour", "$dev|com.x|$start", "1764000000000-0000-$dev",
+            JsonObject.of("hourStart" to JsonNumber(start), "seconds" to JsonNumber(60)),
+        )
+        // every other change dated an hour before the line, the rest on or after it
+        for (i in 0 until n) {
+            val start = if (i % 2 == 0) before - 3_600_000 - i * 1_000L else before + i * 1_000L
+            mem.queue(hourChange(start))
+        }
+
+        db.tx { Retention.prune(db, now, zone) }
+
+        val left = mem.outboxRows.values.map { ((it.body as JsonObject)["hourStart"] as JsonNumber).value }
+        assertEquals(n / 2, left.size)
+        assertTrue("only rows on or after the line stay", left.all { it >= before })
+        assertTrue("read in pages", pages >= n / Retention.PAGE)
+
+        val read = pages
+        db.tx { Retention.prune(db, now + 3_600_000, zone) } // the same day: the line hasn't moved
+        assertEquals("nothing read again", read, pages)
+        db.tx { Retention.prune(db, now + 86_400_000, zone) } // the next day: pruned again
+        assertTrue(pages > read)
     }
 }

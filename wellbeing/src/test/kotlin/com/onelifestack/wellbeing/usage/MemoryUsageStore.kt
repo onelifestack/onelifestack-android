@@ -32,6 +32,8 @@ class MemoryLocalStore : MemorySyncDb(), LocalStore {
     override fun deleteKv(key: String) { kvs.remove(key) }
     override fun replaceOutbox(seq: Long, c: Change) { if (seq in outboxRows) outboxRows[seq] = c }
     override fun deleteOutbox(seq: Long) { outboxRows.remove(seq) }
+    override fun outboxAfter(afterSeq: Long, limit: Int) =
+        outboxRows.tailMap(afterSeq + 1).entries.take(limit).map { it.key to it.value }
     private fun upTo(h: String?, max: String) = h == null || h <= max
     override fun dropStampedUpTo(hlc: String) {
         hours.values.removeAll { upTo(it.hlc, hlc) }

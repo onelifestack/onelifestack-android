@@ -53,6 +53,9 @@ interface LocalStore : SyncDb {
     fun replaceOutbox(seq: Long, c: Change)
     fun deleteOutbox(seq: Long)
 
+    /** Up to [limit] outbox changes after [afterSeq], in order (one page; a long outbox is never read whole). */
+    fun outboxAfter(afterSeq: Long, limit: Int): List<Pair<Long, Change>>
+
     /** Usage hours, sessions, app_meta and device_meta (every device's) with no stamp or one ≤ [hlc]. */
     fun dropStampedUpTo(hlc: String)
 
