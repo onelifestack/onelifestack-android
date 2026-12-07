@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -147,16 +148,27 @@ private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun SwitchRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Switch) { onChange(!on) },
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     Switch(checked = on, onCheckedChange = null)
 }
 
+/** One day of the reminder form: a round button that is a checkbox for TalkBack (named after the whole day). */
 @Composable
-private fun CheckRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Checkbox) { onChange(!on) },
+internal fun DayToggle(day: String, on: Boolean, onChange: (Boolean) -> Unit) = Box(
+    Modifier.size(48.dp)
+        .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
+        // toggleable: TalkBack reads "checked"/"not checked", not only "double tap to activate"
+        .toggleable(value = on, role = Role.Checkbox, onValueChange = onChange)
+        .semantics { contentDescription = day },
+    contentAlignment = Alignment.Center,
+) { Text(day.take(1), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold) }
+
+@Composable
+internal fun CheckRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox, onValueChange = onChange),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Checkbox(checked = on, onCheckedChange = null)
@@ -465,14 +477,7 @@ internal fun EditReminderScreen(model: AppController, s: Screen.EditReminder) = 
         val names = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             names.forEachIndexed { k, day ->
-                val on = f.days[k]
-                Box(
-                    Modifier.size(48.dp)
-                        .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
-                        .clickable(role = Role.Checkbox) { f = f.copy(days = f.days.mapIndexed { j, d -> if (j == k) !d else d }) }
-                        .semantics { contentDescription = day; stateDescription = if (on) "On" else "Off" },
-                    contentAlignment = Alignment.Center,
-                ) { Text(day.take(1), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold) }
+                DayToggle(day, f.days[k]) { on -> f = f.copy(days = f.days.mapIndexed { j, d -> if (j == k) on else d }) }
             }
         }
         s.errors["days"]?.let { Error(it) }
