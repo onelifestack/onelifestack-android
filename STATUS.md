@@ -30,7 +30,15 @@ the device pass; no emulator or adb was run here.
    `TabBarFontScaleTest` (360 dp, 2.0: no overflow/ellipsis, all characters, tabs >= 48 dp; red first).
 7. **A round when the app comes to the front** with sync on, at most every 5 min (`ForegroundRound`, kicks the existing
    `syncSoon`). `ForegroundRoundTest` + a controller test.
-- **Unit tests:** `:wellbeing` 384 (1 skipped), `:app` 480 (1 skipped), `:core` 82, 0 failed (`:account` untouched).
+- **Review of #36 (fix round, one commit each, test first):** (1) `keyed` = either key present (a one-key reply is
+  keyed: fail closed; a5092c6). (2) Tab labels at most 40 dp tall, line height follows the size, custom autoSize
+  `WholeWords` (no overflow in width/height/lines, never inside a word, 7 sp floor); the bar is 98 dp at 2.0 instead of
+  122, every label inside it (27188dc). (3) Delete everything's zone guess is madeUp (lowest stamp) and the delete keeps
+  the answered wipe point as `everyday.wipedAt`, so the next pull doesn't forget the guess (5cea124). (4) AppModel
+  `onCleared` → `controller.close()` clears its import listener if still current (3132600). (5) the foreground window is
+  spent only when a round will start (`syncSoonFresh`: false while one runs); controller test wires a real
+  `ForegroundRound` (see git log). (6) `putZoneBack`'s no-queue choice commented (4a34262).
+- **Unit tests:** `:wellbeing` 386 (1 skipped), `:app` 482 (1 skipped), `:core` 82, 0 failed (`:account` untouched).
 - **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass.
 - **Not run:** `loop gate`, emulator/adb (the controller's device pass), assemble.
 
