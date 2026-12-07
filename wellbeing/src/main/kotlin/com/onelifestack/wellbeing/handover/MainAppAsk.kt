@@ -23,11 +23,16 @@ class MainAppAsk(
     private val limitMs: Long = LIMIT_MS,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
 ) {
+    /** The main app's answer within [limitMs]; none in time is [MainApp.Lookup.Unknown]. Throws what the ask threw. */
+    suspend fun lookupWithin(): MainApp.Lookup {
+        // a binder call can't be cut short: it runs detached, and the caller stops waiting at the limit
+        val asked = asking.async { lookup() }
+        return withTimeoutOrNull(limitMs) { asked.await() } ?: MainApp.Lookup.Unknown.also { log("the main app didn't answer in time", null) }
+    }
+
     suspend fun leftToMainApp(): (String) -> Boolean = try {
         val toldWhenAsked = withContext(io) { MainAppReminders.told(store()) }
-        // a binder call can't be cut short: it runs detached, and the check stops waiting at the limit
-        val asked = asking.async { lookup() }
-        val answer = withTimeoutOrNull(limitMs) { asked.await() } ?: MainApp.Lookup.Unknown.also { log("the main app didn't answer in time", null) }
+        val answer = lookupWithin()
         withContext(io) {
             MainAppReminders.check(store(), answer, toldWhenAsked) { log("the main app forgot the handover: importing again", null) }
         }

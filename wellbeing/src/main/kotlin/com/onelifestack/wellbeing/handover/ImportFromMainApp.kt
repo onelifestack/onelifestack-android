@@ -57,6 +57,11 @@ class ImportFromMainApp(
     private val now: () -> Long,
     private val zone: () -> ZoneId,
     private val ready: () -> Boolean = { true },
+    /**
+     * The person said yes on Home's handover card ([HandoverOffer.Ask], kv [AGREED]). Not asked again when the main
+     * app was handed over before (this app's data cleared, review #5): that import runs by itself.
+     */
+    private val agreed: () -> Boolean = { true },
     /** A monotonic clock (ms) for [deadlineMs]; not [now], which stamps rows. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** The whole read may take this long; past it nothing is written and the next run starts over. */
@@ -92,6 +97,8 @@ class ImportFromMainApp(
         // the main app stops counting and reminding once told: not before this app can do both
         if (!ready()) return Result.NotYet
         if (done) return if (tell(db)) Result.Told else Result.NotYet
+        // the first handover waits for the person's yes on Home; one already handed over there doesn't ask again
+        if (!state.handedOver && !agreed()) return Result.NotYet
         // nothing there (signed out, never used): told now, it would stay handed over once it signs in
         if (!state.hasData) return Result.NotYet
         // read everything first (cross-process, may take a moment), then write it in one transaction
@@ -109,6 +116,8 @@ class ImportFromMainApp(
         val n = db.tx {
             val written = write(db, me, t, read)
             if (!again) db.setKv(FIRST, t.toString())
+            // the main app sent this phone's screen time to the account: with sync off here, Home says it no longer goes
+            if (state.syncOn) db.setKv(MAIN_SYNC, "true")
             db.setKv(DONE, t.toString())
             written
         }
@@ -233,6 +242,12 @@ class ImportFromMainApp(
          * [MainAppReminders.check]) brings usage and events only, so the reminders and settings edited here since stay.
          */
         const val FIRST = "handover.first"
+
+        /** kv: when the person said yes on Home's handover card (epoch ms). */
+        const val AGREED = "handover.agreed"
+
+        /** kv: "true" when the main app synced this phone's screen time at the yes or the import ([HandoverOffer]). */
+        const val MAIN_SYNC = "handover.main_sync"
 
         /** How long one import may spend reading the main app's pages. */
         const val DEADLINE_MS = 120_000L

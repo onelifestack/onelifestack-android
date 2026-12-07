@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.onelifestack.wellbeing.handover.HandoverOffer
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.onboarding.Reminder
 import com.onelifestack.wellbeing.onboarding.Starters
@@ -131,9 +133,46 @@ internal fun openUsageAccess(context: Context) {
 }
 
 /** Home: the day's summary, then today's minutes on this phone, app by app. */
+/**
+ * The handover card (p2b Task 4, review #2). Before the yes: bring OneLifeStack's screen time and reminders over; when
+ * OneLifeStack syncs this phone and this app doesn't, it says so and offers sync here, switched on, with what sync
+ * keeps on the server. After it, with sync off: the gap said plainly, and a way to turn sync on.
+ */
+@Composable
+private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOffer) {
+    when (offer) {
+        is HandoverOffer.Ask -> {
+            Title("Bring your screen time over from OneLifeStack")
+            Body("Your screen time history and reminders move here. OneLifeStack then stops counting time and showing reminders on this phone.")
+            if (offer.askSync) {
+                Body(AppController.HANDOVER_SYNC_NOTICE)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Switch) { model.handoverSyncSwitch(!s.handoverSync) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Sync with your account", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    androidx.compose.material3.Switch(checked = s.handoverSync, onCheckedChange = null)
+                }
+                Body(if (s.handoverSync) Everyday.PRIVACY else AppController.SYNC_GAP)
+            }
+            s.handoverNote?.let { Error(it) }
+            if (s.handoverBusy) Busy() else Primary("Bring them over", onClick = model::handoverYes)
+        }
+        HandoverOffer.SyncGap -> {
+            Title("Your screen time isn't reaching your account")
+            Body(AppController.SYNC_GAP)
+            Body(Everyday.PRIVACY)
+            s.handoverNote?.let { Error(it) }
+            if (s.handoverBusy) Busy() else Primary("Turn sync on", onClick = model::handoverTurnOnSync)
+        }
+    }
+}
+
 @Composable
 internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val context = LocalContext.current
+    s.handover?.let { HandoverCard(model, s, it) }
     s.summary?.let { HomeSummaryView(model, it) }
     Title("Today on this phone")
     if (s.usageOff) {

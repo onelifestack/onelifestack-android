@@ -1,0 +1,121 @@
+package com.onelifestack.wellbeing.ui
+
+import com.onelifestack.core.handover.Handover
+import com.onelifestack.wellbeing.MemorySecrets
+import com.onelifestack.wellbeing.handover.HandoverOffer
+import com.onelifestack.wellbeing.handover.MainApp
+import com.onelifestack.wellbeing.onboarding.MemoryReminders
+import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.usage.Today
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Review #2 (controller's ruling): the main app is signed in with sync on at the handover and this app's sync is off.
+ * Home's handover card says so and offers sync here, switched on by default. Yes with it on: sync turns on, then the
+ * import starts in the background. Declined: Home says plainly that this phone's screen time no longer reaches the
+ * account until sync is on here, with a way to turn it on.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class HandoverCardTest {
+    /** The phone: the main app's answer, this app's marks and sync, as the service keeps them ([HandoverOffer.of]). */
+    private class Phone : AppController.ScreenTime {
+        var main: MainApp.Lookup = MainApp.Lookup.Answered(Handover.State(true, setOf("starter-water"), hasData = true, handedOver = false, syncOn = true))
+        var agreed = false
+        var mainSynced = false
+        var syncOn = false
+        val yeses = ArrayList<Boolean>()
+        override fun hasAccess() = true
+        override suspend fun refresh(): Today? = null
+        override suspend fun handoverOffer() = HandoverOffer.of(agreed, mainSynced, syncOn, if (agreed) null else main)
+        override suspend fun agreeHandover(mainSyncOn: Boolean) {
+            yeses += mainSyncOn
+            agreed = true
+            if (mainSyncOn) mainSynced = true
+        }
+    }
+
+    private val phone = Phone()
+    private var turnOns = 0
+    private var turnOnFails = false
+
+    private fun TestScope.onHome(): AppController {
+        val c = AppController(
+            scope = this,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
+            screenTime = phone,
+            turnOnSync = {
+                turnOns++
+                if (turnOnFails) throw IllegalStateException("offline")
+                phone.syncOn = true
+            },
+        )
+        c.start()
+        advanceUntilIdle()
+        while (c.screen.value is Screen.Onboard) {
+            c.skipStep()
+            advanceUntilIdle()
+        }
+        return c
+    }
+
+    private val AppController.home get() = screen.value as Screen.Home
+
+    @Test fun mainAppSyncOnAndThisAppsOffTheCardSaysSoAndOffersSyncOnByDefault() = runTest {
+        val c = onHome()
+        assertEquals(HandoverOffer.Ask(askSync = true, mainSyncOn = true), c.home.handover)
+        assertTrue("the sync switch starts on", c.home.handoverSync)
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals("sync turned on here, with the same account", 1, turnOns)
+        assertEquals("then the yes, and the import in the background", listOf(true), phone.yeses)
+        assertNull("nothing left to say: sync is on here", c.home.handover)
+        assertEquals(AppController.HANDOVER_STARTED, c.home.handoverNote)
+    }
+
+    @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {
+        val c = onHome()
+        c.handoverSyncSwitch(false)
+        assertFalse(c.home.handoverSync)
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals("sync left off", 0, turnOns)
+        assertEquals(listOf(true), phone.yeses)
+        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        // the gap stays on Home until sync is turned on here, from the card
+        c.handoverTurnOnSync()
+        advanceUntilIdle()
+        assertEquals(1, turnOns)
+        assertNull(c.home.handover)
+    }
+
+    @Test fun aTurnOnThatFailsCountsAsDeclinedAndIsSaid() = runTest {
+        turnOnFails = true
+        val c = onHome()
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals(1, turnOns)
+        assertEquals("the handover still goes ahead", listOf(true), phone.yeses)
+        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        assertEquals(AppController.SYNC_FAILED, c.home.handoverNote)
+    }
+
+    @Test fun aMainAppThatDoesntSyncAsksNoSync() = runTest {
+        phone.main = MainApp.Lookup.Answered(Handover.State(true, emptySet(), hasData = true, handedOver = false, syncOn = false))
+        val c = onHome()
+        assertEquals(HandoverOffer.Ask(askSync = false, mainSyncOn = false), c.home.handover)
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals(0, turnOns)
+        assertNull("no gap: the account wasn't getting this phone's time before either", c.home.handover)
+    }
+}

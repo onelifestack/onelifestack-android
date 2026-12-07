@@ -10,6 +10,9 @@ class FakeMainApp : MainApp {
     /** True: installed but from before the handover (no provider): nothing can be asked of it. */
     var old = false
     var ackFails = false
+
+    /** The main app is signed in with sync on. */
+    var syncOn = false
     var told = 0
     var pageReads = 0
     val rows = HashMap<Handover.Kind, List<Handover.Row>>()
@@ -28,6 +31,7 @@ class FakeMainApp : MainApp {
         reminderIds = if (remindersOn) (rows[Handover.Kind.REMINDERS].orEmpty().map { (it as Handover.Fields).id } + "starter-water").toSet() else emptySet(),
         hasData = rows.values.any { it.isNotEmpty() },
         handedOver = told > 0,
+        syncOn = syncOn,
     )
 
     override fun page(kind: Handover.Kind, after: String?): Handover.Page {

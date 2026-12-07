@@ -231,6 +231,27 @@ class ImportFromMainAppTest {
         assertTrue(raw.kvs.containsKey(ImportFromMainApp.DONE) && raw.kvs.containsKey(ImportFromMainApp.TOLD))
     }
 
+    /** Review #2/#6: the first handover waits for the person's yes on Home; nothing is read before it. */
+    @Test fun theFirstImportWaitsForTheYes() {
+        mainHas()
+        var yes = false
+        val imp = ImportFromMainApp(store = { db }, main = main, self = { me }, now = { t }, zone = { ZoneOffset.UTC }, agreed = { yes })
+        assertEquals(ImportFromMainApp.Result.NotYet, imp.run())
+        assertEquals(0, main.pageReads)
+        assertEquals(0, main.told)
+        yes = true
+        assertTrue(imp.run() is ImportFromMainApp.Result.Imported)
+    }
+
+    @Test fun handedOverThereImportsAgainWithoutAskingAndKeepsThatTheMainAppSynced() {
+        mainHas()
+        main.told = 1
+        main.syncOn = true
+        val imp = ImportFromMainApp(store = { db }, main = main, self = { me }, now = { t }, zone = { ZoneOffset.UTC }, agreed = { false })
+        assertTrue(imp.run() is ImportFromMainApp.Result.Imported)
+        assertEquals("true", raw.kvs[ImportFromMainApp.MAIN_SYNC])
+    }
+
     @Test fun historyOlderThanThirteenMonthsStaysBehind() {
         val old = t - 400L * 86_400_000
         main.rows[Handover.Kind.HOURS] = listOf(Handover.Hour("com.a", old, 60), Handover.Hour("com.a", t, 60))

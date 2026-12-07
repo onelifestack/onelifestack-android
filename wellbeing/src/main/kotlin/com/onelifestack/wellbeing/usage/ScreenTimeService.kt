@@ -28,6 +28,7 @@ import com.onelifestack.wellbeing.data.LocalDb
 import com.onelifestack.wellbeing.data.ResetOnLoss
 import com.onelifestack.wellbeing.data.RoomLocalStore
 import com.onelifestack.wellbeing.handover.AndroidMainApp
+import com.onelifestack.wellbeing.handover.HandoverOffer
 import com.onelifestack.wellbeing.handover.ImportFromMainApp
 import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.handover.MainAppAsk
@@ -204,7 +205,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     // ---- the handover from the main app (p2b Task 4) ----
 
     /** The main app (com.onelifestack.app), through its handover provider. */
-    private val mainApp: MainApp = AndroidMainApp(app)
+    private val mainApp: MainApp = AndroidMainApp(app, syncOn = { runCatching { syncOn() }.getOrNull() })
 
     /**
      * The reminders the main app still shows here, asked once per check with a 3 s limit ([MainAppAsk]). No answer in
@@ -231,7 +232,10 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     val imports = MainAppImport(
         importer = {
             if (!Onboarding.finished(secrets)) null
-            else ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver)
+            else ImportFromMainApp(
+                ::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver,
+                agreed = { store().let { db -> db.tx { db.kv(ImportFromMainApp.AGREED) != null } } },
+            )
         },
         scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
         done = { r ->
@@ -245,6 +249,32 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
     )
+
+    /**
+     * Home's handover card ([HandoverOffer]): asks the main app (at most 3 s) only until the person said yes; after
+     * that it reads this app's marks and its sync. Null: nothing to show. Not before onboarding.
+     */
+    override suspend fun handoverOffer(): HandoverOffer? {
+        if (!Onboarding.finished(secrets)) return null
+        val (agreed, mainSynced) = withContext(Dispatchers.IO) {
+            val db = store()
+            db.tx { (db.kv(ImportFromMainApp.AGREED) != null || db.kv(ImportFromMainApp.DONE) != null) to (db.kv(ImportFromMainApp.MAIN_SYNC) == "true") }
+        }
+        val lookup = if (agreed) null else ask.lookupWithin()
+        return HandoverOffer.of(agreed, mainSynced, withContext(Dispatchers.IO) { syncOn() }, lookup)
+    }
+
+    /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */
+    override suspend fun agreeHandover(mainSyncOn: Boolean) {
+        withContext(Dispatchers.IO) {
+            val db = store()
+            db.tx {
+                db.setKv(ImportFromMainApp.AGREED, System.currentTimeMillis().toString())
+                if (mainSyncOn) db.setKv(ImportFromMainApp.MAIN_SYNC, "true")
+            }
+        }
+        imports.start()
+    }
 
     // ---- the account ----
 
