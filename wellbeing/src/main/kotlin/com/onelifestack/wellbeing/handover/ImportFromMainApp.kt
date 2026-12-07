@@ -47,7 +47,8 @@ interface MainApp {
  *              out. Its custom reminders keep their ids, so they are the same reminders
  *   settings   the same, for the time zone, quiet hours and display name
  *   events     this phone's own `reminder_event`s, so a slot the main app already showed stays closed here
- * Rows older than the 13-month line ([Retention]) stay behind. Other devices' rows stay too: they come through sync.
+ * A main app that forgot the handover (reinstalled) is imported from again ([MainAppReminders.check]), usage and events
+ * only ([FIRST]). Rows older than the 13-month line ([Retention]) stay behind. Other devices' rows stay too: they come through sync.
  */
 class ImportFromMainApp(
     private val store: () -> LocalStore,
@@ -82,11 +83,15 @@ class ImportFromMainApp(
         }
         if (done) return if (tell(db)) Result.Told else Result.NotYet
         // read everything first (cross-process, may take a moment), then write it in one transaction
-        val read = Handover.Kind.entries.associateWith(::readAll)
+        // imported before (a main app that forgot the handover): its reminders and settings are this app's now
+        val again = db.tx { db.kv(FIRST) != null }
+        val kinds = if (again) Handover.Kind.entries - setOf(Handover.Kind.REMINDERS, Handover.Kind.SETTINGS) else Handover.Kind.entries
+        val read = kinds.associateWith(::readAll)
         val me = self()
         val t = now()
         val n = db.tx {
             val written = write(db, me, t, read)
+            if (!again) db.setKv(FIRST, t.toString())
             db.setKv(DONE, t.toString())
             written
         }
@@ -185,6 +190,12 @@ class ImportFromMainApp(
         /** kv: when the main app was told (epoch ms). */
         const val TOLD = "handover.told"
 
+        /**
+         * kv: when the first import was stored; never dropped. A later import (the main app forgot the handover:
+         * [MainAppReminders.check]) brings usage and events only, so the reminders and settings edited here since stay.
+         */
+        const val FIRST = "handover.first"
+
         private const val MADE_UP = "0000000000000-"
     }
 }
@@ -196,6 +207,29 @@ class ImportFromMainApp(
  * until it is told the import is done (then it shows none and this app shows them all).
  */
 object MainAppReminders {
+    /** Was the main app told the import is done ([ImportFromMainApp.TOLD])? */
+    fun told(db: LocalStore): Boolean = db.tx { db.kv(ImportFromMainApp.TOLD) != null }
+
+    /**
+     * One reminder check's rule, from this app's marks in [db] and the main app's answer [lookup]. Once told, a main
+     * app that doesn't answer (or isn't here) shows nothing, so this app shows them all. A told main app that answers
+     * it wasn't handed over was reinstalled or had its data cleared: its reminders are on again. The marks are dropped
+     * so the next start imports again (no duplicates: [ImportFromMainApp] is idempotent) and tells it again; until then
+     * the reminders it shows are left to it. [forgot] is called when the marks are dropped.
+     */
+    fun check(db: LocalStore, lookup: MainApp.Lookup, forgot: () -> Unit = {}): (String) -> Boolean {
+        if (told(db)) {
+            val a = lookup as? MainApp.Lookup.Answered ?: return { _ -> false }
+            if (a.state.handedOver) return { _ -> false }
+            db.tx {
+                db.deleteKv(ImportFromMainApp.TOLD)
+                db.deleteKv(ImportFromMainApp.DONE)
+            }
+            forgot()
+        }
+        return leftTo(lookup)
+    }
+
     fun leftTo(lookup: MainApp.Lookup): (String) -> Boolean = when (lookup) {
         MainApp.Lookup.Absent -> { _ -> false }
         MainApp.Lookup.Unknown -> { _ -> true }

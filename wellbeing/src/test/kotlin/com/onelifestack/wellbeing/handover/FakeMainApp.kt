@@ -36,6 +36,11 @@ class FakeMainApp : MainApp {
         return Handover.Page(list, next)
     }
 
+    /** Reinstalled, or its data cleared: it no longer knows it was handed over, and shows reminders again. */
+    fun forget() {
+        told = 0
+    }
+
     override fun imported() {
         if (ackFails) throw IllegalStateException("main app gone mid-call")
         told++

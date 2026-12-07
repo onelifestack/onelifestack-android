@@ -8,6 +8,7 @@ import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -38,8 +39,10 @@ class OneNotificationPerSlotTest {
     private val hereRunner = ReminderRunner(
         store = { hereDb }, self = { "local-uuid" }, now = { t }, screenInUse = { false }, syncOn = { false },
         notify = { posted += "wellbeing" to it },
-        leftToMainApp = { MainAppReminders.leftTo(main.lookup()) },
+        // the rule ScreenTimeService.leftToMainApp keeps, over this app's own marks
+        leftToMainApp = { MainAppReminders.check(hereDb, main.lookup()) },
     )
+    private fun import() = ImportFromMainApp(store = { hereDb }, main = main, self = { "local-uuid" }, now = { t }, zone = { ZoneOffset.UTC }).run()
 
     init {
         val water = Starters.ALL.first { it.id == "starter-water" }
@@ -75,6 +78,25 @@ class OneNotificationPerSlotTest {
 
     @Test fun noMainAppThisAppShowsIt() = runTest {
         main.installed = false
+        assertEquals(listOf("wellbeing"), slot())
+    }
+
+    @Test fun aMainAppReinstalledAfterTheHandoverStillGivesOneNotificationAndIsToldAgain() = runTest {
+        import()
+        main.forget() // reinstalled or its data cleared: its reminders are on again
+        t = at(11, 0)
+        assertEquals(listOf("main"), slot())
+        // the next start imports again (idempotent) and tells it again; from then on this app shows the slot
+        assertTrue(import() is ImportFromMainApp.Result.Imported)
+        assertEquals(1, main.told)
+        t = at(12, 0)
+        assertEquals(listOf("wellbeing"), slot())
+    }
+
+    @Test fun afterTheHandoverAMainAppThatDoesntAnswerDoesntSilenceThisOne() = runTest {
+        import()
+        main.old = true // no answer in time, or the provider gone
+        t = at(11, 0)
         assertEquals(listOf("wellbeing"), slot())
     }
 

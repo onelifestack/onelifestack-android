@@ -207,22 +207,17 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /** The main app (com.onelifestack.app), through its handover provider. */
     private val mainApp: MainApp = AndroidMainApp(app)
 
-    /** Was the main app told the import is done? Then its reminders are off: nothing to ask it any more. */
-    private fun mainAppTold(): Boolean = try {
-        val db = store()
-        db.tx { db.kv(ImportFromMainApp.TOLD) != null }
-    } catch (e: Exception) {
-        false
-    }
-
     /**
-     * The reminders the main app still shows here, asked once per check with a short limit (it may have to start). No
-     * answer in time counts as "it shows them all" (one notification, never two); the next check asks again.
+     * The reminders the main app still shows here, asked once per check with a short limit (it may have to start).
+     * Before the handover no answer in time counts as "it shows them all" (one notification, never two); after it, as
+     * "it shows none". A main app that forgot the handover (reinstalled, data cleared) is imported from and told again
+     * on the next start ([MainAppReminders.check]). The next check asks again.
      */
     private suspend fun leftToMainApp(): (String) -> Boolean {
-        if (mainAppTold()) return { _ -> false }
         val lookup = withTimeoutOrNull(MAIN_APP_MS) { withContext(Dispatchers.IO) { runInterruptible { mainApp.lookup() } } }
-        return MainAppReminders.leftTo(lookup ?: MainApp.Lookup.Unknown)
+        return withContext(Dispatchers.IO) {
+            MainAppReminders.check(store(), lookup ?: MainApp.Lookup.Unknown, forgot = { Log.i(TAG, "the main app forgot the handover: importing again") })
+        }
     }
 
     /**

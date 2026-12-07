@@ -80,6 +80,7 @@ class ImportFromMainAppTest {
         // run again as if the mark were lost (a crash between the write and the mark can't happen: one transaction)
         raw.kvs.remove(ImportFromMainApp.DONE)
         raw.kvs.remove(ImportFromMainApp.TOLD)
+        raw.kvs.remove(ImportFromMainApp.FIRST) // every kind again, reminders and settings too
         import.run()
         assertEquals(rows, listOf(raw.hours.toMap(), raw.sessions.toMap(), raw.apps.toMap(), raw.reminders.toMap(), raw.settings.toMap(), raw.events.toMap(), raw.pickupRows.toMap()))
         assertEquals("nothing queued twice", queued, raw.outboxRows.size)
@@ -126,6 +127,26 @@ class ImportFromMainAppTest {
         assertEquals(ImportFromMainApp.Result.Told, import.run())
         assertEquals("no second import", reads, main.pageReads)
         assertEquals(1, main.told)
+    }
+
+    @Test fun aMainAppThatForgotTheHandoverIsImportedFromAgainWithoutTakingBackTheReminders() {
+        mainHas()
+        import.run()
+        // edited here after the handover
+        db.tx { Own.reminder(db, me, "starter-water", mapOf("from" to JsonString("09:30")), t + 60_000) }
+        // the main app reinstalled: fresh starters, its reminders on again, and a slot it showed since
+        main.forget()
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        main.rows[Handover.Kind.REMINDERS] = listOf(Handover.Fields(water.id, SyncedReminders.fieldsOf(water).mapValues { (_, v) -> Field(v, "1764590000000-0000-main-phone") }))
+        main.rows[Handover.Kind.SETTINGS] = listOf(Handover.Fields("settings", mapOf("timezone" to Field(JsonString("UTC"), "1764590000000-0001-main-phone"))))
+        main.rows[Handover.Kind.EVENTS] = main.rows[Handover.Kind.EVENTS]!! + Handover.Event(water.id, "2026-12-01@11:00", "fired", t + 3_600_000)
+        MainAppReminders.check(db, main.lookup())
+        assertNull("the marks are dropped", raw.kvs[ImportFromMainApp.TOLD])
+        assertTrue(import.run() is ImportFromMainApp.Result.Imported)
+        assertEquals("told again", 1, main.told)
+        assertEquals("the edit made here stays", "09:30", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
+        assertEquals(JsonString("Asia/Kolkata"), raw.settings[Own.SETTINGS_ID]!!["timezone"]!!.v)
+        assertTrue("the slot it showed stays closed here", raw.events.keys.any { it.startsWith("starter-water|2026-12-01@11:00|$me|fired") })
     }
 
     @Test fun historyOlderThanThirteenMonthsStaysBehind() {
