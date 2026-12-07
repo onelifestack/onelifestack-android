@@ -57,6 +57,10 @@ class OnboardingFlowTest {
         var handed = false
         override fun handedOver() = handed
 
+        /** The mark as the app watches it: flips while any screen is up. */
+        val handedFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+        override fun handedOverChanges() = handedFlow
+
         var syncs = 0
         var onSync: () -> SyncRunner.Outcome = { SyncRunner.Outcome.Done(RoundResult()) }
         override suspend fun sync(): SyncRunner.Outcome {
@@ -184,6 +188,85 @@ class OnboardingFlowTest {
         c.goTab(Tab.TIME)
         assertTrue((c.screen.value as Screen.Home).handedOver)
         c.goTab(Tab.REMINDERS)
+        assertTrue((c.screen.value as Screen.Home).handedOver)
+    }
+
+    /** The tabs' reads and writes, in memory: enough for Reminders and its editor. */
+    private class Data : TabsData {
+        val saved = ArrayList<com.onelifestack.android.onboarding.Reminder>()
+        override fun now() = 1_764_583_200_000L
+        override fun phoneZone() = "UTC"
+        override fun selfId() = "me"
+        override fun usage(from: Long, to: Long) = UsageRows()
+        override fun snapshot() = com.onelifestack.android.reminders.ReminderRunner.Snapshot(saved.toList(), emptyList(), com.onelifestack.android.sync.AccountSettings())
+        override fun upcoming() = emptyMap<String, Long>()
+        override fun saveReminder(before: com.onelifestack.android.onboarding.Reminder?, after: com.onelifestack.android.onboarding.Reminder): Boolean {
+            saved += after
+            return true
+        }
+        override fun deleteReminder(id: String) { saved.removeAll { it.id == id } }
+        override fun saveSettings(patch: Map<String, com.onelifestack.core.contract.JsonValue>) = Unit
+        override fun syncOn() = true
+        override fun setSyncOn(on: Boolean) = Unit
+        override fun appLock() = false
+        override fun setAppLock(on: Boolean) = Unit
+        override fun deviceName(): String? = "Phone"
+        override fun setDeviceName(name: String) = Unit
+        override fun newId() = "new-1"
+        override val version = "0.1.0"
+        override fun allEvents() = emptyList<com.onelifestack.core.sync.EventRec>()
+    }
+
+    /**
+     * Review #4: the handover happens while Reminders (or Screen time) is open, not only on a Home read. The screen
+     * leaves for Home at once, the two tabs go, Back never returns to them, and a save from an editor opened before
+     * is refused: those reminders no longer run here.
+     */
+    @Test fun aHandoverWhileRemindersIsOpenLeavesForHomeAndRefusesTheSave() = runTest {
+        st.access = true
+        val data = Data()
+        val c = controller(tabsData = data)
+        onHomeAfterSkipping(c)
+        c.goTab(Tab.REMINDERS)
+        runCurrent()
+        assertTrue(c.screen.value is Screen.Reminders)
+        c.tabs!!.edit(null)
+        runCurrent()
+        val editor = c.screen.value as Screen.EditReminder
+        c.goTab(Tab.REMINDERS)
+        runCurrent()
+        assertTrue(c.screen.value is Screen.Reminders)
+
+        st.handed = true
+        st.handedFlow.value = true // My Digital Well Being imported, through the provider
+        runCurrent()
+        assertTrue("left for Home at once", (c.screen.value as Screen.Home).handedOver)
+        assertTrue(c.handedOverState.value)
+        assertEquals(listOf(Tab.HOME, Tab.DEVICES, Tab.SETTINGS), Tab.shown(c.handedOverState.value))
+
+        c.back()
+        runCurrent()
+        assertTrue("Back doesn't bring Reminders back", c.screen.value !is Screen.Reminders && c.screen.value !is Screen.EditReminder)
+
+        c.tabs!!.saveReminder(editor, ReminderForm(title = "Stretch", screen = true))
+        runCurrent()
+        assertTrue("nothing saved: these reminders no longer run here", data.saved.isEmpty())
+        assertTrue((c.screen.value as Screen.Home).handedOver)
+    }
+
+    /** Review #4: a Screen time read started before the handover never lands on its screen after it. */
+    @Test fun aScreenTimeReadStartedBeforeTheHandoverLandsOnHome() = runTest {
+        st.access = true
+        val c = controller(tabsData = Data())
+        onHomeAfterSkipping(c)
+        c.goTab(Tab.TIME) // shows Screen time, its read queued
+        assertTrue(c.screen.value is Screen.Time)
+        st.handed = true
+        st.handedFlow.value = true
+        runCurrent()
+        assertTrue((c.screen.value as Screen.Home).handedOver)
+        c.tabs!!.goTime() // a stale tap or a read that answers late
+        runCurrent()
         assertTrue((c.screen.value as Screen.Home).handedOver)
     }
 
@@ -463,7 +546,13 @@ class OnboardingFlowTest {
 
     private val st = FakeScreenTime()
 
-    private fun TestScope.controller(sdk: Int = 34, scope: CoroutineScope = backgroundScope, onAccountGone: () -> Unit = {}) = AppController(
+    private fun TestScope.controller(
+        sdk: Int = 34,
+        scope: CoroutineScope = backgroundScope,
+        onAccountGone: () -> Unit = {},
+        tabsData: TabsData? = null,
+    ) = AppController(
+        tabsData = tabsData,
         api = server,
         secrets = secrets,
         name = "Pixel 8",

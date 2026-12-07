@@ -69,8 +69,9 @@ class AppController(
     val tabs: TabsController? = tabsData?.let { d ->
         TabsController(
             d, api, secrets,
-            show = { _screen.value = it },
+            show = { showTab(it) },
             current = { _screen.value },
+            handedOver = { handedOver },
             io = { onError, block -> io(onError, block) },
             email = { email },
             removedHere = {
@@ -101,6 +102,12 @@ class AppController(
          * points there, and the Screen time and Reminders tabs are gone. Reads a file: off the main thread.
          */
         fun handedOver(): Boolean = false
+
+        /**
+         * [handedOver] as it changes (the wellbeing app's import lands while any screen is up, review #4): its value
+         * now, then each change. Collected off the main thread.
+         */
+        fun handedOverChanges(): kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
     }
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -126,12 +133,38 @@ class AppController(
         return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet, summary)
     }
 
+    private val _handedOver = MutableStateFlow(false)
+
     /**
-     * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), read with
-     * each Home read: the bar drops Screen time and Reminders, Home points there.
+     * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), watched as it
+     * changes and read again with each Home read: the bar drops Screen time and Reminders, Home points there.
      */
-    @Volatile var handedOver = false
-        private set
+    val handedOverState: StateFlow<Boolean> = _handedOver
+
+    val handedOver: Boolean get() = _handedOver.value
+
+    /**
+     * The handover flipped. On: Screen time, an app's page, Reminders or the editor leave for Home at once (review #4).
+     * Off (the wellbeing app removed): Home reads screen time again.
+     */
+    private fun handOver(on: Boolean) {
+        if (_handedOver.value == on) return
+        _handedOver.value = on
+        val s = _screen.value
+        if (on && (s.movedToWellbeing() || s is Screen.Home)) _screen.value = home()
+        if (!on && s is Screen.Home) {
+            _screen.value = home()
+            refreshHome()
+        }
+    }
+
+    /** The screens My Digital Well Being has taken over: never shown here once it has. */
+    private fun Screen.movedToWellbeing() = this is Screen.Time || this is Screen.AppDetail || this is Screen.Reminders || this is Screen.EditReminder
+
+    /** Every tab screen is shown through here: one of the moved screens, once handed over, lands on Home instead. */
+    private fun showTab(s: Screen) {
+        _screen.value = if (handedOver && s.movedToWellbeing()) home() else s
+    }
 
     /** How this phone's onboarding began (cached off the main thread with [step]). */
     @Volatile private var path = Onboarding.Path.ACCOUNT
@@ -234,7 +267,7 @@ class AppController(
             readFailed = true
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }) {
-            handedOver = runCatching { st.handedOver() }.onFailure { log("handover not read", it) }.getOrDefault(handedOver)
+            handOver(runCatching { st.handedOver() }.onFailure { log("handover not read", it) }.getOrDefault(handedOver))
             if (handedOver) {
                 (_screen.value as? Screen.Home)?.let { _screen.value = home() }
                 syncNow() // the account's other data still syncs
@@ -423,7 +456,9 @@ class AppController(
                 cancelJobs()
                 // left the code step: the browser's sign-in is ended on the server and its tokens dropped
                 if (b.abandon != null) io { browser?.discard() }
-                when (val to = b.screen) {
+                // handed over: Back never returns to Screen time or Reminders, it goes Home (review #4)
+                val target = b.screen.let { if (handedOver && it.movedToWellbeing()) Screen.Home(email) else it }
+                when (val to = target) {
                     is Screen.Home -> {
                         _screen.value = home()
                         refreshHome()
@@ -836,6 +871,21 @@ class AppController(
         } catch (e: Exception) { // never crash the app over one step; say so and let the person retry
             log("step failed", e)
             onError("Something went wrong. Try again.")
+        }
+    }
+
+    // last, so every field is set before the watch can answer (it runs on another thread in the app)
+    init {
+        screenTime?.let { st ->
+            scope.launch(dispatcher) {
+                try {
+                    st.handedOverChanges().collect(::handOver)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) { // the next Home read reads the mark again
+                    log("handover not watched", e)
+                }
+            }
         }
     }
 

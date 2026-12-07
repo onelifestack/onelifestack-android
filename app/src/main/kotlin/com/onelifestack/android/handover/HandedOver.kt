@@ -4,6 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import com.onelifestack.core.handover.Handover
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 /**
  * Has My Digital Well Being taken over screen time and reminders on this phone? It tells this app once it has imported
@@ -22,6 +30,18 @@ class HandedOver(private val prefs: SharedPreferences, private val wellbeingInst
     fun mark() {
         prefs.edit().putBoolean(KEY, true).commit()
     }
+
+    /**
+     * [active] now, then again whenever this file changes (the provider's [mark] lands while a screen is up: review #4).
+     * Reads a file: collect it off the main thread.
+     */
+    fun changes(): Flow<Boolean> = callbackFlow {
+        // the listener is called on the main thread: it only signals; the read (a package lookup) runs below, off it
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        prefs.registerOnSharedPreferenceChangeListener(listener) // held here: the prefs keep listeners weakly
+        send(Unit)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate().map { active() }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
     companion object {
         const val FILE = "handover"

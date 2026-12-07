@@ -110,6 +110,8 @@ class ScreenTimeService private constructor(
 
     override fun handedOver(): Boolean = handedOverMark.active()
 
+    override fun handedOverChanges() = handedOverMark.changes()
+
     /** This phone's device id while an account is here; null otherwise (nothing to hand over, no database opened). */
     private fun ownDevice(): String? = if (secrets.get(Secrets.ROOT) == null) null else secrets.getString(Secrets.DEVICE_ID)
 
