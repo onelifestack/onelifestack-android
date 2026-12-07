@@ -11,7 +11,8 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
 ## Where we left off
 feat/issue-24, issue #33: the owner's five rulings on PR #31's review (turn-on keeps never-synced history, the
 notices fit at font 2.0, paged prune, delete always offered and answers, notice kinds) plus their review fixes.
-JVM and Robolectric Compose tests pass; gate refused; device check is #25's. PR #31 body text is in STATUS.md.
+JVM and Robolectric Compose tests pass; gate refused; device check is #25's. PR #31 body text is in STATUS.md. 2026-12-07: develop merged (#26, #27, #30); `everSynced` = accepted push or
+cursor (review row 6 fixed); unit tests wellbeing 370, app 476, core 82.
 feat/issue-24 (from develop): wellbeing sync edges. Delete everything in Settings; 401 `device_unlinked` (API or
 refresh, holder too) erases, sync off, notice; bare 404 checks the device list; the retention outbox is pruned;
 Robolectric in :wellbeing. JVM tests and lint pass. Gate, emulator and the 360 dp/font 2.0/TalkBack checks were not

@@ -5,6 +5,14 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 The owner's rulings on the independent review of PR #31, one commit each, then the review fixes. Nothing pushed
 from here; the worker pushes. The 360 dp / font 2.0 / TalkBack device check is owed under #25, so PR #31 now says
 `Refs #24` and `Closes #33`.
+- **Follow-up (2026-12-07), develop merged (#26, #27, #30) at b5c0742:** CLAUDE.md/STATUS.md keep both sides;
+  `wellbeing/build.gradle.kts` keeps this branch's test deps (already incl. develop's Robolectric). #30's
+  `syncChangedSoon()` wraps this branch's `turnOn` (so the keep-local path on `device_unlinked` tells the main app
+  too) and now also follows Delete everything (17b13e0; an unlinked erase turns sync off). Review row 6 below is now
+  fixed (3d79a1c): `everSynced` = a push the server accepted (kv `everyday.pushed`) or a pull cursor, not a device id
+  or queued outbox alone; test `aSecondTurnOnAfterAFailedFirstPushStillKeepsNeverSyncedHistory` (failed first).
+  Unit tests: `:wellbeing` 370 (1 skipped), `:app` 476 (1 skipped), `:core` 82, 0 failed (`:account` untouched).
+  Not run: lint, assemble, `loop gate`, emulator. PR #31 body has a matching "Follow-up" section.
 - **1 Never-synced history survives turn-on (review #1, #8; 72abb789):** `EverydayRunner.turnOn` reads
   `Everyday.everSynced` before setting the choice on. That means a device id now or before, a cursor, a wipe point or
   a queued change. A `device_unlinked` answer (on any step, the switch-off after a failure included) erases only when
