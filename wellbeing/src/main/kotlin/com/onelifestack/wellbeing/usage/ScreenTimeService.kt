@@ -402,7 +402,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     private suspend fun readNow() {
         reader().read()
         val db = store()
-        LocalDevice.meta(db, deviceId(), deviceName(), ZoneId.systemDefault().id, System.currentTimeMillis())
+        // named as the account names this phone (chosen in the main app), the model until that is known
+        LocalDevice.meta(db, deviceId(), LocalDevice.name(db, deviceName()), ZoneId.systemDefault().id, System.currentTimeMillis())
         // the server's 13-month line, kept here too whether sync is on or not
         Retention.pruneHere(db, System.currentTimeMillis(), ZoneId.systemDefault())
     }
