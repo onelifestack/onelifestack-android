@@ -32,7 +32,7 @@ import com.onelifestack.wellbeing.handover.ImportFromMainApp
 import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.handover.MainAppReminders
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.onelifestack.wellbeing.onboarding.Onboarding
@@ -214,11 +214,22 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
      * on the next start ([MainAppReminders.check]). The next check asks again.
      */
     private suspend fun leftToMainApp(): (String) -> Boolean {
-        val lookup = withTimeoutOrNull(MAIN_APP_MS) { withContext(Dispatchers.IO) { runInterruptible { mainApp.lookup() } } }
+        val toldWhenAsked = withContext(Dispatchers.IO) { MainAppReminders.told(store()) }
+        // a binder call can't be cut short: it runs detached, and the check stops waiting at the limit
+        val asked = asking.async { mainApp.lookup() }
+        val lookup = withTimeoutOrNull(MAIN_APP_MS) { asked.await() }
         return withContext(Dispatchers.IO) {
-            MainAppReminders.check(store(), lookup ?: MainApp.Lookup.Unknown, forgot = { Log.i(TAG, "the main app forgot the handover: importing again") })
+            MainAppReminders.check(store(), lookup ?: MainApp.Lookup.Unknown, toldWhenAsked) {
+                Log.i(TAG, "the main app forgot the handover: importing again")
+            }
         }
     }
+
+    /** Where the main app is asked (cross-process, may block): outside any check's own scope. */
+    private val asking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /** This app can count screen time and show reminders: only then is the main app told to stop both. */
+    private fun readyToTakeOver(): Boolean = source.hasAccess() && ReminderNotifier.canShow(app)
 
     /**
      * Brings the main app's screen time and reminders over once ([ImportFromMainApp]), after onboarding; then the main
@@ -228,7 +239,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         if (!Onboarding.finished(secrets)) return null
         val r = withContext(Dispatchers.IO) {
             synchronized(importing) {
-                ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis) { Retention.zone(store()) }.run()
+                ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver).run()
             }
         }
         if (r is ImportFromMainApp.Result.Imported) {

@@ -4,6 +4,7 @@ import com.onelifestack.core.contract.JsonBool
 import com.onelifestack.core.contract.JsonString
 import com.onelifestack.core.handover.Handover
 import com.onelifestack.core.sync.Field
+import com.onelifestack.core.sync.FieldTable
 import com.onelifestack.core.sync.SessionRec
 import com.onelifestack.wellbeing.onboarding.Starters
 import com.onelifestack.wellbeing.sync.Everyday
@@ -19,7 +20,9 @@ import java.time.ZoneOffset
 
 /** Task 4: the main app's screen time and reminders come over once, under this phone's own id, and nothing twice. */
 class ImportFromMainAppTest {
-    private val t = 1_764_583_200_000L // 2026-12-01 10:00Z
+    private val t = 1_764_583_200_000L // 2025-12-01 10:00Z
+    private val today = java.time.Instant.ofEpochMilli(t).atZone(ZoneOffset.UTC).toLocalDate().toString()
+    private val yesterday = java.time.LocalDate.parse(today).minusDays(1).toString()
     private val me = "local-uuid"
     private val raw = MemoryLocalStore()
     private val db = NoOutbox(raw)
@@ -35,7 +38,8 @@ class ImportFromMainAppTest {
         )
         main.rows[Handover.Kind.SESSIONS] = listOf(Handover.Session("com.a", t - 3_000_000, t - 1_800_000))
         main.rows[Handover.Kind.APPS] = listOf(Handover.App("com.a", "App A", "Social", madeUp = true), Handover.App("com.b", "App B", "Work", madeUp = false))
-        main.rows[Handover.Kind.PICKUPS] = listOf(Handover.Pickups("2026-12-01", 42))
+        // today's are counted by this app's own first read (from midnight): only earlier days come over
+        main.rows[Handover.Kind.PICKUPS] = listOf(Handover.Pickups(yesterday, 42), Handover.Pickups(today, 40))
         val water = Starters.ALL.first { it.id == "starter-water" }
         val fields = SyncedReminders.fieldsOf(water).mapValues { (k, v) -> Field(if (k == "from") JsonString("07:00") else v, stamp(1)) } +
             ("deleted" to Field(JsonBool(false), stamp(1)))
@@ -58,7 +62,8 @@ class ImportFromMainAppTest {
         assertTrue(raw.hours.values.all { it.hlc!!.endsWith("-$me") })
         assertEquals("Social", raw.app("com.a")!!.category)
         assertTrue("a made-up name stays made up", raw.app("com.a")!!.hlc!!.startsWith("0000000000000-"))
-        assertEquals(42, raw.pickupRows["2026-12-01"])
+        assertEquals(42, raw.pickupRows[yesterday])
+        assertNull("today's pickups aren't counted twice", raw.pickupRows[today])
         val water = SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!
         assertEquals("07:00", water.from)
         assertTrue(raw.reminders["starter-water"]!!.values.all { it.h.endsWith("-$me") })
@@ -147,6 +152,66 @@ class ImportFromMainAppTest {
         assertEquals("the edit made here stays", "09:30", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
         assertEquals(JsonString("Asia/Kolkata"), raw.settings[Own.SETTINGS_ID]!!["timezone"]!!.v)
         assertTrue("the slot it showed stays closed here", raw.events.keys.any { it.startsWith("starter-water|2026-12-01@11:00|$me|fired") })
+    }
+
+    @Test fun notImportedNorToldUntilThisAppCanCountAndShowReminders() {
+        mainHas()
+        var ready = false
+        val imp = ImportFromMainApp(store = { db }, main = main, self = { me }, now = { t }, zone = { ZoneOffset.UTC }, ready = { ready })
+        assertEquals(ImportFromMainApp.Result.NotYet, imp.run())
+        assertEquals("the main app keeps counting and reminding", 0, main.told)
+        assertTrue(raw.hours.isEmpty() && raw.kvs.isEmpty())
+        ready = true
+        assertTrue(imp.run() is ImportFromMainApp.Result.Imported)
+        assertEquals(1, main.told)
+    }
+
+    @Test fun aMainAppWithNothingToHandOverIsNotToldYet() {
+        // signed out or never used: nothing to bring, and told now it would stay handed over once it signs in
+        assertEquals(ImportFromMainApp.Result.NotYet, import.run())
+        assertEquals(0, main.told)
+        assertTrue(raw.kvs.isEmpty())
+        mainHas()
+        assertTrue(import.run() is ImportFromMainApp.Result.Imported)
+    }
+
+    private fun waterHere(from: String, h: String) = db.tx {
+        val water = Starters.ALL.first { it.id == "starter-water" }
+        db.putFields(FieldTable.REMINDER, water.id, SyncedReminders.fieldsOf(water).mapValues { (k, v) -> Field(if (k == "from") JsonString(from) else v, h) })
+    }
+
+    @Test fun aNewerEditFromAnotherDeviceIsntOverwrittenByTheMainAppsOlderValue() {
+        mainHas() // from=07:00, stamped 1764583200000 by the main app
+        waterHere("08:15", "1764590000000-0000-web") // pulled from the web, later
+        import.run()
+        assertEquals("08:15", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
+    }
+
+    @Test fun theMainAppsValueBeatsThisPhonesOwnStarterAndAnOlderEditFromElsewhere() {
+        mainHas()
+        waterHere("06:00", "1764500000000-0000-web") // an older web edit
+        import.run()
+        assertEquals("07:00", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
+        raw.kvs.clear()
+        waterHere("06:00", "1764599999999-0000-$me") // this app's own starter, written at its onboarding
+        import.run()
+        assertEquals("07:00", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
+    }
+
+    @Test fun aReminderDeletedInTheMainAppIsDeletedHereToo() {
+        mainHas() // "gone" is deleted there
+        db.tx { db.putFields(FieldTable.REMINDER, "gone", mapOf("title" to Field(JsonString("Old"), "1764500000000-0000-$me"), "deleted" to Field(JsonBool(false), "1764500000000-0000-$me"))) }
+        import.run()
+        assertEquals(JsonBool(true), raw.reminders["gone"]!!["deleted"]!!.v)
+    }
+
+    @Test fun anAnswerFromBeforeTheMainAppWasToldDoesntDropTheMarks() {
+        mainHas()
+        val stale = main.lookup() // asked before the import: not handed over yet
+        val toldWhenAsked = MainAppReminders.told(db)
+        import.run()
+        MainAppReminders.check(db, stale, toldWhenAsked)
+        assertTrue("still told", raw.kvs.containsKey(ImportFromMainApp.TOLD))
     }
 
     @Test fun historyOlderThanThirteenMonthsStaysBehind() {

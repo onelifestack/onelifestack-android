@@ -59,7 +59,13 @@ class AndroidMainAppTest {
         }
     }
 
-    private fun installMain(signature: String? = null) = pm.installPackage(
+    init {
+        @Suppress("DEPRECATION")
+        pm.getInternalMutablePackageInfo(app.packageName).signatures = arrayOf(Signature(OUR_KEY))
+    }
+
+    /** This app is signed with [OUR_KEY]; the main app with [signature]. */
+    private fun installMain(signature: String? = OUR_KEY) = pm.installPackage(
         PackageInfo().apply {
             packageName = Handover.MAIN_PACKAGE
             applicationInfo = ApplicationInfo().apply { packageName = Handover.MAIN_PACKAGE }
@@ -118,5 +124,21 @@ class AndroidMainAppTest {
         withProvider()
         assertEquals(MainApp.Lookup.Absent, AndroidMainApp(app).lookup())
         StandInProvider.refuse = false
+    }
+
+    @Test fun aPackageOfThatNameSignedWithAnotherKeyIsNotAskedEvenIfItAnswers() {
+        StandInProvider.refuse = false
+        StandInProvider.told = false
+        installMain(signature = "0badc0de")
+        withProvider()
+        assertEquals(MainApp.Lookup.Absent, AndroidMainApp(app).lookup())
+        val db = MemoryLocalStore()
+        assertEquals(ImportFromMainApp.Result.NoMainApp, import(db))
+        assertTrue("nothing imported from it", db.hours.isEmpty())
+        assertTrue("and it isn't told", !StandInProvider.told)
+    }
+
+    private companion object {
+        const val OUR_KEY = "cafef00d"
     }
 }

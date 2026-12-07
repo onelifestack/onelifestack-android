@@ -56,6 +56,7 @@ class ImportFromMainApp(
     private val self: () -> String,
     private val now: () -> Long,
     private val zone: () -> ZoneId,
+    private val ready: () -> Boolean = { true },
 ) {
     sealed interface Result {
         /** No main app here: nothing read, nothing written. */
@@ -76,12 +77,16 @@ class ImportFromMainApp(
         val db = store()
         val (done, told) = db.tx { (db.kv(DONE) != null) to (db.kv(TOLD) != null) }
         if (done && told) return Result.AlreadyDone
-        when (main.lookup()) {
+        val state = when (val l = main.lookup()) {
             MainApp.Lookup.Absent -> return Result.NoMainApp
             MainApp.Lookup.Unknown -> return Result.NotYet
-            is MainApp.Lookup.Answered -> Unit
+            is MainApp.Lookup.Answered -> l.state
         }
+        // the main app stops counting and reminding once told: not before this app can do both
+        if (!ready()) return Result.NotYet
         if (done) return if (tell(db)) Result.Told else Result.NotYet
+        // nothing there (signed out, never used): told now, it would stay handed over once it signs in
+        if (!state.hasData) return Result.NotYet
         // read everything first (cross-process, may take a moment), then write it in one transaction
         // imported before (a main app that forgot the handover): its reminders and settings are this app's now
         val again = db.tx { db.kv(FIRST) != null }
@@ -146,15 +151,23 @@ class ImportFromMainApp(
             db.queue(Own.appChange(r, r.hlc!!))
             n++
         }
+        // today's (and any later) pickups are this app's own read's: it counts from midnight on its first read
+        val today = java.time.Instant.ofEpochMilli(t).atZone(zone()).toLocalDate().toString()
         for (p in rows(Handover.Kind.PICKUPS).filterIsInstance<Handover.Pickups>()) {
+            if (p.day >= today) continue
             if ((db.pickups(p.day) ?: -1) >= p.count) continue
             db.putPickups(p.day, p.count)
             n++
         }
         for (r in rows(Handover.Kind.REMINDERS).filterIsInstance<Handover.Fields>()) {
-            if ((r.fields["deleted"]?.v as? JsonBool)?.value == true) continue
-            val values = r.fields.filterKeys { it in RecordMerge.REMINDER_FIELDS }.mapValues { it.value.v }
-            if (db.fields(com.onelifestack.core.sync.FieldTable.REMINDER, r.id)?.let { cur -> values.all { (k, v) -> cur[k]?.v == v } } == true) continue
+            val cur = db.fields(com.onelifestack.core.sync.FieldTable.REMINDER, r.id)
+            // deleted there: brought over only to delete the copy here (a starter this app's onboarding wrote too)
+            if ((r.fields["deleted"]?.v as? JsonBool)?.value == true && cur == null) continue
+            // the main app's value wins over this phone's own and over older ones; a newer one synced in from another
+            // device stays (the main app may not have pulled it yet)
+            val values = r.fields.filter { (k, f) -> k in RecordMerge.REMINDER_FIELDS && !newerFromElsewhere(cur?.get(k), f.h, me) }
+                .mapValues { it.value.v }
+            if (values.all { (k, v) -> cur?.get(k)?.v == v }) continue
             Own.reminder(db, me, r.id, values, t)
             n++
         }
@@ -181,6 +194,14 @@ class ImportFromMainApp(
             n++
         }
         return n
+    }
+
+    /** [here] was stamped by another device (not this phone, not made up, not pending) later than [theirs]. */
+    private fun newerFromElsewhere(here: com.onelifestack.core.sync.Field?, theirs: String, me: String): Boolean {
+        val h = here?.h ?: return false
+        if (h.isEmpty() || h.startsWith(MADE_UP)) return false
+        if (h.split('-', limit = 3).getOrNull(2) == me) return false
+        return Hlc.compare(h, theirs) > 0
     }
 
     companion object {
@@ -215,10 +236,13 @@ object MainAppReminders {
      * app that doesn't answer (or isn't here) shows nothing, so this app shows them all. A told main app that answers
      * it wasn't handed over was reinstalled or had its data cleared: its reminders are on again. The marks are dropped
      * so the next start imports again (no duplicates: [ImportFromMainApp] is idempotent) and tells it again; until then
-     * the reminders it shows are left to it. [forgot] is called when the marks are dropped.
+     * the reminders it shows are left to it. [forgot] is called when the marks are dropped. [toldWhenAsked]: [told] read
+     * before [lookup] was asked.
      */
-    fun check(db: LocalStore, lookup: MainApp.Lookup, forgot: () -> Unit = {}): (String) -> Boolean {
+    fun check(db: LocalStore, lookup: MainApp.Lookup, toldWhenAsked: Boolean = told(db), forgot: () -> Unit = {}): (String) -> Boolean {
         if (told(db)) {
+            // told while it was being asked: its answer is from before, not a sign it forgot
+            if (!toldWhenAsked) return { _ -> false }
             val a = lookup as? MainApp.Lookup.Answered ?: return { _ -> false }
             if (a.state.handedOver) return { _ -> false }
             db.tx {

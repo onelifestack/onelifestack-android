@@ -31,13 +31,12 @@ class AndroidMainApp(context: Context, private val pkg: String = Handover.MAIN_P
 
     override fun lookup(): MainApp.Lookup {
         if (!installed()) return MainApp.Lookup.Absent
+        // a package of that name signed with another key is not OneLifeStack's main app: never asked, whatever it answers
+        if (!sameKey()) return MainApp.Lookup.Absent
         if (!hasProvider()) return MainApp.Lookup.Unknown
         return try {
             val json = call(Handover.STATE)?.getString(Handover.JSON) ?: return MainApp.Lookup.Unknown
             MainApp.Lookup.Answered(Handover.parseState(json))
-        } catch (e: SecurityException) {
-            // refused: a package of that name signed with another key is not OneLifeStack's main app
-            if (sameKey()) MainApp.Lookup.Unknown else MainApp.Lookup.Absent
         } catch (e: Exception) {
             MainApp.Lookup.Unknown
         }

@@ -48,6 +48,7 @@ class OneNotificationPerSlotTest {
         val water = Starters.ALL.first { it.id == "starter-water" }
         mainDb.tx { Own.reminder(mainDb, "main-phone", water.id, SyncedReminders.fieldsOf(water), at(8, 0)) }
         hereDb.tx { Own.reminder(hereDb, "local-uuid", water.id, SyncedReminders.fieldsOf(water), at(8, 0)) }
+        main.rows[com.onelifestack.core.handover.Handover.Kind.HOURS] = listOf(com.onelifestack.core.handover.Handover.Hour("com.a", at(9, 0), 60))
     }
 
     private suspend fun slot(): List<String> {
