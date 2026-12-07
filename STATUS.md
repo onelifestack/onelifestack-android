@@ -44,12 +44,21 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
     calls it. Tests: wellbeing `ExistingInstallZoneTest` (the job alone arms 13:30 Kolkata; a failed guess still ticks
     and logs), main app `JobZoneTest` (new account arms in Kolkata; PAIRED, before DONE: no guess; a failed guess logs
     and ticks). With the guess line taken out, 2 tests fail in each app (run and seen, then put back).
-  - **Owner ruling, joined phones in wellbeing:** no zone guess while signed in to an account with sync on
-    (`ScreenTimeService.syncedToAccount`: the sync choice, then the account's state; unreadable counts as signed in).
-    The gate is in `SyncedReminders` (`synced`), so all four guess sites follow it: onboarding's end, every start, the
-    job, a reminder save. The account's zone wins; with none, Settings' existing "Use this phone's time zone" shows
-    (`TabScreens.kt`, shown while the zone differs from the phone's). Test `aSignedInSyncedPhoneNeverWritesAGuess`
-    (fails with the gate taken out).
+  - **Owner ruling, joined phones in wellbeing:** no zone guess while sync is on (`zoneFromAccount`, pure Kotlin: this
+    phone's stored sync choice). Decided from the choice alone, not the sign-in: a bind to the main app that is slow,
+    refused or dead reads as signed out (review 3, finding 1), and sync on while signed out would send the guess up
+    at the next sign-in. So it is slightly stricter than "signed in with sync on". The gate is in `SyncedReminders`
+    (`synced`), so all four guess sites follow it: onboarding's end, every start, the job, a reminder save. The
+    account's zone wins; with none, Settings' existing "Use this phone's time zone" shows (`TabScreens.kt`, while the
+    zone differs from the phone's). Test `aSignedInSyncedPhoneNeverWritesAGuess` (fails with the gate taken out).
+  - **Review 3** (android-reviewer on 545af20b, without my reasoning):
+    | Finding | Label | Why |
+    |---|---|---|
+    | 1 High: an account that can't be read (bind timeout, dead holder) reads as SignedOut, so a synced phone guesses | accepted, fixed | the rule is the local sync choice (`zoneFromAccount`), tested; no bind |
+    | 2 A pre-sign-in guess goes up at first join; after a wiped account `backfill` re-stamps it | open for the owner | same as below; #22's tested behaviour |
+    | 3 The account bind adds up to 3 s before the tick / Home's read | accepted, fixed by 1 | the check is a local read now |
+    | 4 A synced phone on an account with no zone stays on UTC | for the owner (as ruled) | the ruling's cost; Settings' button is the cue |
+    | 5 Check and write in two transactions: sync turned on between them lets one guess out | rejected | a local read now (a window of one write), and the guess keeps the lowest stamp |
   - **Open for the owner:** a guess written *before* sync is turned on still goes up with the first join (#22's
     `backfill`, pinned by `firstJoinQueuesTheHistoryUnderTheServerId`), with the made-up stamp: any zone the account set
     wins over it, but it beats another device's *guess* with a lower device id, and after a wiped account `backfill`

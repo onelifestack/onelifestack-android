@@ -24,9 +24,9 @@ class SyncedReminders(
     /** After a save: plan a sync round (a local change). */
     private val changed: () -> Unit = {},
     /**
-     * Signed in to an account with sync on (`ScreenTimeService.syncedToAccount`): then this phone never guesses the
-     * zone, the account's zone wins (with none, Settings offers "Use this phone's time zone"; issue #20 ruling).
-     * Asked only when a guess would be written (no zone stored), off the main thread.
+     * Sync on ([com.onelifestack.wellbeing.reminders.zoneFromAccount]): then this phone never guesses the zone, the
+     * account's zone wins (with none, Settings offers "Use this phone's time zone"; issue #20 ruling). Asked only
+     * when a guess would be written (no zone stored).
      */
     private val synced: () -> Boolean = { false },
 ) : ReminderStore {

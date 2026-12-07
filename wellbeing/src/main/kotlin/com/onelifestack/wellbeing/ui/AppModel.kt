@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.reminders.zoneFromAccount
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.usage.ScreenTimeService
 import kotlinx.coroutines.CancellationException
@@ -29,8 +30,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             ScreenTimeService.checkSoon(app)
             ScreenTimeService.syncSoon(app)
         },
-        // signed in with sync on: no zone guess at onboarding's end, start or a save; the account's zone wins (#20)
-        synced = screenTime::syncedToAccount,
+        // sync on: no zone guess at onboarding's end, start or a save; the account's zone wins (#20 ruling)
+        synced = { zoneFromAccount(screenTime.store()) },
     )
 
     /** Sign in from Settings: the main app's (it opens), or this app's own in the browser. */

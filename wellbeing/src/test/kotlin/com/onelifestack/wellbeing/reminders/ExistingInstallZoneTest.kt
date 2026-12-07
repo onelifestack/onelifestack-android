@@ -100,8 +100,11 @@ class ExistingInstallZoneTest {
 
     private val logged = ArrayList<Pair<String, Throwable?>>()
 
-    private suspend fun jobCheck(synced: Boolean = false, store: () -> com.onelifestack.core.sync.SyncDb = { db }) =
-        zoneThenTick(store, { me }, runner, zone = { kolkata }, synced = { synced }, now = { t }, log = { m, e -> logged += m to e })
+    private suspend fun jobCheck(store: () -> com.onelifestack.wellbeing.usage.LocalStore = { db }) =
+        zoneThenTick(store, { me }, runner, zone = { kolkata }, now = { t }, log = { m, e -> logged += m to e })
+
+    /** The person turned sync on (Settings, [com.onelifestack.wellbeing.sync.EverydayRunner.turnOn]'s first write). */
+    private fun syncOn() = db.tx { db.setKv(com.onelifestack.wellbeing.sync.Everyday.SYNC, "on") }
 
     /**
      * Issue #20 review 1: the app may never be opened after the update; the 15-minute job's check
@@ -130,10 +133,13 @@ class ExistingInstallZoneTest {
     /**
      * Issue #20 ruling (joined phones): signed in to an account with sync on, this phone never guesses the zone (the
      * account's zone wins; with none, Settings offers "Use this phone's time zone"). Every guess site: the end of
-     * onboarding, every start, the job's check, and a reminder save.
+     * onboarding, every start, the job's check, and a reminder save. Decided from the stored sync choice
+     * ([zoneFromAccount], as the app wires it), so an account that can't be read (the main app slow to bind, or dead,
+     * reads as signed out) never lets a guess through.
      */
     @Test fun aSignedInSyncedPhoneNeverWritesAGuess() = runTest {
-        val synced = SyncedReminders({ db }, { me }, { t }, changed = { changes++ }, synced = { true })
+        syncOn()
+        val synced = SyncedReminders({ db }, { me }, { t }, changed = { changes++ }, synced = { zoneFromAccount(db) })
         // the end of onboarding (starters skipped)
         Onboarding(MemorySecrets(), 34, synced, zone = { kolkata }).apply { usageDone(); notificationsDone(); startersChosen(null) }
         // a start
@@ -141,7 +147,7 @@ class ExistingInstallZoneTest {
         AppController(this, StandardTestDispatcher(testScheduler), Onboarding(secrets, 34, synced, zone = { kolkata }), Phone()).start()
         advanceUntilIdle()
         // the job's check
-        jobCheck(synced = true)
+        jobCheck()
         // a reminder save
         assertTrue(synced.save(null, halfPastOne.copy(id = "r-2"), phoneZone = kolkata))
         assertNull(db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.get("timezone"))
@@ -152,7 +158,8 @@ class ExistingInstallZoneTest {
     /** Synced, with no zone on the account: Settings offers this phone's zone (the person's choice, a real stamp). */
     @Test fun aSyncedPhoneWithNoAccountZoneIsOfferedThisPhonesZone() = runTest {
         existingInstall()
-        jobCheck(synced = true)
+        syncOn()
+        jobCheck()
         val s = AccountSettings.read(db)
         assertEquals("UTC", s.timezone)
         assertEquals(false, s.timezoneSet)
