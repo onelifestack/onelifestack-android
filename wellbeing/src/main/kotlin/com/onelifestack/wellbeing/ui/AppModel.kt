@@ -60,6 +60,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 screenTime.everyday.deleteEverything()
             } finally {
                 ScreenTimeService.checkSoon(app) // the reminders may have gone (deleted, or erased): the alarm is set again
+                screenTime.syncChangedSoon() // unlinked elsewhere, the erase turned sync off: a handed-over main app hears it
             }
         },
         deleteLocal = {
