@@ -214,6 +214,23 @@ class ImportFromMainAppTest {
         assertTrue("still told", raw.kvs.containsKey(ImportFromMainApp.TOLD))
     }
 
+    /**
+     * Review #5: this app's data was cleared (or it was reinstalled) after the handover. The main app still says it was
+     * handed over and still has its rows; this app's DONE mark is gone. It imports everything again and tells again.
+     */
+    @Test fun handedOverThereButNoMarksHereImportsAgainAndTellsAgain() {
+        mainHas()
+        main.told = 1 // handed over before this app's data was cleared
+        val a = main.lookup() as MainApp.Lookup.Answered
+        assertTrue(a.state.handedOver && a.state.hasData)
+        assertTrue(raw.kvs.isEmpty())
+        val r = import.run()
+        assertTrue("imported again: $r", r is ImportFromMainApp.Result.Imported && r.told)
+        assertEquals("told again", 2, main.told)
+        assertEquals("reminders and settings too: nothing of them is left here", "07:00", SyncedReminders.read("starter-water", raw.reminders["starter-water"]!!)!!.from)
+        assertTrue(raw.kvs.containsKey(ImportFromMainApp.DONE) && raw.kvs.containsKey(ImportFromMainApp.TOLD))
+    }
+
     @Test fun historyOlderThanThirteenMonthsStaysBehind() {
         val old = t - 400L * 86_400_000
         main.rows[Handover.Kind.HOURS] = listOf(Handover.Hour("com.a", old, 60), Handover.Hour("com.a", t, 60))

@@ -15,9 +15,8 @@ import com.onelifestack.android.account.Secrets
 import com.onelifestack.android.data.LocalDb
 import com.onelifestack.android.data.RoomLocalStore
 import com.onelifestack.android.handover.HandedOver
-import com.onelifestack.android.handover.HandoverExport
+import com.onelifestack.android.handover.HandoverAnswers
 import com.onelifestack.android.handover.HandoverProvider
-import com.onelifestack.core.handover.Handover
 import com.onelifestack.account.Discovery
 import com.onelifestack.account.HttpTokenEndpoint
 import com.onelifestack.account.SignIn
@@ -115,35 +114,18 @@ class ScreenTimeService private constructor(
     private fun ownDevice(): String? = if (secrets.get(Secrets.ROOT) == null) null else secrets.getString(Secrets.DEVICE_ID)
 
     /** What [HandoverProvider] answers the wellbeing app from. */
-    val handover: HandoverProvider.Source = object : HandoverProvider.Source {
-        override fun state(): Handover.State {
-            val handed = handedOverMark.active()
-            // handed over: asked on every wellbeing check, so answered without opening the database
-            val me = ownDevice()
-            if (handed || me == null) return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = false, handedOver = handed)
-            val db = store()
-            // the rule remindersNow and ReminderRunner.tick keep: shown here once onboarded, until handed over
-            val on = Onboarding.finished(secrets)
-            return Handover.State(
-                remindersOn = on,
-                reminderIds = if (on) HandoverExport.shownReminderIds(db) else emptySet(),
-                hasData = HandoverExport.hasData(db, me),
-                handedOver = handed,
-            )
-        }
-
-        override fun page(kind: Handover.Kind, after: String?): String {
-            val me = ownDevice() ?: return Handover.pageJson(emptyList(), null)
-            return HandoverExport.page(store(), me, kind, after)
-        }
-
-        override fun imported() {
+    val handover: HandoverProvider.Source = HandoverAnswers(
+        handedOver = handedOverMark::active,
+        self = ::ownDevice,
+        onboarded = { Onboarding.finished(secrets) },
+        store = ::store,
+        mark = {
             handedOverMark.mark()
             // no alarm left armed and no reminder of this app left up; the next tick finds it handed over anyway
             runCatching { ReminderAlarm.arm(app, null) }.onFailure { Log.w(TAG, "alarm not cancelled", it) }
             runCatching { ReminderNotifier.dismissAll(app) }.onFailure { Log.w(TAG, "reminders not cleared", it) }
-        }
-    }
+        },
+    )
 
     /** Over the current database; a new one after [reset]. */
     private fun reader(): UsageReader = current ?: synchronized(this) {
