@@ -48,6 +48,8 @@ class HandoverCardTest {
             gate?.let { g -> gate = null; g.await(); return before } // answers what it read before it waited
             return before
         }
+        var importListener: (() -> Unit)? = null
+        override fun onImportDone(listener: () -> Unit) { importListener = listener }
         override suspend fun agreeHandover(mainSyncOn: Boolean) {
             yeses += mainSyncOn
             agreed = true
@@ -95,6 +97,18 @@ class HandoverCardTest {
         c.onStart()
         advanceUntilIdle()
         assertNull("nothing left to say: sync is on here", c.home.handover)
+    }
+
+    /** Device pass finding 4: the background import finishing refreshes Home at once, no tab change or reopen needed. */
+    @Test fun homeLeavesBringingYourScreenTimeOverOnceTheImportIsDone() = runTest {
+        val c = onHome()
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals(HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = false), c.home.handover)
+        phone.done = true // the background import stored it...
+        phone.importListener!!() // ...and said so
+        advanceUntilIdle()
+        assertNull("Home read the card again", c.home.handover)
     }
 
     @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {

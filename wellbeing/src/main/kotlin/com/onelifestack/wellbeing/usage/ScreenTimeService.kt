@@ -266,6 +266,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
             } else if (r == ImportFromMainApp.Result.TooSlow) {
                 Log.w(TAG, "the main app's pages took too long: importing again on the next job")
             }
+            importDone?.let { l -> runCatching(l).onFailure { Log.w(TAG, "Home not refreshed after the import", it) } }
         },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
     )
@@ -286,6 +287,13 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         val lookup = if (agreed || done) null else ask.lookupWithin()
         val (sync, ready) = withContext(Dispatchers.IO) { syncOn() to readyToTakeOver() }
         return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
+    }
+
+    /** The open screen's listener for a finished import (Home reads its card again); the latest replaces the last. */
+    @Volatile private var importDone: (() -> Unit)? = null
+
+    override fun onImportDone(listener: () -> Unit) {
+        importDone = listener
     }
 
     /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */
