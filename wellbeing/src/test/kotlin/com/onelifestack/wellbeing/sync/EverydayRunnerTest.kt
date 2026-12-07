@@ -227,6 +227,94 @@ class EverydayRunnerTest {
         assertTrue(server.dev(new).sync)
     }
 
+    /**
+     * A bare 404 `not_found` on a push may be a route this server doesn't have (an older server), not a removed
+     * device: the device list says which. Still listed: the round fails, nothing is re-registered, the outbox stays.
+     */
+    @Test fun aBare404OnAPushIsCheckedAgainstTheDeviceListFirst() = runTest {
+        history()
+        val r = runner()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        store.tx { Own.hour(store, id, "com.b", hour, 60, now) }
+        server.refuse = { if (it == "push") ApiError(404, "not_found", "Not found") else null }
+        val registered = server.registerCalls
+        server.callLog.clear()
+
+        failsWith(404) { r.round() }
+
+        assertEquals(listOf("devices", "pull", "push", "devices"), server.callLog)
+        assertEquals("not registered again", registered, server.registerCalls)
+        assertEquals(id, db.kv(Everyday.DEVICE))
+        assertTrue(Everyday.syncChoice(db))
+        assertNull(Everyday.notice(db))
+        assertEquals("the outbox stays for the next round", 1, db.outboxRows.size)
+    }
+
+    // ---- unlinked from another device: 401 device_unlinked ----
+
+    private suspend fun syncedWithData(r: EverydayRunner): String {
+        history()
+        r.turnOn()
+        val id = db.kv(Everyday.DEVICE)!!
+        store.tx {
+            Own.hour(store, id, "com.b", hour, 60, now) // queued, not sent
+            Own.settings(store, id, mapOf("displayName" to com.onelifestack.core.contract.JsonString("Me")), now)
+        }
+        return id
+    }
+
+    private fun assertErased() {
+        assertTrue("usage gone", db.hours.isEmpty() && db.sessions.isEmpty())
+        assertTrue("settings and reminders gone", db.allFields(com.onelifestack.core.sync.FieldTable.SETTINGS).isEmpty())
+        assertTrue("outbox gone", db.outboxRows.isEmpty())
+        assertNull("no device id", db.kv(Everyday.DEVICE))
+        assertNull(db.kv(Everyday.CURSOR))
+        assertNull(db.kv(Everyday.WIPED))
+        assertNull(db.kv(Everyday.FORMER_IDS))
+        assertFalse("sync off", Everyday.syncChoice(db))
+        assertEquals(EverydayRunner.UNLINKED, Everyday.notice(db))
+    }
+
+    @Test fun deviceUnlinkedOnAPullErasesThisPhonesEverydayData() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val registered = server.registerCalls
+
+        failsWith(401) { r.round() }
+
+        assertErased()
+        assertEquals("not registered again", registered, server.registerCalls)
+        server.refuse = { null }
+        val calls = server.calls
+        assertNull("no more rounds: the phone has no device", r.round())
+        assertEquals("nothing sent after the erase", calls, server.calls)
+    }
+
+    @Test fun deviceUnlinkedWhileTurningOnErasesAndLeavesSyncOff() = runTest {
+        history()
+        server.refuse = { if (it == "devices") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        failsWith(401) { runner().turnOn() }
+        assertFalse(Everyday.syncChoice(db))
+        assertEquals(EverydayRunner.UNLINKED, Everyday.notice(db))
+        assertTrue("the local history went too", db.hours.isEmpty())
+    }
+
+    @Test fun aPlain401MeansSignInAgainAndErasesNothing() = runTest {
+        val r = runner()
+        val id = syncedWithData(r)
+        server.refuse = { if (it == "pull") ApiError(401, "unauthorized", "You're signed out. Sign in again.") else null }
+
+        failsWith(401) { r.round() }
+
+        assertEquals(id, db.kv(Everyday.DEVICE))
+        assertTrue(Everyday.syncChoice(db))
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(1, db.outboxRows.values.count { it.t == "usage_hour" })
+        assertNull(Everyday.notice(db))
+    }
+
     // ---- a server that never answers ----
 
     @Test fun aHungServerEndsTheRoundAndDeleteEverythingStillRuns() = runTest {

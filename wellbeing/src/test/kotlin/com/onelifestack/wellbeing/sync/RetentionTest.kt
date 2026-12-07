@@ -81,4 +81,47 @@ class RetentionTest {
         db.tx { Own.settings(db, "0f8fad5b-d9cb-469f-a165-70867728950e", mapOf("timezone" to JsonString("Asia/Tokyo")), 1L) }
         assertEquals(ZoneId.of("Asia/Tokyo"), Retention.zone(db, phone))
     }
+
+    /** A synced zone this phone can't read (another device's typo, a newer tz name) never stops the prune. */
+    @Test fun aZoneThisPhoneCantReadFallsBackToThePhones() {
+        val db = MemoryLocalStore()
+        val phone = ZoneId.of("America/New_York")
+        db.tx { Own.settings(db, "0f8fad5b-d9cb-469f-a165-70867728950e", mapOf("timezone" to JsonString("Not/AZone")), 1L) }
+        assertEquals(phone, Retention.zone(db, phone))
+        Retention.pruneHere(db, ms("2026-12-05T12:00:00Z"), phone) // doesn't throw
+    }
+
+    /**
+     * The outbox keeps to the same line: a queued change of a row dated before it is dropped with the row, never sent
+     * (the server would only delete it again); a row on the boundary day goes up.
+     */
+    @Test fun queuedChangesOfPrunedRowsAreDroppedNotPushed() {
+        val db = MemoryLocalStore()
+        val zone = ZoneId.of("UTC")
+        val now = ms("2026-12-05T12:00:00Z")
+        val before = ms("2025-11-06T00:00:00Z")
+        val dev = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        db.tx {
+            for (start in listOf(before - 3_600_000, before)) {
+                Own.hour(db, dev, "com.x", start, 60, now)
+                Own.session(db, SessionRec("$dev|com.x|$start", dev, "com.x", start, start + 60_000, null), now)
+                Own.event(db, dev, "r", "s", "done", start, now)
+            }
+            Own.settings(db, dev, mapOf("displayName" to JsonString("Me")), now) // undated: always kept
+        }
+        assertEquals(7, db.outbox(Int.MAX_VALUE).size)
+
+        Retention.prune(db, now, zone)
+
+        val left = db.outbox(Int.MAX_VALUE).map { (_, c) -> c.t to c.id }
+        assertEquals(
+            listOf(
+                "usage_hour" to "$dev|com.x|$before",
+                "session" to "$dev|com.x|$before",
+                "reminder_event" to "r|s|$dev|done|$before",
+                "settings" to Own.SETTINGS_ID,
+            ),
+            left,
+        )
+    }
 }

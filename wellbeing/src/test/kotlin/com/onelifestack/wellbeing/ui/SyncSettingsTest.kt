@@ -103,6 +103,7 @@ class SyncSettingsTest {
             turnOnSync = runner::turnOn,
             turnOffSync = runner::turnOff,
             account = signIn,
+            deleteEverything = { runner.deleteEverything() },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
@@ -205,6 +206,85 @@ class SyncSettingsTest {
         turnOn(c) // on again: the notice goes
         assertNull(c.settings.view!!.syncNote)
         assertTrue(c.settings.view!!.syncOn)
+    }
+
+    // ---- Delete everything ----
+
+    @Test fun deleteEverythingAsksThenDeletesOnTheServerAndHere() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        store.tx { Own.hour(store, db.kv(Sync.DEVICE)!!, "com.b", now - 3_600_000, 60, now) } // queued, not sent
+        assertTrue(server.log.isNotEmpty())
+
+        c.deleteConfirm() // never without its question shown first
+        advanceUntilIdle()
+        assertFalse(server.callLog.contains("deleteAll"))
+
+        c.deleteAsk()
+        assertTrue(c.settings.deleteAsk)
+        c.deleteConfirm()
+        advanceUntilIdle()
+
+        assertEquals("the server got the DELETE", 1, server.callLog.count { it == "deleteAll" })
+        assertTrue(server.log.isEmpty())
+        assertTrue("local rows cleared", db.hours.isEmpty())
+        assertTrue("outbox cleared", db.outboxRows.isEmpty())
+        val s = c.settings
+        assertFalse(s.deleteAsk)
+        assertFalse(s.busy)
+        assertEquals(Everyday.DELETED, s.note)
+        assertNull(s.error)
+        assertTrue("sync stays as it was", s.view!!.syncOn)
+    }
+
+    @Test fun deleteEverythingWorksWithSyncOffToo() = runTest {
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertEquals(1, server.callLog.count { it == "deleteAll" })
+        assertTrue(db.hours.isEmpty())
+        assertEquals(Everyday.DELETED, c.settings.note)
+    }
+
+    @Test fun keepItDeletesNothing() = runTest {
+        history()
+        val c = settings()
+        c.deleteAsk()
+        c.deleteCancel()
+        assertFalse(c.settings.deleteAsk)
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertFalse(server.callLog.contains("deleteAll"))
+        assertTrue(db.hours.isNotEmpty())
+    }
+
+    @Test fun aFailedDeleteKeepsEverythingHereAndSaysSo() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(0, ApiError.NETWORK, "no answer") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue("nothing deleted here", db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_FAILED, c.settings.error)
+        assertFalse(c.settings.busy)
+    }
+
+    @Test fun signedOutThereIsNoDelete() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        val c = settings()
+        c.deleteAsk()
+        assertFalse(c.settings.deleteAsk)
+    }
+
+    /** The privacy copy promises the button: it names where it is, and the button is there under that name. */
+    @Test fun thePrivacyCopyMatchesTheButton() {
+        assertTrue(Everyday.PRIVACY.contains("You can delete all of it at any time in Settings, under Sync & data."))
+        assertTrue(Everyday.DELETE.startsWith("Delete"))
     }
 
     // ---- signed out: Sign in first ----

@@ -1,6 +1,74 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Wellbeing sync edges (feat/issue-24 from develop 3efa9aa, 2026-12-07)
+Left over from #19 after PR #22. Robolectric is now in `:wellbeing`'s tests too (owner's yes, 6 Dec 2026).
+- **1 Delete everything:** Settings → Sync & data shows "Delete everything" whenever signed in (sync on or off), as the
+  privacy copy promises. Tapping it shows what it deletes, then "Delete it all" / "Keep it". Confirming runs
+  `EverydayRunner.deleteEverything` (bounded). That calls `DELETE /api/everyday`, then clears the local everyday tables
+  and the outbox; Settings then says "Deleted. …". A failure deletes nothing here and says so. The reminders go too, so
+  a reminder check is queued (`checkSoon`). The privacy copy (`ui/Nav.kt`) was left unchanged: the button sits where it
+  says. New copy for the owner's review: `Everyday.DELETE*`, `EverydayRunner.UNLINKED`.
+- **2 401 `device_unlinked`:**
+  - **`:core`:** `Http.send` no longer renews on that answer (`ApiError.DEVICE_UNLINKED`).
+  - **`:account`:**
+    - `HttpTokenEndpoint.refresh` reads the problem `code` on a 401: `TokenRefused("device_unlinked")`.
+    - `TokenHolder` signs out as for any refusal, but keeps the reason in `Secrets.UNLINKED`. It survives a restart,
+      and any new sign-in, held token or sign-out clears it.
+    - `checkedAccessToken()` and `checkedRenew()` throw the new `DeviceUnlinked` (not an `IOException`).
+    - `AccountService` passes it over the binder as `IllegalStateException("unlinked")`, so the main app's refresh
+      reaches the borrowing apps too. `AccountClient.accessToken()` and the new `renew()` map it back. An older
+      holder sends "unlinked", which an older client reads as offline.
+    - The main app's own calls (`TokenHolder.accessToken`/`renew`) are unchanged.
+  - **`:wellbeing`:**
+    - `HttpEverydayApi` turns `DeviceUnlinked` into 401 `device_unlinked`.
+    - `EverydayRunner` (round, turn on, turn off's switch, delete) calls `Everyday.eraseUnlinked`. In one transaction
+      it erases the everyday tables, the outbox, the device id, former ids, cursor and wipe point. It also turns sync
+      off and keeps the notice. It runs `NonCancellable` and only when the phone had a device or sync on, so it
+      happens once.
+    - Later rounds make no call (no device), so `syncNow` no longer retries forever.
+    - Any other 401 erases nothing.
+  - **The notice:** it shows in Settings → Sync & data (as `REMOVED` does) until sync is turned on again. It isn't
+    shown on Home.
+- **3 Bare 404:** a push answered 404 now asks `GET /api/devices` first. Re-registering happens only when this device
+  is really gone. Otherwise the round fails and the outbox stays.
+- **4 `Retention.zone`:** `"Not/AZone"` was already safe: `AccountSettings.read` drops an unparseable zone, so
+  `ZoneId.of` is never reached with it. `RetentionTest.aZoneThisPhoneCantReadFallsBackToThePhones` pins that; it
+  passed before any change. No code change.
+- **5 Tests:**
+  - `Retention.prune` now also drops queued changes of rows dated before the line (hour start, session start, event
+    time). Test: `queuedChangesOfPrunedRowsAreDroppedNotPushed`, red first.
+  - `HistoryResetTest` (Robolectric, real SharedPreferences): mark, then pending, then seen, across new instances.
+- **Tests added:**
+  - `EverydayRunnerTest`: bare 404, `device_unlinked` on a pull, `device_unlinked` while turning on, and a plain 401.
+  - `DeviceUnlinkedTest`: real `TokenHolder` + `Http` + `HttpEverydayApi` over a wire. Covers unlinked from the API,
+    from the refresh, from the refresh after a 401, and a plain refusal.
+  - `SyncSettingsTest`: delete asks and then deletes (server DELETE, local rows and outbox cleared), with sync off,
+    Keep it, a failure, and signed out.
+  - `TokenHolderTest`, `HttpTokenEndpointTest`, `AccountClientTest` (Robolectric) and `HttpBearerTest`.
+- **Red first:**
+  - Seen red: the retention outbox test, the account tests (as compile errors), and the runner, DeviceUnlinked and
+    bare-404 tests (behavioural failures).
+  - Never run red: `HttpBearerTest` (written with the fix), `SyncSettingsTest` (red only as compile errors).
+  - Pins existing behaviour: `HistoryResetTest`.
+- **Not done (needs dependencies the owner hasn't approved):** Compose UI tests of the buttons (`ui-test-junit4`)
+  and WorkManager tests (`work-testing`). Robolectric alone can't click Compose. The delete flow and the notices are
+  tested at the controller and runner level.
+- **Run:** `:core :account :app :wellbeing testDebugUnitTest --rerun-tasks` passes:
+  | Module | Tests | Failed | Skipped |
+  |---|---|---|---|
+  | core | 77 | 0 | 0 |
+  | account | 57 | 0 | 0 |
+  | app | 427 | 0 | 1 (already there) |
+  | wellbeing | 281 | 0 | 1 (already there) |
+
+  `lintDebug` (wellbeing, account, app), `:wellbeing:assembleDebug assembleRelease`, `:app:assembleRelease` and
+  `:wellbeing:compileDebugAndroidTestKotlin` all pass.
+- **Not run:**
+  - `loop gate` (it needs approval, refused here).
+  - Any emulator or phone run.
+  - The 360 dp, font scale 2.0 and TalkBack checks of the history-reset notice and the new button.
+
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
   Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it

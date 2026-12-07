@@ -82,16 +82,15 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     /**
      * The account's server, with a fresh token from [account] for every call; after a 401 this app's own sign-in
-     * refreshes once, the main app's is asked again (it refreshes on its side).
+     * refreshes once, the main app's is asked again (it refreshes on its side). A refresh refused because this phone
+     * was unlinked elsewhere comes back as 401 `device_unlinked` ([HttpEverydayApi]), and the sync runner erases.
      */
     private val api: EverydayApi = HttpEverydayApi(
         Http(
             BuildConfig.SERVER_URL, client, ServerClock(SystemClock::elapsedRealtime),
             bearers = object : Bearers {
                 override suspend fun fresh(token: String) = token // just asked of the account for this call
-                override suspend fun renew(failed: String): String? =
-                    if (account.connect() == AccountClient.Source.OwnSignIn) ownTokens.renew(failed)
-                    else account.accessToken()?.takeIf { it != failed }
+                override suspend fun renew(failed: String): String? = account.renew(failed)
             },
         ),
     ) { account.accessToken() }
@@ -243,7 +242,11 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         if (!signIn().pending() || account.connect() == AccountClient.Source.Holder) OwnRedirect.set(app, false)
     }
 
-    /** One everyday round (the job, "sync soon"), when sync is on; not before onboarding. Failures are logged. */
+    /**
+     * One everyday round (the job, "sync soon"), when sync is on; not before onboarding. Failures are logged. A 401
+     * `device_unlinked` has already erased this phone's everyday data and left the phone without a device, so later
+     * rounds make no call at all (they don't retry it forever).
+     */
     suspend fun syncNow() {
         if (!Onboarding.finished(secrets)) return
         try {

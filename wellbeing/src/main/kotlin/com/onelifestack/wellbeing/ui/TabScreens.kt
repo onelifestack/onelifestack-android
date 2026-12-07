@@ -556,6 +556,18 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                 Primary("Turn sync on", onClick = model::syncConfirm)
                 TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }
+            // what the privacy copy promises: delete all of it at any time, here, sync on or off
+            if (!s.busy && !s.syncAsk) {
+                if (!s.deleteAsk) {
+                    TextButton(onClick = model::deleteAsk, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(Everyday.DELETE, color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Error(Everyday.DELETE_ASK)
+                    Secondary(Everyday.DELETE_CONFIRM, onClick = model::deleteConfirm)
+                    TextButton(onClick = model::deleteCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
+                }
+            }
         }
     }
     Section("About") {

@@ -62,7 +62,8 @@ sealed interface Screen {
 
     /**
      * Settings. [syncAsk]: the sync switch was tapped, so the privacy copy ([Everyday.PRIVACY]) shows with its
-     * confirm; sync can only be turned on from there.
+     * confirm; sync can only be turned on from there. [deleteAsk]: "Delete everything" was tapped, so what it deletes
+     * ([Everyday.DELETE_ASK]) shows with its confirm.
      */
     data class Settings(
         val view: SettingsView? = null,
@@ -70,6 +71,7 @@ sealed interface Screen {
         val error: String? = null,
         val busy: Boolean = false,
         val syncAsk: Boolean = false,
+        val deleteAsk: Boolean = false,
     ) : Screen {
         /**
          * What "Sync & data" says: the privacy copy while it is asked, else on or off. Signed out with sync chosen
@@ -120,6 +122,17 @@ object Everyday {
 
     /** Signed out with sync chosen (new wording, for the owner's review). */
     const val SIGNED_OUT = "You're signed out, so nothing is sent to our server. Sign in again to keep syncing."
+
+    /**
+     * The button [PRIVACY] promises ("delete all of it at any time in Settings, under Sync & data"): shown under Sync &
+     * data whenever signed in, sync on or off. New wording below, for the owner's review.
+     */
+    const val DELETE = "Delete everything"
+    const val DELETE_ASK = "Delete all your screen time and reminders? They are deleted from our server and from this phone, and your other devices delete them when they next sync. This can't be undone."
+    const val DELETE_CONFIRM = "Delete it all"
+    const val DELETE_KEEP = "Keep it"
+    const val DELETED = "Deleted. Your screen time and reminders are gone from our server and from this phone."
+    const val DELETE_FAILED = "Nothing was deleted. Check your connection and try again."
 }
 
 /**

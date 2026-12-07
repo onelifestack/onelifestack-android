@@ -23,6 +23,10 @@ import java.time.ZoneId
  * A round that finds the phone removed from the account ([RoundResult.unlinked]) registers again here, after the
  * round, since [Everyday.lock] is not reentrant: the rows and the outbox move to the new id and, the old device gone,
  * the choice is off ([Everyday.ensureDevice]); Settings then says so ([REMOVED]) until sync is turned on again.
+ *
+ * A 401 `device_unlinked` from any of it (the API's answer, or the account's refresh refused for that reason) means
+ * this phone was unlinked from the account on another device or browser: its everyday data is erased, sync is off and
+ * Settings says so once ([UNLINKED], [Everyday.eraseUnlinked]). Any other 401 only means "sign in again".
  */
 class EverydayRunner(
     private val store: () -> LocalStore,
@@ -50,6 +54,10 @@ class EverydayRunner(
             switchedOn = id
             roundLocked(db, id)
         } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
+            if (Everyday.isUnlinked(e)) {
+                erase(db) // sync off with it; the server no longer knows this phone, so no switch to set
+                throw e
+            }
             db.tx { db.setKv(Everyday.SYNC, "off") }
             // the server's switch back off too, as far as it can be reached, so it matches the phone's choice
             switchedOn?.let { id -> withContext(NonCancellable) { serverOff(id) } }
@@ -62,8 +70,30 @@ class EverydayRunner(
         try {
             Everyday.bounded(timeoutMs) { api.setSync(id, false) }
         } catch (e: ApiError) {
-            // off here whatever the server says: a paused phone sends nothing
+            // off here whatever the server says: a paused phone sends nothing; unlinked elsewhere: erased too
+            if (Everyday.isUnlinked(e)) erase(store())
         }
+    }
+
+    /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
+    private suspend fun erase(db: LocalStore) = withContext(NonCancellable) { Everyday.eraseUnlinked(db, UNLINKED) }
+
+    /** [block], erasing this phone's everyday data first when the server says it was unlinked elsewhere. */
+    private suspend fun <T> unlinkedErases(db: LocalStore, block: suspend () -> T): T = try {
+        block()
+    } catch (e: ApiError) {
+        if (Everyday.isUnlinked(e)) erase(db)
+        throw e
+    }
+
+    /**
+     * Settings' "Delete everything" (after its confirm): [Everyday.deleteEverything] on the server, then here. Signed in
+     * only; works with sync on or off (the server may hold this phone's data from before). Throws the server's error,
+     * nothing deleted here then; unlinked elsewhere, this phone's data is erased anyway (and the error thrown).
+     */
+    suspend fun deleteEverything() = mutex.withLock {
+        val db = store()
+        unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api) } }
     }
 
     /**
@@ -84,7 +114,7 @@ class EverydayRunner(
     suspend fun round(): RoundResult? = mutex.withLock {
         val db = store()
         val id = db.tx { db.kv(Everyday.DEVICE) } ?: return@withLock null
-        roundLocked(db, id)
+        unlinkedErases(db) { roundLocked(db, id) }
     }
 
     private suspend fun roundLocked(db: LocalStore, id: String): RoundResult {
@@ -102,5 +132,11 @@ class EverydayRunner(
 
     companion object {
         const val REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
+
+        /**
+         * Told once after this phone was unlinked from the account on another device or browser (401
+         * `device_unlinked`): its everyday data was erased here (new wording, for the owner's review).
+         */
+        const val UNLINKED = "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
     }
 }

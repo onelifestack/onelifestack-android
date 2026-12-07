@@ -1,5 +1,8 @@
 package com.onelifestack.wellbeing.sync
 
+import com.onelifestack.core.contract.Change
+import com.onelifestack.core.contract.JsonNumber
+import com.onelifestack.core.contract.JsonObject
 import com.onelifestack.core.sync.SyncDb
 import com.onelifestack.wellbeing.usage.LocalStore
 import java.time.Instant
@@ -25,9 +28,28 @@ object Retention {
         return if (s.timezoneSet) ZoneId.of(s.timezone) else phone
     }
 
-    /** Deletes usage hours, sessions (by start) and reminder events (by time) dated before [cutoff]. */
+    /**
+     * Deletes usage hours, sessions (by start) and reminder events (by time) dated before [cutoff], and their queued
+     * changes: the server would delete them again at once, so they are never sent.
+     */
     fun prune(db: LocalStore, nowMs: Long, zone: ZoneId) {
-        db.dropOlderThan(cutoff(nowMs, zone))
+        val before = cutoff(nowMs, zone)
+        db.dropOlderThan(before)
+        for ((seq, c) in db.outbox(Int.MAX_VALUE)) {
+            val at = dated(c) ?: continue
+            if (at < before) db.deleteOutbox(seq)
+        }
+    }
+
+    /** When a queued change's row is dated (an hour's start, a session's start, an event's time); null: undated. */
+    private fun dated(c: Change): Long? {
+        val key = when (c.t) {
+            "usage_hour" -> "hourStart"
+            "session" -> "start"
+            "reminder_event" -> "at"
+            else -> return null
+        }
+        return ((c.body as? JsonObject)?.get(key) as? JsonNumber)?.value
     }
 
     /**

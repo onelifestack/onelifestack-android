@@ -107,20 +107,32 @@ class AccountClient(
         return Source.OwnSignIn
     }
 
-    /** A current access token, or null when signed out. An `IOException` when it can't be refreshed now. */
+    /**
+     * A current access token, or null when signed out. An `IOException` when it can't be refreshed now;
+     * [DeviceUnlinked] when the sign-in ended because this device was unlinked elsewhere (the app erases its data).
+     */
     suspend fun accessToken(): String? {
-        if (connect() == Source.OwnSignIn) return own.accessToken().also { _state.value = own.state.value }
+        if (connect() == Source.OwnSignIn) return own.checkedAccessToken().also { _state.value = own.state.value }
         val r = remote ?: return reconnected { accessToken() }
         return withContext(Dispatchers.IO) {
             try {
                 r.accessToken()
             } catch (e: IllegalStateException) {
+                if (e.message == AccountService.UNLINKED) throw DeviceUnlinked()
                 throw IOException(e.message ?: AccountService.NETWORK)
             } catch (e: RemoteException) {
                 null
             }
         }.also { if (it == null) _state.value = AccountState.fromJson(runCatching { r.state() }.getOrNull()) }
     }
+
+    /**
+     * The API answered 401 to [failed]: this app's own sign-in refreshes once ([TokenHolder.renew]); the holder's is
+     * asked again (it refreshes on its side). Null: the 401 stands. [DeviceUnlinked] and `IOException` as [accessToken].
+     */
+    suspend fun renew(failed: String): String? =
+        if (connect() == Source.OwnSignIn) own.checkedRenew(failed).also { _state.value = own.state.value }
+        else accessToken()?.takeIf { it != failed }
 
     suspend fun state(): AccountState {
         if (connect() == Source.OwnSignIn) return own.load().also { _state.value = it }

@@ -168,6 +168,50 @@ class AccountClientTest {
         }
     }
 
+    /** The holder's refresh was refused because this phone was unlinked elsewhere: the borrowing app hears that, not "signed out". */
+    @Test fun anUnlinkedHolderIsDeviceUnlinkedHere() = runTest {
+        holderSecrets.putAll(mapOf(Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), Secrets.REFRESH to "r0".encodeToByteArray()))
+        holderEndpoint.refreshAnswer = { throw TokenRefused(TokenRefused.DEVICE_UNLINKED) }
+        holderInstalled()
+        val c = client()
+        c.connect()
+        for (call in listOf<suspend () -> Unit>({ c.accessToken() }, { c.renew(holderToken) })) {
+            try {
+                call()
+                fail("unlinked was said as signed out")
+            } catch (e: DeviceUnlinked) {
+                // the app erases on it
+            }
+        }
+        assertNull(holderSecrets.getString(Secrets.ACCESS))
+    }
+
+    @Test fun anUnlinkedOwnSignInIsDeviceUnlinked() = runTest {
+        val ownEndpoint = FakeTokenEndpoint().apply { refreshAnswer = { throw TokenRefused(TokenRefused.DEVICE_UNLINKED) } }
+        val mine = TokenHolder(ownSecrets, { ownEndpoint }, now = { 0L })
+        ownSecrets.putAll(mapOf(Secrets.ACCESS to "own-token".encodeToByteArray(), Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), Secrets.REFRESH to "r0".encodeToByteArray()))
+        val c = AccountClient(app, mine, holderPackage = holderPkg)
+        try {
+            c.accessToken()
+            fail("unlinked was said as signed out")
+        } catch (e: DeviceUnlinked) {
+        }
+        try {
+            c.renew("own-token")
+            fail("unlinked was said as signed out")
+        } catch (e: DeviceUnlinked) {
+        }
+    }
+
+    @Test fun aPlainRefusalOfTheOwnSignInIsSignedOut() = runTest {
+        val ownEndpoint = FakeTokenEndpoint().apply { refreshAnswer = { throw TokenRefused("invalid_grant") } }
+        val mine = TokenHolder(ownSecrets, { ownEndpoint }, now = { 0L })
+        ownSecrets.putAll(mapOf(Secrets.ACCESS to "own-token".encodeToByteArray(), Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), Secrets.REFRESH to "r0".encodeToByteArray()))
+        val c = AccountClient(app, mine, holderPackage = holderPkg)
+        assertNull(c.accessToken())
+        assertNull(c.renew("own-token"))
+    }
+
     @Test fun aNetworkFailureInTheHolderIsAnIOExceptionHere() = runTest {
         holderSecrets.putAll(mapOf(Secrets.ACCESS_UNTIL to "0".encodeToByteArray(), Secrets.REFRESH to "r0".encodeToByteArray()))
         holderEndpoint.refreshAnswer = { throw java.io.IOException("offline") }

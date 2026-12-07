@@ -70,6 +70,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Robolectric (owner's yes, 6 Dec 2026): the Android-wiring tests (SharedPreferences) run on the JVM
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint { warningsAsErrors = false; abortOnError = true; disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable") }
 }
 
@@ -105,6 +107,8 @@ dependencies {
     testImplementation(libs.coroutines.test)
     // The JVM org.json: android.jar's copy is a stub in unit tests.
     testImplementation(libs.org.json)
+    // Android pieces on the JVM (the owner approved Robolectric on 6 Dec 2026), as in :account
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)

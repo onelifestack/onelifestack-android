@@ -35,6 +35,11 @@ class AppController(
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
     private val resetNotice: Notice? = null,
+    /**
+     * Settings' "Delete everything", once confirmed: the account's everyday data on the server, then here
+     * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteEverything]). Null: no such button (tests of the rest).
+     */
+    private val deleteEverything: (suspend () -> Unit)? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -336,7 +341,37 @@ class AppController(
             }
             return
         }
-        _screen.value = s.copy(syncAsk = on && !v.syncOn, note = null, error = null)
+        _screen.value = s.copy(syncAsk = on && !v.syncOn, deleteAsk = false, note = null, error = null)
+    }
+
+    // ---- Settings → Sync & data: Delete everything ----
+
+    /** "Delete everything" (signed in, sync on or off): what it deletes shows first, with its confirm. */
+    fun deleteAsk() {
+        val s = _screen.value as? Screen.Settings ?: return
+        if (s.view?.signedIn != true || s.busy || deleteEverything == null) return
+        _screen.value = s.copy(deleteAsk = true, syncAsk = false, note = null, error = null)
+    }
+
+    /** "Keep it": nothing is deleted. */
+    fun deleteCancel() {
+        val s = _screen.value as? Screen.Settings ?: return
+        _screen.value = s.copy(deleteAsk = false)
+    }
+
+    /**
+     * Confirmed under [Everyday.DELETE_ASK], and only there: the server first, then this phone's everyday data and
+     * outbox; Settings, read again, says it is done ([Everyday.DELETED]) or that nothing was deleted.
+     */
+    fun deleteConfirm() {
+        val s = _screen.value as? Screen.Settings ?: return
+        val del = deleteEverything ?: return
+        if (!s.deleteAsk || s.busy) return
+        _screen.value = s.copy(busy = true)
+        io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
+            del()
+            tabs?.goSettings(note = Everyday.DELETED)
+        }
     }
 
     /** "Not now" under the privacy copy: sync stays as it was. */

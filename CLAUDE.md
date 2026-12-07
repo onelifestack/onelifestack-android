@@ -9,6 +9,10 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+feat/issue-24 (from develop): wellbeing sync edges. Delete everything in Settings; 401 `device_unlinked` (API or
+refresh, holder too) erases, sync off, notice; bare 404 checks the device list; the retention outbox is pruned;
+Robolectric in :wellbeing. JVM tests and lint pass. Gate, emulator and the 360 dp/font 2.0/TalkBack checks were not
+run. See STATUS.md.
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
 end + first save set it; zone line on Reminders). JVM-tested; gate, `loop similar` and the Asia/Kolkata emulator pass
 not run (refused). The main app's `startersChosen` has the same bug: needs an issue. See STATUS.md.

@@ -1,5 +1,6 @@
 package com.onelifestack.wellbeing.sync
 
+import com.onelifestack.account.DeviceUnlinked
 import com.onelifestack.core.contract.Change
 import com.onelifestack.core.contract.Json
 import com.onelifestack.core.contract.JsonArray
@@ -23,13 +24,16 @@ import java.io.IOException
  * still moves the cursor instead of stopping every pull after it.
  */
 class HttpEverydayApi(private val http: Http, private val token: suspend () -> String?) : EverydayApi {
-    private suspend fun send(method: String, path: String, body: JSONObject? = null): Http.Reply {
+    private suspend fun send(method: String, path: String, body: JSONObject? = null): Http.Reply = try {
         val t = try {
             token()
         } catch (e: IOException) { // the holder couldn't refresh (offline, cooling down)
             throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
         } ?: throw ApiError(401, SIGNED_OUT, "You're signed out. Sign in again.")
-        return http.send(method, path, body, bearer = t)
+        http.send(method, path, body, bearer = t)
+    } catch (e: DeviceUnlinked) {
+        // the refresh (here or in the main app) said this device was unlinked elsewhere: as if the API had said it
+        throw ApiError(401, ApiError.DEVICE_UNLINKED, "This phone was unlinked from your account.")
     }
 
     override suspend fun devices(): List<DeviceView> {

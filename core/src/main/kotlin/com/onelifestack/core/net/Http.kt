@@ -32,6 +32,12 @@ class ApiError(
     companion object {
         const val NETWORK = "network"
 
+        /**
+         * 401 `device_unlinked` (docs/API.md "Errors"): this device was unlinked from the account on another device or
+         * browser. The only 401 that means "erase this device's local data"; every other 401 means "sign in again".
+         */
+        const val DEVICE_UNLINKED = "device_unlinked"
+
         fun codeFor(status: Int): String = when (status) {
             401 -> "unauthorized"
             403 -> "forbidden"
@@ -113,7 +119,7 @@ class Http(baseUrl: String, client: OkHttpClient, val clock: ServerClock, privat
         return try {
             sendOnce(method, path, body, first, headers, maxBody, tooLarge)
         } catch (e: ApiError) {
-            if (e.status != 401) throw e
+            if (e.status != 401 || e.code == ApiError.DEVICE_UNLINKED) throw e // unlinked: no refresh can help
             // the access token ran out or was rotated by another caller: one retry with the renewed token
             val renewed = try {
                 h.renew(first)

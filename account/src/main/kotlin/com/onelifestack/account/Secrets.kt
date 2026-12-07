@@ -35,6 +35,13 @@ interface Secrets {
         /** When [ACCESS] runs out, ms since the epoch (this phone's clock), as decimal text. */
         const val ACCESS_UNTIL = "access_until"
 
+        /**
+         * Set when the sign-in ended because this device was unlinked on another device or browser
+         * ([TokenRefused.DEVICE_UNLINKED]); kept while signed out (the apps may hear of it after a restart), removed
+         * by any new sign-in or sign-out ([TokenHolder.unlinked]).
+         */
+        const val UNLINKED = "device_unlinked"
+
         /** A browser sign-in under way ([com.onelifestack.account.SignIn]): its state and verifier, as JSON. */
         const val PENDING_SIGN_IN = "pending_sign_in"
         const val BOX_SEED = "device_box_seed"

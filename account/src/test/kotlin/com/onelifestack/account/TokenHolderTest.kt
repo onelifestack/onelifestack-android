@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -97,6 +98,50 @@ class TokenHolderTest {
         assertNull(secrets.getString(Secrets.ACCESS))
         assertNull(secrets.getString(Secrets.REFRESH))
         assertEquals(AccountState.SignedOut, holder.state.value)
+    }
+
+    /**
+     * The accounts host refused the refresh because this phone was unlinked from another device: signed out like any
+     * refusal, and the reason kept (across a restart) so the apps erase their data; a new sign-in clears it.
+     */
+    @Test fun aRefreshRefusedAsUnlinkedSignsOutAndKeepsTheReason() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = { throw TokenRefused(TokenRefused.DEVICE_UNLINKED) }
+        assertNull(holder.accessToken())
+        assertEquals(AccountState.SignedOut, holder.state.value)
+        assertNull(secrets.getString(Secrets.REFRESH))
+        assertTrue(holder.unlinked())
+        try {
+            holder.checkedAccessToken()
+            fail("unlinked was said as signed out")
+        } catch (e: DeviceUnlinked) {
+            // the apps erase on it
+        }
+        try {
+            holder.checkedRenew(a0)
+            fail("unlinked was said as signed out")
+        } catch (e: DeviceUnlinked) {
+        }
+        val restarted = TokenHolder(secrets, { endpoint }, now = { now })
+        assertTrue("kept across a restart", restarted.unlinked())
+
+        restarted.store(Tokens(FakeTokenEndpoint.jwt("user-1", n = 7), "r9", 900))
+        assertFalse("a new sign-in clears it", restarted.unlinked())
+        assertEquals(secrets.getString(Secrets.ACCESS), restarted.checkedAccessToken())
+    }
+
+    @Test fun aPlainRefusalOrSignOutIsNotUnlinked() = runTest {
+        signedIn(until = now - 1)
+        endpoint.refreshAnswer = { throw TokenRefused("invalid_grant") }
+        assertNull(holder.checkedAccessToken())
+        assertFalse(holder.unlinked())
+
+        // unlinked once, then signed in again some other way and signed out: an ordinary sign-out
+        secrets.putAll(mapOf(Secrets.UNLINKED to "1".encodeToByteArray()))
+        signedIn()
+        holder.signOut()
+        assertFalse(holder.unlinked())
+        assertNull(holder.checkedAccessToken())
     }
 
     @Test fun aNetworkFailureIsNotSignedOut() = runTest {
