@@ -59,16 +59,31 @@ class HandoverProviderTest {
         ShadowBinder.reset()
     }
 
-    private fun stranger(): Int {
-        val uid = Process.myUid() + 7
-        pm.setPackagesForUid(uid, "com.stranger")
+    private val ourKey = Signature("cafef00d")
+
+    /** Another package on its own uid, signed with [key]; this app is signed with [ourKey]. */
+    private fun other(pkg: String, key: Signature, uidOffset: Int): Int {
+        @Suppress("DEPRECATION")
+        pm.getInternalMutablePackageInfo(app.packageName).signatures = arrayOf(ourKey)
+        val uid = Process.myUid() + uidOffset
+        pm.setPackagesForUid(uid, pkg)
         pm.installPackage(PackageInfo().apply {
-            packageName = "com.stranger"
-            applicationInfo = ApplicationInfo().apply { packageName = "com.stranger"; this.uid = uid }
+            packageName = pkg
+            applicationInfo = ApplicationInfo().apply { packageName = pkg; this.uid = uid }
             @Suppress("DEPRECATION")
-            signatures = arrayOf(Signature("0badc0de"))
+            signatures = arrayOf(key)
         })
         return uid
+    }
+
+    private fun stranger(): Int = other("com.stranger", Signature("0badc0de"), 7)
+
+    @Test fun anotherAppSignedWithTheSameKeyIsAnswered() {
+        ShadowBinder.setCallingUid(other(Handover.WELLBEING_PACKAGE, ourKey, 11))
+        val s = Handover.parseState(call(Handover.STATE)!!.getString(Handover.JSON)!!)
+        assertEquals(setOf("starter-water"), s.reminderIds)
+        assertTrue(call(Handover.IMPORTED)!!.getBoolean(Handover.OK))
+        assertEquals(1, source.imported)
     }
 
     private fun call(method: String, arg: String? = null, extras: Bundle? = null): Bundle? = provider.call(method, arg, extras)
