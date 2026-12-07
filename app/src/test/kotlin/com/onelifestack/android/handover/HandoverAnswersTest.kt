@@ -18,13 +18,29 @@ class HandoverAnswersTest {
     private var handed = false
     private var marks = 0
 
+    private var sync = true
+    private val told = ArrayList<Boolean>()
+
     private fun answers(self: String? = me) = HandoverAnswers(
         handedOver = { handed },
         self = { self },
         onboarded = { true },
         store = { opened++; db as LocalStore },
         mark = { marks++; handed = true },
+        syncOn = { sync },
+        wellbeingSync = { told += it },
     )
+
+    /** Review #2: the wellbeing app learns this app syncs this phone's screen time; this app learns whether it does. */
+    @Test fun itSaysWhetherItSyncsAndKeepsWhatTheWellbeingAppSaysOfItsOwn() {
+        val a = answers()
+        assertTrue(a.state(wellbeingSyncOn = false).syncOn)
+        sync = false
+        assertFalse(a.state().syncOn)
+        a.imported(wellbeingSyncOn = true)
+        assertTrue("handed over, still said", answers().also { sync = true }.state().syncOn)
+        assertEquals("only what it said: nothing for an ask without it", listOf(false, true), told)
+    }
 
     @Test fun beforeTheHandoverItHasDataAndShowsItsReminders() {
         val s = answers().state()

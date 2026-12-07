@@ -33,6 +33,12 @@ object Handover {
 
     const val JSON = "json"
     const val AFTER = "after"
+
+    /**
+     * Extra on [STATE] and [IMPORTED]: the wellbeing app's own sync is on (Boolean). The main app keeps the last one, so
+     * its "moved" block can say plainly when this phone's screen time no longer reaches the account (review #2).
+     */
+    const val WELLBEING_SYNC = "wellbeingSync"
     const val OK = "ok"
     const val PAGE_ROWS = 1000
 
@@ -47,9 +53,17 @@ object Handover {
 
     /**
      * What the main app does now. [remindersOn]: it shows reminders on this phone (signed in, onboarded, not handed
-     * over); [reminderIds]: the ones it shows (switched on, not deleted). [hasData]: it has rows to hand over.
+     * over); [reminderIds]: the ones it shows (switched on, not deleted). [hasData]: it has rows to hand over (still
+     * true once handed over, so a wellbeing app that lost its own can import again). [syncOn]: it is signed in with
+     * sync on, so this phone's screen time reaches the account through it until the handover (review #2).
      */
-    data class State(val remindersOn: Boolean, val reminderIds: Set<String>, val hasData: Boolean, val handedOver: Boolean)
+    data class State(
+        val remindersOn: Boolean,
+        val reminderIds: Set<String>,
+        val hasData: Boolean,
+        val handedOver: Boolean,
+        val syncOn: Boolean = false,
+    )
 
     sealed interface Row {
         /** The page order: a page follows the last key read. */
@@ -108,14 +122,18 @@ object Handover {
         JsonObject.of(
             "v" to JsonNumber(VERSION), "remindersOn" to JsonBool(s.remindersOn),
             "reminderIds" to JsonArray(s.reminderIds.sorted().map(::JsonString)),
-            "hasData" to JsonBool(s.hasData), "handedOver" to JsonBool(s.handedOver),
+            "hasData" to JsonBool(s.hasData), "handedOver" to JsonBool(s.handedOver), "syncOn" to JsonBool(s.syncOn),
         ),
     )
 
+    /** A field added after version 1's first build ([State.syncOn]) reads as false when missing: never a failure. */
     fun parseState(text: String): State {
         val o = Json.parse(text) as JsonObject
         fun b(k: String) = (o[k] as JsonBool).value
-        return State(b("remindersOn"), (o["reminderIds"] as JsonArray).items.map { (it as JsonString).value }.toSet(), b("hasData"), b("handedOver"))
+        return State(
+            b("remindersOn"), (o["reminderIds"] as JsonArray).items.map { (it as JsonString).value }.toSet(), b("hasData"), b("handedOver"),
+            syncOn = (o["syncOn"] as? JsonBool)?.value ?: false,
+        )
     }
 
     private fun encode(r: Row): JsonObject = when (r) {

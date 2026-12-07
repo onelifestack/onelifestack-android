@@ -160,11 +160,16 @@ internal fun openUsageAccess(context: Context) {
 
 /** Home once My Digital Well Being took over: where screen time and reminders are now, and a way there. */
 @Composable
-private fun MovedToWellbeing(context: android.content.Context) {
+private fun MovedToWellbeing(context: android.content.Context, syncGap: Boolean) {
     Title("Screen time has moved to My Digital Well Being")
     Body("Your screen time and reminders are in My Digital Well Being now. OneLifeStack no longer counts time or shows reminders on this phone.")
+    if (syncGap) Body(SYNC_GAP)
     Primary("Open My Digital Well Being") { openWellbeing(context) }
 }
+
+/** Review #2: said plainly while My Digital Well Being's sync is off. */
+internal const val SYNC_GAP =
+    "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account. Turn sync on in My Digital Well Being to send it again."
 
 /** Opens My Digital Well Being; if it can't be opened, its store page (Get it). */
 internal fun openWellbeing(context: android.content.Context) {
@@ -187,7 +192,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val context = LocalContext.current
     s.note?.let { Error(it) }
     if (s.handedOver) {
-        MovedToWellbeing(context)
+        MovedToWellbeing(context, s.syncGap)
         Body("Signed in as ${s.email}.")
         return@Page
     }

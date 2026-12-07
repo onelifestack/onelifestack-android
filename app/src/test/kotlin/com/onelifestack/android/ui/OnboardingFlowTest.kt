@@ -61,6 +61,9 @@ class OnboardingFlowTest {
         val handedFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
         override fun handedOverChanges() = handedFlow
 
+        var gap = false
+        override fun syncGap() = gap
+
         var syncs = 0
         var onSync: () -> SyncRunner.Outcome = { SyncRunner.Outcome.Done(RoundResult()) }
         override suspend fun sync(): SyncRunner.Outcome {
@@ -189,6 +192,26 @@ class OnboardingFlowTest {
         assertTrue((c.screen.value as Screen.Home).handedOver)
         c.goTab(Tab.REMINDERS)
         assertTrue((c.screen.value as Screen.Home).handedOver)
+    }
+
+    /**
+     * Review #2: handed over while this app synced, with My Digital Well Being's sync declined: the "moved" block says
+     * this phone's screen time no longer reaches the account; once sync is on there, it no longer says so.
+     */
+    @Test fun theMovedBlockSaysPlainlyWhenScreenTimeNoLongerReachesTheAccount() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.handed = true
+        st.gap = true
+        c.onStart()
+        runCurrent()
+        val home = c.screen.value as Screen.Home
+        assertTrue(home.handedOver && home.syncGap)
+        st.gap = false // turned on in My Digital Well Being
+        c.onStart()
+        runCurrent()
+        assertTrue(!(c.screen.value as Screen.Home).syncGap)
     }
 
     /** The tabs' reads and writes, in memory: enough for Reminders and its editor. */

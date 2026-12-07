@@ -26,6 +26,17 @@ class HandedOver(private val prefs: SharedPreferences, private val wellbeingInst
     /** Handed over now: marked, and the wellbeing app is still installed. Reads a file: off the main thread. */
     fun active(): Boolean = marked() && wellbeingInstalled()
 
+    /**
+     * The wellbeing app said its own sync is off (the last it said, with its import or a reminder check). With this
+     * app's sync on and the handover done, this phone's screen time no longer reaches the account (review #2).
+     */
+    fun wellbeingSyncOff(): Boolean = !prefs.getBoolean(WELLBEING_SYNC, true)
+
+    /** Kept only when it changed (asked on every wellbeing reminder check). */
+    fun wellbeingSync(on: Boolean) {
+        if (prefs.getBoolean(WELLBEING_SYNC, true) != on || !prefs.contains(WELLBEING_SYNC)) prefs.edit().putBoolean(WELLBEING_SYNC, on).apply()
+    }
+
     /** Written before the provider answers, so the wellbeing app only goes ahead once it is on disk. */
     fun mark() {
         prefs.edit().putBoolean(KEY, true).commit()
@@ -46,6 +57,7 @@ class HandedOver(private val prefs: SharedPreferences, private val wellbeingInst
     companion object {
         const val FILE = "handover"
         const val KEY = "handed_over"
+        const val WELLBEING_SYNC = "wellbeing_sync"
 
         fun of(context: Context): HandedOver {
             val app = context.applicationContext

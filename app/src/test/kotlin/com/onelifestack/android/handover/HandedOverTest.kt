@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import com.onelifestack.core.handover.Handover
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +40,30 @@ class HandedOverTest {
         // a new instance reads the file again, as after a process restart
         assertTrue(HandedOver.of(app).active())
         assertTrue(app.getSharedPreferences(HandedOver.FILE, Context.MODE_PRIVATE).getBoolean(HandedOver.KEY, false))
+    }
+
+    /** Review #2: what the wellbeing app last said of its sync; nothing said yet counts as on (no false alarm). */
+    @Test fun theWellbeingAppsSyncIsKept() {
+        val h = HandedOver.of(app)
+        assertFalse(h.wellbeingSyncOff())
+        h.wellbeingSync(false)
+        assertTrue(HandedOver.of(app).wellbeingSyncOff())
+        h.wellbeingSync(true)
+        assertFalse(HandedOver.of(app).wellbeingSyncOff())
+    }
+
+    /** Review #4: the mark is watched; it lands while a screen is up. */
+    @Test fun theMarkIsWatched() = kotlinx.coroutines.runBlocking {
+        installWellbeing()
+        val h = HandedOver.of(app)
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val job = launch(kotlinx.coroutines.Dispatchers.IO) { h.changes().collect { seen += it } }
+        withTimeout(5_000) { while (seen.isEmpty()) kotlinx.coroutines.delay(10) }
+        h.mark()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper() // the listener runs on the main thread
+        withTimeout(5_000) { while (seen.size < 2) kotlinx.coroutines.delay(10) }
+        job.cancel()
+        assertTrue(seen.toList() == listOf(false, true))
     }
 
     @Test fun wellbeingUninstalledBringsScreenTimeAndRemindersBack() {

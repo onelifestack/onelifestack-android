@@ -21,9 +21,10 @@ import com.onelifestack.core.handover.Handover
 class HandoverProvider : ContentProvider() {
     /** What the provider answers from (the app's: [ScreenTimeService.handover]). */
     interface Source {
-        fun state(): Handover.State
+        /** [wellbeingSyncOn]: the caller's own sync, when it said ([Handover.WELLBEING_SYNC]). */
+        fun state(wellbeingSyncOn: Boolean? = null): Handover.State
         fun page(kind: Handover.Kind, after: String?): String
-        fun imported()
+        fun imported(wellbeingSyncOn: Boolean? = null)
     }
 
     // nothing is read at start: the database opens on the first call, off the main thread
@@ -52,14 +53,15 @@ class HandoverProvider : ContentProvider() {
     }
 
     private fun answer(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val wellbeingSync = extras?.takeIf { it.containsKey(Handover.WELLBEING_SYNC) }?.getBoolean(Handover.WELLBEING_SYNC)
         return when (method) {
-            Handover.STATE -> Bundle().apply { putString(Handover.JSON, Handover.stateJson(source().state())) }
+            Handover.STATE -> Bundle().apply { putString(Handover.JSON, Handover.stateJson(source().state(wellbeingSync))) }
             Handover.PAGE -> {
                 val kind = Handover.Kind.of(arg) ?: return null
                 Bundle().apply { putString(Handover.JSON, source().page(kind, extras?.getString(Handover.AFTER))) }
             }
             Handover.IMPORTED -> {
-                source().imported()
+                source().imported(wellbeingSync)
                 Bundle().apply { putBoolean(Handover.OK, true) }
             }
             else -> null

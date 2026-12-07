@@ -52,5 +52,13 @@ class HandoverTest {
         val s = Handover.State(remindersOn = true, reminderIds = setOf("starter-water", "r1"), hasData = true, handedOver = false)
         assertEquals(s, Handover.parseState(Handover.stateJson(s)))
         assertEquals(Handover.VERSION, (com.onelifestack.core.contract.Json.parse(Handover.stateJson(s)) as com.onelifestack.core.contract.JsonObject)["v"].let { (it as JsonNumber).value })
+        val synced = s.copy(syncOn = true)
+        assertEquals(synced, Handover.parseState(Handover.stateJson(synced)))
+    }
+
+    /** A main app from before [Handover.State.syncOn] still answers: the field reads false, nothing fails (review #2). */
+    @Test fun aStateWithoutSyncOnStillReads() {
+        val old = """{"v":1,"remindersOn":true,"reminderIds":["r1"],"hasData":true,"handedOver":false}"""
+        assertEquals(Handover.State(true, setOf("r1"), true, false, syncOn = false), Handover.parseState(old))
     }
 }

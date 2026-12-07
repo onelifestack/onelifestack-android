@@ -6,7 +6,9 @@ import com.onelifestack.core.handover.Handover
 /**
  * What [HandoverProvider] answers My Digital Well Being from (p2b Task 4), over this app's pieces. Pure: the JVM tests
  * drive it with a memory store. [self]: this phone's device id while an account is here (null: nothing to hand over,
- * no database opened). [mark]: the wellbeing app imported; this app stops counting and reminding.
+ * no database opened). [mark]: the wellbeing app imported; this app stops counting and reminding. [syncOn]: this app's
+ * sync is on (it is signed in when [self] isn't null). [wellbeingSync]: keeps what the wellbeing app says of its own
+ * sync, so the "moved" block can say when this phone's screen time no longer reaches the account (review #2).
  */
 class HandoverAnswers(
     private val handedOver: () -> Boolean,
@@ -14,15 +16,19 @@ class HandoverAnswers(
     private val onboarded: () -> Boolean,
     private val store: () -> LocalStore,
     private val mark: () -> Unit,
+    private val syncOn: () -> Boolean = { false },
+    private val wellbeingSync: (Boolean) -> Unit = {},
 ) : HandoverProvider.Source {
-    override fun state(): Handover.State {
+    override fun state(wellbeingSyncOn: Boolean?): Handover.State {
+        wellbeingSyncOn?.let(wellbeingSync)
         val handed = handedOver()
         val me = self()
         if (me == null) return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = false, handedOver = handed)
+        val sync = syncOn()
         // handed over: asked on every wellbeing check, so answered without opening the database. The rows handed over
         // are still here (the handover needed some, and this app deletes none of them), so a wellbeing app that lost
         // its own (data cleared, reinstalled) sees there is something to import again (review #5)
-        if (handed) return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = true, handedOver = true)
+        if (handed) return Handover.State(remindersOn = false, reminderIds = emptySet(), hasData = true, handedOver = true, syncOn = sync)
         val db = store()
         // the rule remindersNow and ReminderRunner.tick keep: shown here once onboarded, until handed over
         val on = onboarded()
@@ -31,6 +37,7 @@ class HandoverAnswers(
             reminderIds = if (on) HandoverExport.shownReminderIds(db) else emptySet(),
             hasData = HandoverExport.hasData(db, me),
             handedOver = false,
+            syncOn = sync,
         )
     }
 
@@ -39,5 +46,8 @@ class HandoverAnswers(
         return HandoverExport.page(store(), me, kind, after)
     }
 
-    override fun imported() = mark()
+    override fun imported(wellbeingSyncOn: Boolean?) {
+        wellbeingSyncOn?.let(wellbeingSync)
+        mark()
+    }
 }

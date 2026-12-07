@@ -33,16 +33,19 @@ class HandoverProviderTest {
     private class FakeSource : HandoverProvider.Source {
         var reads = 0
         var imported = 0
-        override fun state(): Handover.State {
+        val wellbeingSync = ArrayList<Boolean?>()
+        override fun state(wellbeingSyncOn: Boolean?): Handover.State {
             reads++
+            wellbeingSync += wellbeingSyncOn
             return Handover.State(remindersOn = true, reminderIds = setOf("starter-water"), hasData = true, handedOver = imported > 0)
         }
         override fun page(kind: Handover.Kind, after: String?): String {
             reads++
             return Handover.pageJson(listOf(Handover.Hour("com.a", 1_764_583_200_000, 60)), null)
         }
-        override fun imported() {
+        override fun imported(wellbeingSyncOn: Boolean?) {
             imported++
+            wellbeingSync += wellbeingSyncOn
         }
     }
 
@@ -129,14 +132,23 @@ class HandoverProviderTest {
 
     @Test fun aFailureReadingTheStoreAnswersNothingInsteadOfCrossingTheBinder() {
         HandoverProvider.sourceForTest = object : HandoverProvider.Source {
-            override fun state(): Handover.State = throw IllegalStateException("database locked")
+            override fun state(wellbeingSyncOn: Boolean?): Handover.State = throw IllegalStateException("database locked")
             override fun page(kind: Handover.Kind, after: String?): String = throw RuntimeException("keystore")
-            override fun imported() = throw IllegalStateException("disk full")
+            override fun imported(wellbeingSyncOn: Boolean?) = throw IllegalStateException("disk full")
         }
         ShadowBinder.setCallingUid(Process.myUid())
         assertNull(call(Handover.STATE))
         assertNull(call(Handover.PAGE, Handover.Kind.HOURS.wire))
         assertNull("not told: the wellbeing app tries again", call(Handover.IMPORTED))
+    }
+
+    /** Review #2: the wellbeing app's own sync rides along with its asks; an older one that doesn't say gives null. */
+    @Test fun theWellbeingAppsSyncReachesTheSource() {
+        ShadowBinder.setCallingUid(Process.myUid())
+        call(Handover.STATE, extras = Bundle().apply { putBoolean(Handover.WELLBEING_SYNC, false) })
+        call(Handover.STATE)
+        call(Handover.IMPORTED, extras = Bundle().apply { putBoolean(Handover.WELLBEING_SYNC, true) })
+        assertEquals(listOf(false, null, true), source.wellbeingSync)
     }
 
     @Test fun anUnknownMethodOrKindAnswersNothing() {

@@ -108,6 +108,12 @@ class AppController(
          * now, then each change. Collected off the main thread.
          */
         fun handedOverChanges(): kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
+
+        /**
+         * Handed over while this app's sync was on, and My Digital Well Being's sync is off: this phone's screen time no
+         * longer reaches the account until it is turned on there (review #2). Reads a file: off the main thread.
+         */
+        fun syncGap(): Boolean = false
     }
 
     private val _screen = MutableStateFlow<Screen>(Screen.Loading)
@@ -129,11 +135,14 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return onboard(s)
-        if (handedOver) return Screen.Home(email, homeNote, handedOver = true)
+        if (handedOver) return Screen.Home(email, homeNote, handedOver = true, syncGap = syncGap)
         return Screen.Home(email, homeNote, today, usageOff, readFailed, notCountedYet, summary)
     }
 
     private val _handedOver = MutableStateFlow(false)
+
+    /** [ScreenTime.syncGap], read with each Home read once handed over. */
+    @Volatile private var syncGap = false
 
     /**
      * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), watched as it
@@ -269,6 +278,7 @@ class AppController(
         }) {
             handOver(runCatching { st.handedOver() }.onFailure { log("handover not read", it) }.getOrDefault(handedOver))
             if (handedOver) {
+                syncGap = runCatching { st.syncGap() }.onFailure { log("sync gap not read", it) }.getOrDefault(syncGap)
                 (_screen.value as? Screen.Home)?.let { _screen.value = home() }
                 syncNow() // the account's other data still syncs
                 return@io

@@ -112,6 +112,9 @@ class ScreenTimeService private constructor(
 
     override fun handedOverChanges() = handedOverMark.changes()
 
+    /** Handed over with this app's sync on, and the wellbeing app's off: this phone's screen time stops reaching the account. */
+    override fun syncGap(): Boolean = handedOverMark.wellbeingSyncOff() && secrets.get(Secrets.ROOT) != null && syncOn()
+
     /** This phone's device id while an account is here; null otherwise (nothing to hand over, no database opened). */
     private fun ownDevice(): String? = if (secrets.get(Secrets.ROOT) == null) null else secrets.getString(Secrets.DEVICE_ID)
 
@@ -121,6 +124,8 @@ class ScreenTimeService private constructor(
         self = ::ownDevice,
         onboarded = { Onboarding.finished(secrets) },
         store = ::store,
+        syncOn = { syncOn() },
+        wellbeingSync = handedOverMark::wellbeingSync,
         mark = {
             handedOverMark.mark()
             // no alarm left armed and no reminder of this app left up; the next tick finds it handed over anyway
