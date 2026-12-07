@@ -33,6 +33,7 @@ import com.onelifestack.android.reminders.ReminderNotifier
 import com.onelifestack.android.reminders.ReminderRunner
 import com.onelifestack.android.reminders.phoneInUse
 import com.onelifestack.android.sync.SyncRunner
+import com.onelifestack.android.reminders.zoneThenTick
 import com.onelifestack.android.ui.AppController
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -189,7 +190,13 @@ class ScreenTimeService private constructor(
                 Log.w(TAG, "usage read failed", e)
             }
         }
-        return reminders.tick()
+        // the job, not only an app open: an install from before #20, or one whose device id came after onboarding,
+        // gets this phone's zone, so this check already arms in it (a guess, new accounts only; nothing once stored)
+        return zoneThenTick(
+            ::store, { secrets.getString(Secrets.DEVICE_ID) }, reminders, secrets, Build.VERSION.SDK_INT,
+            zone = { ZoneId.systemDefault().id },
+            log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        )
     }
 
     override suspend fun checkReminders() {

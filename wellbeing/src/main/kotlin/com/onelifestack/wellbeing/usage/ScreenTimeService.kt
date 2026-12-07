@@ -33,6 +33,7 @@ import com.onelifestack.wellbeing.reminders.ReminderAlarm
 import com.onelifestack.wellbeing.reminders.ReminderNotifier
 import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.reminders.phoneInUse
+import com.onelifestack.wellbeing.reminders.zoneThenTick
 import com.onelifestack.wellbeing.sync.Everyday
 import com.onelifestack.wellbeing.sync.EverydayApi
 import com.onelifestack.wellbeing.sync.EverydayRunner
@@ -276,7 +277,13 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
                 Log.w(TAG, "usage read failed", e)
             }
         }
-        return reminders.tick()
+        // the job, not only an app open: an install from before #20 gets this phone's zone, so this check already arms
+        // in it (a guess; nothing once a zone is stored, nor with sync on: zoneFromAccount)
+        return zoneThenTick(::store, ::deviceId, reminders, { ZoneId.systemDefault().id }, ::log)
+    }
+
+    private fun log(msg: String, e: Throwable?) {
+        if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e)
     }
 
     override suspend fun checkReminders() {

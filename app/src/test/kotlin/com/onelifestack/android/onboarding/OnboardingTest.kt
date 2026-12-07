@@ -74,6 +74,75 @@ class OnboardingTest {
         assertNull(skipped.zone)
     }
 
+    /** Issue #20: skipped starters (and any sync answer) still end onboarding on this phone's zone, as a guess. */
+    @Test fun onboardingEndsOnThisPhonesZoneEvenWithTheStartersSkipped() {
+        val skipped = MemoryReminders()
+        val o = Onboarding(MemorySecrets(), 34, skipped, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.named("Phone")
+        o.usageDone()
+        o.notificationsDone()
+        o.startersChosen(null)
+        assertNull(skipped.zone) // on the sync step: not over yet
+        assertEquals(Step.DONE, o.syncSkipped())
+        assertEquals("Asia/Kolkata", skipped.zone)
+        assertTrue(skipped.rows.isEmpty())
+    }
+
+    /**
+     * Issue #20 review 4: a joined phone never guesses the zone, at the end of onboarding or later. Guesses all carry
+     * the made-up stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins: a joiner's
+     * guess could replace the zone the account's own phone guessed, on every device. It gets the account's by sync.
+     */
+    @Test fun aJoinedPhoneNeverGuessesTheZone() {
+        val r = MemoryReminders()
+        val o = Onboarding(MemorySecrets(), 34, r, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.PAIRED)
+        o.named("Tablet")
+        o.usageDone()
+        assertEquals(Step.DONE, o.notificationsDone())
+        o.zoneIfDone() // every start and reminder check
+        assertNull(r.zone)
+    }
+
+    /** Issue #20 review 3: the zone guess failing never keeps onboarding from ending (start and the job retry it). */
+    @Test fun aFailedZoneGuessStillEndsOnboarding() {
+        val s = MemorySecrets()
+        val broken = object : ReminderStore by MemoryReminders() {
+            override fun zoneIfUnset(zone: String) = throw IllegalStateException("database closed")
+        }
+        val o = Onboarding(s, 34, broken, zone = { "Asia/Kolkata" })
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.named("Phone")
+        o.usageDone()
+        o.notificationsDone()
+        o.startersChosen(null)
+        assertEquals(Step.DONE, o.syncSkipped())
+        assertEquals(Step.DONE, o.step())
+        assertTrue(Onboarding.finished(s))
+        // starters saved: the guess right after them fails too, and the step still moves on
+        val o2 = Onboarding(MemorySecrets(), 34, broken, zone = { "Asia/Kolkata" })
+        o2.begin(Onboarding.Path.ACCOUNT)
+        o2.named("Phone")
+        o2.usageDone()
+        o2.notificationsDone()
+        assertEquals(Step.SYNC, o2.startersChosen(setOf("starter-water")))
+    }
+
+    /** Issue #20: a phone that ended onboarding before the fix gets the zone at start; never before onboarding ends. */
+    @Test fun zoneIfDoneWritesOnlyOnceOnboardingIsOver() {
+        val r = MemoryReminders()
+        val s = MemorySecrets()
+        val o = Onboarding(s, 34, r, zone = { "Asia/Kolkata" })
+        o.zoneIfDone() // never onboarded here
+        o.begin(Onboarding.Path.ACCOUNT)
+        o.zoneIfDone()
+        assertNull(r.zone)
+        s.putAll(mapOf(Onboarding.STEP to Step.DONE.name.encodeToByteArray()))
+        o.zoneIfDone()
+        assertEquals("Asia/Kolkata", r.zone)
+    }
+
     @Test fun aNameMustBe1To80Characters() {
         val o = Onboarding(secrets, 34, reminders)
         o.begin(Onboarding.Path.ACCOUNT)
