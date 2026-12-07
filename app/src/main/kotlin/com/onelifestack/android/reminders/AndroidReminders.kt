@@ -79,6 +79,12 @@ object ReminderNotifier {
     fun dismiss(context: Context, reminderId: String, slot: String) =
         NotificationManagerCompat.from(context).cancel(TAG, id(reminderId, slot))
 
+    /** Every reminder of this app still up (the handover to My Digital Well Being). */
+    fun dismissAll(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.activeNotifications.filter { it.tag == TAG }.forEach { nm.cancel(TAG, it.id) }
+    }
+
     private fun action(context: Context, d: Due, action: String): PendingIntent {
         val i = Intent(context, ReminderActionReceiver::class.java)
             .setAction("com.onelifestack.app.REMINDER_$action")

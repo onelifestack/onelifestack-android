@@ -75,6 +75,8 @@ android {
             resources.srcDir("../core/src/test/resources")
         }
     }
+    // Robolectric (owner's yes, 2026-12-06) runs the handover provider's and the handed-over mark's tests
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint { warningsAsErrors = false; abortOnError = true; disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable") }
 }
 
@@ -125,6 +127,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
     // The JVM org.json: android.jar's copy is a stub in unit tests.
     testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)

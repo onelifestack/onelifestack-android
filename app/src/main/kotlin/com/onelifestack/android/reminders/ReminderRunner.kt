@@ -50,6 +50,11 @@ class ReminderRunner(
     /** A local change to send: plan a sync round. */
     private val changed: () -> Unit = {},
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /**
+     * My Digital Well Being took the reminders over (p2b Task 4): nothing is shown or recorded here and no check is
+     * armed, so a slot never shows twice on one phone.
+     */
+    private val handedOver: () -> Boolean = { false },
 ) {
     private val mutex = Mutex()
 
@@ -62,6 +67,10 @@ class ReminderRunner(
      * and as short.
      */
     suspend fun tick(): List<Due> {
+        if (handedOver()) {
+            arm(null)
+            return emptyList()
+        }
         val me = self() ?: return emptyList()
         val sync = syncOn()
         val peers = if (sync) peers(me) else emptyList()

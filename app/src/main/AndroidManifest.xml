@@ -28,6 +28,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- My Digital Well Being: is it installed (screen time and reminders handed over to it), and its launcher. -->
+        <package android:name="com.onelifestack.wellbeing" />
     </queries>
     <application
         android:allowBackup="false"
@@ -75,6 +77,14 @@
                 <action android:name="com.onelifestack.account.IAccount" />
             </intent-filter>
         </service>
+        <!-- The handover to My Digital Well Being (p2b Task 4): this phone's screen-time history and the reminders,
+             read-only, through call() only. Guarded by the shared signature permission; call() isn't covered by a
+             provider's permissions, so the provider checks each caller's signing key itself. -->
+        <provider
+            android:name=".handover.HandoverProvider"
+            android:authorities="com.onelifestack.app.handover"
+            android:exported="true"
+            android:permission="com.onelifestack.permission.ACCOUNT" />
         <!-- Reminders (plan 4 phase 5): the next check (an inexact alarm, no exact-alarm permission) and the Done,
              Snooze and Skip buttons of a reminder notification. Only this app's own PendingIntents reach them. -->
         <receiver android:name=".reminders.ReminderAlarmReceiver" android:exported="false" />

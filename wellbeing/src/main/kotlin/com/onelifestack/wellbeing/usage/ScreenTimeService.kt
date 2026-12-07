@@ -27,6 +27,15 @@ import com.onelifestack.wellbeing.data.HistoryReset
 import com.onelifestack.wellbeing.data.LocalDb
 import com.onelifestack.wellbeing.data.ResetOnLoss
 import com.onelifestack.wellbeing.data.RoomLocalStore
+import com.onelifestack.wellbeing.handover.AndroidMainApp
+import com.onelifestack.wellbeing.handover.HandoverOffer
+import com.onelifestack.wellbeing.handover.ImportFromMainApp
+import com.onelifestack.wellbeing.handover.MainApp
+import com.onelifestack.wellbeing.handover.MainAppAsk
+import com.onelifestack.wellbeing.handover.MainAppImport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
 import com.onelifestack.wellbeing.reminders.ReminderAlarm
@@ -192,7 +201,102 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         arm = { ReminderAlarm.arm(app, it) },
         changed = { syncSoon(app) }, // a reminder shown or answered: its event goes up soon
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        leftToMainApp = ::leftToMainApp,
     )
+
+    // ---- the handover from the main app (p2b Task 4) ----
+
+    /** The main app (com.onelifestack.app), through its handover provider. */
+    private val mainApp: MainApp = AndroidMainApp(app, syncOn = { runCatching { syncOn() }.getOrNull() })
+
+    /**
+     * The reminders the main app still shows here, asked once per check with a 3 s limit ([MainAppAsk]). No answer in
+     * time, or none at all, leaves it none: this app shows its own (a rare duplicate, never silence). A main app that
+     * forgot the handover (reinstalled, data cleared) is imported from and told again ([MainAppReminders.check]).
+     */
+    private val ask = MainAppAsk(
+        store = ::store,
+        lookup = mainApp::lookup,
+        asking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
+        log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+    )
+
+    private suspend fun leftToMainApp(): (String) -> Boolean = ask.leftToMainApp()
+
+    private val syncToMainApp = com.onelifestack.wellbeing.handover.MainAppSync(
+        store = ::store,
+        mainApp,
+        syncOn = ::syncOn,
+        log = { msg, e -> Log.w(TAG, msg, e) },
+    )
+    private val telling = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * This app's sync was just turned on or off (Settings or the handover card): a main app that was handed over hears
+     * it now ([com.onelifestack.wellbeing.handover.MainAppSync]), in the background, so the switch never waits on it.
+     */
+    fun syncChangedSoon() {
+        telling.launch { syncToMainApp.tell() }
+    }
+
+    /** This app can count screen time and show reminders: only then is the main app told to stop both. */
+    private fun readyToTakeOver(): Boolean = source.hasAccess() && ReminderNotifier.canShow(app)
+
+    /**
+     * Brings the main app's screen time and reminders over once ([ImportFromMainApp]), after onboarding; then the main
+     * app is told and stops its own. Run on the job ([readAndCheck]) and once in the background after the person's
+     * yes, never on Home's refresh (review #6); one at a time, with an overall deadline. Done once, told once.
+     */
+    val imports = MainAppImport(
+        importer = {
+            if (!Onboarding.finished(secrets)) null
+            else ImportFromMainApp(
+                ::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver,
+                agreed = { store().let { db -> db.tx { db.kv(ImportFromMainApp.AGREED) != null } } },
+            )
+        },
+        scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
+        done = { r ->
+            if (r is ImportFromMainApp.Result.Imported) {
+                Log.i(TAG, "imported ${r.rows} rows from the main app (told: ${r.told})")
+                checkSoon(app) // the imported reminders: re-armed here
+                syncSoon(app) // and sent, when sync is on
+            } else if (r == ImportFromMainApp.Result.TooSlow) {
+                Log.w(TAG, "the main app's pages took too long: importing again on the next job")
+            }
+        },
+        log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+    )
+
+    /**
+     * Home's handover card ([HandoverOffer]): asks the main app (at most 3 s) only until the person said yes; after
+     * that it reads this app's marks and its sync. Null: nothing to show. Not before onboarding.
+     */
+    override suspend fun handoverOffer(): HandoverOffer? {
+        if (!Onboarding.finished(secrets)) return null
+        val (marks, mainSynced) = withContext(Dispatchers.IO) {
+            val db = store()
+            db.tx {
+                ((db.kv(ImportFromMainApp.AGREED) != null) to (db.kv(ImportFromMainApp.DONE) != null)) to (db.kv(ImportFromMainApp.MAIN_SYNC) == "true")
+            }
+        }
+        val (agreed, done) = marks
+        val lookup = if (agreed || done) null else ask.lookupWithin()
+        val (sync, ready) = withContext(Dispatchers.IO) { syncOn() to readyToTakeOver() }
+        return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
+    }
+
+    /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */
+    override suspend fun agreeHandover(mainSyncOn: Boolean) {
+        withContext(Dispatchers.IO) {
+            val db = store()
+            db.tx {
+                db.setKv(ImportFromMainApp.AGREED, System.currentTimeMillis().toString())
+                if (mainSyncOn) db.setKv(ImportFromMainApp.MAIN_SYNC, "true")
+            }
+        }
+        imports.start()
+    }
 
     // ---- the account ----
 
@@ -297,13 +401,13 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /** This app's own Usage Access, asked of the system every time (a grant to the main app never counts here). */
     override fun hasAccess() = source.hasAccess()
 
-    /** Reads what's new, then today. */
+    /** Reads what's new, then today. Never waits on the main app: the import runs on the job ([imports]). */
     override suspend fun refresh(): Today {
         readNow()
         return reader().today()
     }
 
-    /** One read and one reminder check, for the job. */
+    /** One read and one reminder check, then the import from the main app while it isn't done, for the job. */
     suspend fun readAndCheck() {
         try {
             readNow()
@@ -315,6 +419,11 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         runCatching { remindersNow(read = false) }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             Log.w(TAG, "reminder check failed", it)
+        }
+        // after the check, so a slow main app never delays a reminder; the import re-arms the check itself
+        runCatching { imports.runNow() }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            Log.w(TAG, "import from the main app failed", it)
         }
     }
 

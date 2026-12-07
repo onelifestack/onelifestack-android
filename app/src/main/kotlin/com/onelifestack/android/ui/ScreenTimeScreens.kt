@@ -158,11 +158,44 @@ internal fun openUsageAccess(context: Context) {
     }
 }
 
+/** Home once My Digital Well Being took over: where screen time and reminders are now, and a way there. */
+@Composable
+private fun MovedToWellbeing(context: android.content.Context, syncGap: Boolean) {
+    Title("Screen time has moved to My Digital Well Being")
+    Body("Your screen time and reminders are in My Digital Well Being now. OneLifeStack no longer counts time or shows reminders on this phone.")
+    if (syncGap) Body(SYNC_GAP)
+    Primary("Open My Digital Well Being") { openWellbeing(context) }
+}
+
+/** Review #2: said plainly while My Digital Well Being's sync is off. */
+internal const val SYNC_GAP =
+    "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account. Turn sync on in My Digital Well Being to send it again."
+
+/** Opens My Digital Well Being; if it can't be opened, its store page (Get it). */
+internal fun openWellbeing(context: android.content.Context) {
+    val pkg = com.onelifestack.core.handover.Handover.WELLBEING_PACKAGE
+    val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+    try {
+        context.startActivity(launch ?: Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$pkg")))
+    } catch (e: ActivityNotFoundException) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+        } catch (e2: ActivityNotFoundException) {
+            // no store and no browser: nothing to open
+        }
+    }
+}
+
 /** Home: today's minutes on this phone (a plain list for now; the charts come in phase 5). */
 @Composable
 internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val context = LocalContext.current
     s.note?.let { Error(it) }
+    if (s.handedOver) {
+        MovedToWellbeing(context, s.syncGap)
+        Body("Signed in as ${s.email}.")
+        return@Page
+    }
     s.summary?.let { HomeSummaryView(model, it) }
     Title("Today on this phone")
     if (s.usageOff) {

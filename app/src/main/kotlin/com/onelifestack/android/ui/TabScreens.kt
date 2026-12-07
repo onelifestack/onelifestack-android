@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,8 +79,8 @@ import java.time.LocalDate
 
 /** The bottom bar of a signed-in phone. Text glyphs as icons: no icon library (no new dependency). */
 @Composable
-internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar {
-    for (t in Tab.entries) {
+internal fun TabBar(current: Tab, onPick: (Tab) -> Unit, handedOver: Boolean = false) = NavigationBar {
+    for (t in Tab.shown(handedOver)) {
         NavigationBarItem(
             selected = t == current,
             onClick = { onPick(t) },
@@ -703,6 +704,8 @@ internal fun WithTabBar(screen: Screen, model: AppController, content: @Composab
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 640.dp)) { content() }
         }
-        if (bar && tab != null) TabBar(tab, model::goTab)
+        // watched: the bar loses the two tabs the moment the handover lands (review #4)
+        val handed = model.handedOverState.collectAsState().value
+        if (bar && tab != null) TabBar(tab, model::goTab, handed)
     }
 }

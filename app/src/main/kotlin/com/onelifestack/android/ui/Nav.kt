@@ -66,6 +66,10 @@ sealed interface Screen {
         val notCountedYet: Boolean = false,
         /** Every device's day, the next reminder and today's done counts (null until read). */
         val summary: HomeSummary? = null,
+        /** My Digital Well Being took screen time and reminders over: Home points there and shows neither. */
+        val handedOver: Boolean = false,
+        /** Handed over, and My Digital Well Being's sync is off: this phone's screen time no longer reaches the account. */
+        val syncGap: Boolean = false,
     ) : Screen
 
     /** Screen time: a day or a week, every device stacked, missing devices hatched; [device] filters to one. */

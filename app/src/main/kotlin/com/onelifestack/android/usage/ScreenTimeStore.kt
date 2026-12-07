@@ -29,6 +29,37 @@ interface LocalStore : SyncDb {
 
     /** Reminder events at or after [from] (the reminder checks read two days, not every event ever). */
     fun eventsFrom(from: Long): List<com.onelifestack.core.sync.EventRec> = allEvents().filter { it.at >= from }
+
+    // ---- the handover's pages (p2b Task 4): keyset reads, each after the last key read, in key order, at most [limit].
+    // The phone's database answers them with an index range (WHERE key > last ORDER BY key LIMIT n); these defaults
+    // are the same rule over the whole table, for the memory store of the tests.
+
+    /** [device]'s usage hours after ([appId], [hourStart]), by app then hour (the primary key's order). */
+    fun hoursAfter(device: String, appId: String, hourStart: Long, limit: Int): List<com.onelifestack.core.sync.UsageHourRec> =
+        allHours().filter { it.deviceId == device && (it.appId > appId || (it.appId == appId && it.hourStart > hourStart)) }
+            .sortedWith(compareBy({ it.appId }, { it.hourStart })).take(limit)
+
+    /** [device]'s sessions after the id [after], by id. */
+    fun sessionsAfter(device: String, after: String, limit: Int): List<SessionRec> =
+        allSessions().filter { it.deviceId == device && it.id > after }.sortedBy { it.id }.take(limit)
+
+    /** [device]'s reminder events after the id [after], by id. */
+    fun eventsAfter(device: String, after: String, limit: Int): List<com.onelifestack.core.sync.EventRec> =
+        allEvents().filter { it.deviceId == device && it.id > after }.sortedBy { it.id }.take(limit)
+
+    /** App names after [after], by app id. */
+    fun appsAfter(after: String, limit: Int): List<com.onelifestack.core.sync.AppRec> =
+        allApps().filter { it.appId > after }.sortedBy { it.appId }.take(limit)
+
+    /** Pickups by day after the day [after]. */
+    fun pickupsAfter(after: String, limit: Int): List<Pair<String, Int>> =
+        pickupsFrom("").filterKeys { it > after }.toSortedMap().entries.take(limit).map { it.key to it.value }
+
+    /** Any usage hour of [device] (one row looked at, not the table). */
+    fun hasHourOf(device: String): Boolean = allHours().any { it.deviceId == device }
+
+    /** Any reminder stored. */
+    fun hasReminder(): Boolean = allFields(com.onelifestack.core.sync.FieldTable.REMINDER).isNotEmpty()
 }
 
 /**
