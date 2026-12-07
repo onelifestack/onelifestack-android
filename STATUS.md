@@ -1,6 +1,45 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Wellbeing handover from the main app, one notification per slot (feat/issue-23 from develop 3efa9aa6, 2026-12-07)
+p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were never run (see "Not run").
+- **Main app (`:app`)**: `HandoverProvider` (authority `com.onelifestack.app.handover`, `call()` only, no query or
+  writes) hands this phone's own usage hours, sessions, pickups and reminder events, the app names, and the reminders
+  and settings over to My Digital Well Being. It is exported under the signature permission
+  `com.onelifestack.permission.ACCOUNT`, and every call checks the caller's signing key, because Android doesn't apply
+  a provider's permissions to `call()`. When the wellbeing app says it imported, the `HandedOver` mark
+  (SharedPreferences `handover`) stops usage reads and reminders: no tick, the alarm is cancelled and the
+  notifications are cleared. Home then says "Screen time has moved to My Digital Well Being" and has an Open button.
+  The bar loses Screen time and Reminders, and sync still runs. Uninstalling the wellbeing app brings both back.
+- **Wellbeing (`:wellbeing`)**: `ImportFromMainApp` runs after onboarding, on each start and job, until it's done. It
+  writes everything under this phone's own id through `Own`, in one transaction, so nothing is counted or queued
+  twice. Then it tells the main app. If the tell fails, the next start retries it without importing again. With no
+  main app installed it does nothing.
+- **One notification per slot**: while the main app still shows reminders, `MainAppReminders` leaves those ids to it.
+  An old main app that can't be asked counts as showing them all.
+  **New this run** (failing test first): once told, the wellbeing app stopped asking. A main app that was reinstalled
+  or had its data cleared then posted the same slot as this app. Now each check asks. A told main app that says it
+  wasn't handed over has the marks dropped and is left its reminders. The next start imports again and tells it
+  again. That repeat import brings usage and events only (`FIRST` mark), so reminders and settings edited here stay.
+  After the handover, a main app that doesn't answer no longer silences this one.
+- **Tests (issue list)**: import idempotent (`ImportFromMainAppTest.theImportIsIdempotent`). No main app is a no-op
+  (`noMainAppNothingToImport`, `AndroidMainAppTest.noMainAppInstalledTheImportIsANoOp`, Robolectric). Another
+  signature is refused (`HandoverProviderTest.aCallFromAnAppWithAnotherSignatureIsRefused`, Robolectric). **New:** the
+  same key on another uid is answered (`anotherAppSignedWithTheSameKeyIsAnswered`). Both apps on, one slot, exactly one
+  notification: `OneNotificationPerSlotTest` (7 cases, two new). The main app's screens go away:
+  `OnboardingFlowTest.afterTheHandoverHomePointsToWellbeingAndTheTwoTabsAreGone`.
+- **Ran here** (`--rerun-tasks`): `:core:test :account:testDebugUnitTest :app:testDebugUnitTest
+  :wellbeing:testDebugUnitTest :app:lintDebug :wellbeing:lintDebug :app:assembleDebug :wellbeing:assembleDebug
+  :app:compileDebugAndroidTestKotlin :wellbeing:compileDebugAndroidTestKotlin` → BUILD SUCCESSFUL. Wellbeing ran 282
+  tests with 1 skipped (already there) and 0 failed.
+- **Not run**: `loop gate android` and adb/emulator (both need approval, refused to this worker). So nothing was
+  checked on the Windows emulator: one slot giving one notification with both apps installed, and the main app's
+  screens being gone after the import. Not checked against the plan text either: the web repo's p2b plan (Task 4)
+  couldn't be read here (`gh api` refused, no `docs/vendor/` copy). The issue, #13 and #15 were read.
+- **For the owner**: with a main app from before this change installed, the wellbeing app shows **no** reminders at
+  all, including ones only it has, until the main app is updated or removed. That's wider than "not the same clock
+  reminder". It's needed because an old main app can't say which ones it shows.
+
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
   Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it
