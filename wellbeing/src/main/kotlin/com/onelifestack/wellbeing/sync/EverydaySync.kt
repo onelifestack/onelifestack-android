@@ -95,6 +95,7 @@ class EverydaySync(
         var res = RoundResult()
         if (!db.tx { Everyday.syncChoice(db) }) return res.copy(paused = true)
         val mine = api.devices().find { it.id == deviceId } ?: return res.copy(unlinked = true)
+        Everyday.keepName(db, mine) // renamed in the account since: this phone's device_meta follows
         if (!mine.sync) return res.copy(paused = true)
         try {
             // ---- pull ----
@@ -301,6 +302,9 @@ object Everyday {
     const val CURSOR = "everyday.cursor"
     const val WIPED = "everyday.wipedAt"
 
+    /** The account's name for this phone's device (the server's device list), for its `device_meta` ([LocalDevice.name]). */
+    const val NAME = "everyday.name"
+
     /** Server ids this phone had before (newline-separated): their rows are already here under the current id. */
     const val FORMER_IDS = "everyday.formerIds"
 
@@ -385,7 +389,7 @@ object Everyday {
             if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx false
             val zone = keptZone(db)
             db.clearEveryday()
-            for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED, PUSHED)) db.deleteKv(k)
+            for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED, PUSHED, NAME)) db.deleteKv(k)
             putZoneBack(db, zone, phoneZone)
             db.setKv(SYNC, "off")
             db.setKv(NOTICE, NOTICE_UNLINKED)
@@ -443,6 +447,7 @@ object Everyday {
                 api.devices().find { it.current } ?: throw e // registered meanwhile (the main app, another start)
             }
         }
+        keepName(db, device)
         if (device.id != stored) {
             // only ever switched on here (it is called once the person chose sync); never off on its own
             if (want && !device.sync) api.setSync(device.id, true)
@@ -469,6 +474,12 @@ object Everyday {
             }
         }
         return device.id
+    }
+
+    /** Keeps the account's name for this phone's device ([NAME]), if it has one. */
+    fun keepName(db: LocalStore, device: DeviceView) {
+        val n = device.name.trim().take(80)
+        if (n.isNotEmpty()) db.tx { if (db.kv(NAME) != n) db.setKv(NAME, n) }
     }
 
     /** The server ids this phone had before ([FORMER_IDS]). */

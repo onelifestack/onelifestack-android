@@ -130,6 +130,24 @@ class TokenHolderTest {
         assertEquals(secrets.getString(Secrets.ACCESS), restarted.checkedAccessToken())
     }
 
+    /**
+     * Another app that borrows this sign-in was answered 401 `device_unlinked` for [a0]: the session behind it is over,
+     * so it ends here too (unlinked kept, as a refused refresh). A report about a token this holder no longer holds (a
+     * newer sign-in since) changes nothing.
+     */
+    @Test fun anUnlinkedReportEndsOnlyTheSessionItWasAbout() = runTest {
+        signedIn()
+        assertFalse(holder.signOutUnlinked("an-older-token"))
+        assertEquals(a0, secrets.getString(Secrets.ACCESS))
+        assertFalse(holder.unlinked())
+
+        assertTrue(holder.signOutUnlinked(a0))
+        assertNull(secrets.getString(Secrets.ACCESS))
+        assertNull(secrets.getString(Secrets.REFRESH))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+        assertTrue("kept as after a refused refresh (an app that reads it can tell an unlink from a sign-out)", holder.unlinked())
+    }
+
     @Test fun aPlainRefusalOrSignOutIsNotUnlinked() = runTest {
         signedIn(until = now - 1)
         endpoint.refreshAnswer = { throw TokenRefused("invalid_grant") }

@@ -20,6 +20,12 @@ object LocalDevice {
     fun id(db: SyncDb, newId: () -> String = { UUID.randomUUID().toString() }): String =
         db.tx { db.kv(Everyday.DEVICE) ?: db.kv(KEY) ?: newId().also { db.setKv(KEY, it) } }
 
+    /**
+     * This phone's name in its `device_meta` and on its rows: the account's name for its device (the one the person
+     * chose, e.g. in the main app; [Everyday.NAME], from the server's device list) when known, else [model].
+     */
+    fun name(db: SyncDb, model: String): String = db.tx { db.kv(Everyday.NAME) }?.takeIf { it.isNotBlank() } ?: model
+
     /** How many days of pickups this phone's `device_meta` carries (as the main app's sync round). */
     const val PICKUP_DAYS = 30L
     private const val DAY = 24 * 60 * 60 * 1000L

@@ -1,0 +1,77 @@
+package com.onelifestack.android.account
+
+import com.onelifestack.account.AccountState
+import com.onelifestack.account.TokenEndpoint
+import com.onelifestack.account.TokenHolder
+import com.onelifestack.account.Tokens
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+/**
+ * What the main app does when My Digital Well Being reports a 401 `device_unlinked` for the shared sign-in
+ * ([com.onelifestack.account.IAccount.unlinked] → [TokenHolder.signOutUnlinked]) (PR #38 review): its shared sign-in
+ * ends (the tokens go, every bound app hears signed out), and on its next start it asks to sign in again. Nothing of
+ * its own data is erased by the report: the root, the device and the keys stay.
+ */
+class UnlinkedReportTest {
+    private fun jwt(sub: String, n: Int): String {
+        val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+        return enc.encodeToString("""{"alg":"RS256"}""".toByteArray()) + "." +
+            enc.encodeToString("""{"sub":"$sub","n":$n}""".toByteArray()) + ".sig"
+    }
+
+    private val token = jwt("u1", 0)
+    private val root = ByteArray(16) { 7 }
+    private val secrets = MemorySecrets().apply {
+        putAll(
+            mapOf(
+                Secrets.ROOT to root,
+                Secrets.TOKEN to token.encodeToByteArray(),
+                Secrets.REFRESH to "r1".encodeToByteArray(),
+                Secrets.ACCESS_UNTIL to Long.MAX_VALUE.toString().encodeToByteArray(),
+                Secrets.USER_ID to "u1".encodeToByteArray(),
+                Secrets.EMAIL to "a@example.com".encodeToByteArray(),
+                Secrets.DEVICE_ID to "d1".encodeToByteArray(),
+                Secrets.BOX_SEED to ByteArray(32) { 1 },
+                Secrets.SIGN_SEED to ByteArray(32) { 2 },
+            ),
+        )
+    }
+
+    /** As ScreenTimeService builds the app's holder; no refresh is reached here. */
+    private val holder = TokenHolder(secrets, {
+        object : TokenEndpoint {
+            override suspend fun exchange(code: String, verifier: String, redirectUri: String): Tokens = throw IOException()
+            override suspend fun refresh(refreshToken: String): Tokens = throw IOException()
+        }
+    })
+
+    @Test fun aReportForTheHeldTokenEndsTheSharedSignInAndTheAppAsksToSignInAgain() = runTest {
+        holder.load()
+        assertTrue(Session.start(secrets) is Session.Start.SignedIn)
+        val heard = mutableListOf<AccountState>()
+        holder.onChange { heard += it }
+
+        assertTrue(holder.signOutUnlinked(token))
+
+        assertEquals(AccountState.SignedOut, holder.state.value)
+        assertEquals("bound apps hear the sign-out", listOf<AccountState>(AccountState.SignedOut), heard)
+        assertEquals(Session.Start.SignInAgain("a@example.com"), Session.start(secrets))
+        // no erase in the main app on a report: its root, device and keys are all still there
+        assertArrayEquals(root, secrets.get(Secrets.ROOT))
+        assertEquals("d1", secrets.getString(Secrets.DEVICE_ID))
+        assertTrue(secrets.get(Secrets.BOX_SEED) != null && secrets.get(Secrets.SIGN_SEED) != null)
+    }
+
+    @Test fun aReportForAnotherTokenLeavesTheMainAppSignedIn() = runTest {
+        holder.load()
+        assertFalse(holder.signOutUnlinked(jwt("u1", 1)))
+        assertTrue(Session.start(secrets) is Session.Start.SignedIn)
+        assertTrue(holder.state.value is AccountState.SignedIn)
+    }
+}

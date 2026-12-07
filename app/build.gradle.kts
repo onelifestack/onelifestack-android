@@ -128,6 +128,13 @@ dependencies {
     // The JVM org.json: android.jar's copy is a stub in unit tests.
     testImplementation(libs.org.json)
     testImplementation(libs.robolectric)
+    // Compose semantics tests under Robolectric (as in :wellbeing): the test manifest adds the empty host activity to
+    // debug builds only, so these tests live in src/testDebug.
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.test.core)
+    testImplementation(libs.test.junit)
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)

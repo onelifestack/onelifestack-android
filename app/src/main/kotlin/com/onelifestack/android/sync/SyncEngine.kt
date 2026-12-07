@@ -133,6 +133,8 @@ class SyncEngine(
             cursor = lastId
             if (!page.more) break
         }
+        // caught up: a joined phone now knows whether the account has a reminder zone (Onboarding's guess waits for it)
+        db.tx { if (db.kv(PULLED) == null) db.setKv(PULLED, "1") }
 
         // ---- push ----
         var seq = db.tx { db.kv(SEQ) }?.toLongOrNull() ?: 0L
@@ -249,6 +251,9 @@ class SyncEngine(
         const val PLAIN_BUDGET = ((MAX_BYTES - 400) * 3) / 4 - 29
 
         const val CURSOR = "st.cursor"
+
+        /** Set once a pull has read everything the relay held for this phone: the account's settings are known here. */
+        const val PULLED = "st.pulled"
         const val SEQ = "st.seq"
         const val PEERS = "st.peers"
         private const val DAY = 24 * 60 * 60 * 1000L

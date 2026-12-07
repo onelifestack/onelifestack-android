@@ -52,6 +52,9 @@ interface ReminderStore {
 
     /** The account's reminder time zone becomes [zone] if it has none yet (the web's default is "UTC"). */
     fun zoneIfUnset(zone: String) = Unit
+
+    /** A pull has read the account here (a joined phone's guess waits for it, so the account's own zone comes first). */
+    fun accountRead(): Boolean = false
 }
 
 /**
@@ -162,12 +165,13 @@ class Onboarding(
     }
 
     /**
-     * Only on a new account made here: a joined phone gets the account's zone by sync. Every guess carries the made-up
-     * stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins, and a joiner's guess
-     * could replace the zone the account's own phone guessed (on every device).
+     * A new account made here at once; a joined phone only once a pull has read the account and found no zone (as
+     * wellbeing #20/#36: the device run found a joiner left on "UTC (not chosen yet)"). Every guess carries the made-up
+     * stamp `0000000000000-0000-<deviceId>`, so a zone chosen on any device wins. Between two guesses the higher device
+     * id wins: a joiner's guess can still replace a zone another phone only guessed if that guess reaches it later.
      */
     private fun guessZone() {
-        if (path() == Path.ACCOUNT) zone()?.let(reminders::zoneIfUnset)
+        if (path() == Path.ACCOUNT || reminders.accountRead()) zone()?.let(reminders::zoneIfUnset)
     }
 
     /** Usage Access answered (turned on, or skipped). */

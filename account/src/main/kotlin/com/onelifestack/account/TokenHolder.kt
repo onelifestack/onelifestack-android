@@ -106,6 +106,18 @@ class TokenHolder(
     }
 
     /**
+     * Another OneLifeStack app borrowing this sign-in ([AccountService]) was answered 401 `device_unlinked` for [token]:
+     * as [signOutUnlinked], but only while [token] is still this holder's access token, so a late report never ends a
+     * newer sign-in. True when it ended the sign-in.
+     */
+    suspend fun signOutUnlinked(token: String): Boolean = lock.withLock {
+        val held = runCatching { secrets.getString(Secrets.ACCESS) }.getOrNull()
+        if (held == null || held != token) return@withLock false
+        discard(unlinked = true)
+        true
+    }
+
+    /**
      * The last sign-in ended because this device was unlinked on another device or browser (the refresh was refused
      * with [TokenRefused.DEVICE_UNLINKED]), and nobody signed in or out since. Kept across restarts. Off the main thread.
      */

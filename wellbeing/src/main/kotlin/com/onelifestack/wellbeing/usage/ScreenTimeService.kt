@@ -23,6 +23,7 @@ import com.onelifestack.core.net.Http
 import com.onelifestack.core.net.ServerClock
 import com.onelifestack.wellbeing.BuildConfig
 import com.onelifestack.wellbeing.account.OwnRedirect
+import com.onelifestack.wellbeing.account.UnlinkedSignIn
 import com.onelifestack.wellbeing.data.HistoryReset
 import com.onelifestack.wellbeing.data.LocalDb
 import com.onelifestack.wellbeing.data.ResetOnLoss
@@ -105,13 +106,25 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         ),
     ) { account.accessToken() }
 
+    /**
+     * This app's own record of a 401 `device_unlinked` ([UnlinkedSignIn]): signed out here even while the main app's
+     * sign-in still says signed in (it learns of the unlink only on its own next call), and the main app is asked to
+     * drop the same session, by the token the refused call sent ([AccountClient.signOutUnlinked]).
+     */
+    private val unlinkedSignIn = UnlinkedSignIn(
+        secrets,
+        accountSignedIn = { account.state() is AccountState.SignedIn },
+        token = account::accessToken,
+        forget = account::signOutUnlinked,
+    )
+
     /** Everyday sync: Settings turns it on or off, the job and "sync soon" run its rounds. */
     val everyday = EverydayRunner(
         store = ::store,
         api = api,
         deviceName = ::deviceName,
         ping = { ping() },
-        forgetSignIn = account::signOutUnlinked,
+        forgetSignIn = unlinkedSignIn::unlinked,
         // the reminders went with the erase (the job's round, app closed too): the alarm is set again, as after Delete
         erased = { checkSoon(app) },
     )
@@ -317,10 +330,13 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     // ---- the account ----
 
-    /** Settings' view of the account: binds the main app's account service when it is there, else reads this app's. */
+    /**
+     * Settings' view of the account: binds the main app's account service when it is there, else reads this app's;
+     * after a `device_unlinked` answer signed out until a new sign-in ([UnlinkedSignIn]).
+     */
     suspend fun accountView(): AccountView {
         val holder = account.connect() == AccountClient.Source.Holder
-        return AccountView(account.state() is AccountState.SignedIn, holder)
+        return AccountView(unlinkedSignIn.signedIn(), holder)
     }
 
     /**
@@ -345,7 +361,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     suspend fun finishSignIn(redirect: String): Boolean {
         val s = signIn()
         return try {
-            s.complete(redirect.toUri()) is AccountState.SignedIn
+            (s.complete(redirect.toUri()) is AccountState.SignedIn).also { if (it) unlinkedSignIn.signedInHere() }
         } finally {
             if (!s.pending()) OwnRedirect.set(app, false)
         }
@@ -385,7 +401,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     private suspend fun readNow() {
         reader().read()
         val db = store()
-        LocalDevice.meta(db, deviceId(), deviceName(), ZoneId.systemDefault().id, System.currentTimeMillis())
+        // named as the account names this phone (chosen in the main app), the model until that is known
+        LocalDevice.meta(db, deviceId(), LocalDevice.name(db, deviceName()), ZoneId.systemDefault().id, System.currentTimeMillis())
         // the server's 13-month line, kept here too whether sync is on or not
         Retention.pruneHere(db, System.currentTimeMillis(), ZoneId.systemDefault())
     }

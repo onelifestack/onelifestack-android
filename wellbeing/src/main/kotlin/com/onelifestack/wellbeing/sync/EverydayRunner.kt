@@ -39,9 +39,10 @@ class EverydayRunner(
     private val timeoutMs: Long = Everyday.TIMEOUT_MS,
     /**
      * After an unlinked erase: this app's own sign-in is dropped too (the web forgets it), so Settings offers Sign in
-     * rather than a switch that would only be refused again.
+     * rather than a switch that would only be refused again. Given the token the refused call sent
+     * ([ApiError.refusedBearer]; null if none is known).
      */
-    private val forgetSignIn: suspend () -> Unit = {},
+    private val forgetSignIn: suspend (refused: String?) -> Unit = {},
     /**
      * After an unlinked erase actually erased (the reminders went with it): the app sets the reminder alarm again, as
      * after "Delete everything". Errors are ignored: the data is gone either way.
@@ -74,7 +75,7 @@ class EverydayRunner(
         } catch (e: Throwable) { // a failure, a timeout, or the screen gone: sync stays off
             if (Everyday.isUnlinked(e)) {
                 // sync off either way; the server no longer knows this phone, so no switch to set
-                if (synced) erase(db) else keepLocal(db)
+                if (synced) erase(db, e) else keepLocal(db, e)
                 throw e
             }
             db.tx { db.setKv(Everyday.SYNC, "off") }
@@ -94,21 +95,21 @@ class EverydayRunner(
         } catch (e: ApiError) {
             // off here whatever the server says: a paused phone sends nothing; unlinked elsewhere: erased too
             if (Everyday.isUnlinked(e)) {
-                if (erases) erase(store()) else keepLocal(store())
+                if (erases) erase(store(), e) else keepLocal(store(), e)
             }
         }
     }
 
     /** Unlinked while turning on a phone that never synced: its history stays, sync is off, the sign-in goes. */
-    private suspend fun keepLocal(db: LocalStore) = withContext(NonCancellable) {
+    private suspend fun keepLocal(db: LocalStore, cause: Throwable) = withContext(NonCancellable) {
         db.tx { db.setKv(Everyday.SYNC, "off") }
-        forget()
+        forget(cause)
     }
 
     /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
-    private suspend fun erase(db: LocalStore) = withContext(NonCancellable) {
+    private suspend fun erase(db: LocalStore, cause: Throwable) = withContext(NonCancellable) {
         val gone = Everyday.eraseUnlinked(db, zoneName())
-        forget()
+        forget(cause)
         if (gone) {
             try {
                 erased()
@@ -121,9 +122,10 @@ class EverydayRunner(
     /** This phone's zone, for an erase that finds none stored; null if it can't be read. */
     private fun zoneName(): String? = runCatching { phoneZone().id }.getOrNull()
 
-    private suspend fun forget() {
+    /** [unlinked]: the 401 `device_unlinked` that ended the sign-in; its call's token goes along. */
+    private suspend fun forget(unlinked: Throwable) {
         try {
-            forgetSignIn()
+            forgetSignIn((unlinked as? ApiError)?.refusedBearer)
         } catch (e: Exception) {
             // the data is gone either way; the sign-in ends on its next refusal
         }
@@ -133,7 +135,7 @@ class EverydayRunner(
     private suspend fun <T> unlinkedErases(db: LocalStore, block: suspend () -> T): T = try {
         block()
     } catch (e: ApiError) {
-        if (Everyday.isUnlinked(e)) erase(db)
+        if (Everyday.isUnlinked(e)) erase(db, e)
         throw e
     }
 

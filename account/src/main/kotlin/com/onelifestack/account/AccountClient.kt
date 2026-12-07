@@ -135,11 +135,23 @@ class AccountClient(
         else accessToken()?.takeIf { it != failed }
 
     /**
-     * The API answered 401 `device_unlinked`: this app's own sign-in is over ([TokenHolder.signOutUnlinked]). The
-     * holder's is left to the main app, which hears the same answer on its next call or refresh.
+     * The API answered 401 `device_unlinked` to a call that sent [token] (`ApiError.refusedBearer`; null when the call
+     * never got one): this app's own sign-in is over ([TokenHolder.signOutUnlinked]). Borrowing the holder's, the main
+     * app is told about [token] ([IAccount.unlinked]) and drops that session too (its tokens go and every bound app
+     * hears signed out); it ignores a token it no longer holds, and with no [token] it isn't told. An older main app
+     * (no such call) or one that can't be reached hears the same answer on its next call or refresh.
      */
-    suspend fun signOutUnlinked() {
-        if (connect() == Source.OwnSignIn) own.signOutUnlinked().also { _state.value = own.state.value }
+    suspend fun signOutUnlinked(token: String? = null) {
+        if (connect() == Source.OwnSignIn) {
+            own.signOutUnlinked().also { _state.value = own.state.value }
+            return
+        }
+        token ?: return
+        val r = remote ?: return
+        withContext(Dispatchers.IO) {
+            runCatching { r.unlinked(token) }
+            _state.value = AccountState.fromJson(runCatching { r.state() }.getOrNull())
+        }
     }
 
     suspend fun state(): AccountState {

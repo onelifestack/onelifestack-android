@@ -186,6 +186,42 @@ class AccountClientTest {
         assertNull(holderSecrets.getString(Secrets.ACCESS))
     }
 
+    /**
+     * Fix of the unlink device run: the API answered 401 `device_unlinked` to the holder's token, here first. The main
+     * app (holder) drops that session at once, so both apps agree the phone is signed out without the main app opened.
+     */
+    @Test fun anUnlinkedAnswerToTheHoldersTokenSignsTheHolderOut() = runTest {
+        holderInstalled()
+        val c = client()
+        assertEquals(holderToken, c.accessToken())
+        c.signOutUnlinked(holderToken)
+        assertNull(holderSecrets.getString(Secrets.ACCESS))
+        assertEquals(AccountState.SignedOut, holder.state.value)
+        assertTrue("the unlinked flag is kept, as after a refused refresh", holder.unlinked())
+        assertEquals(AccountState.SignedOut, c.state())
+    }
+
+    /** A report that arrives after the person signed in again in the main app leaves the new sign-in alone. */
+    @Test fun aLateUnlinkedReportLeavesANewerHolderSignInAlone() = runTest {
+        holderInstalled()
+        val c = client()
+        val refused = c.accessToken()
+        val newer = FakeTokenEndpoint.jwt("user-1", n = 8)
+        holderSecrets.putAll(mapOf(Secrets.ACCESS to newer.encodeToByteArray()))
+        c.signOutUnlinked(refused)
+        assertEquals(newer, holderSecrets.getString(Secrets.ACCESS))
+        assertEquals(AccountState.SignedIn("user-1"), c.state())
+    }
+
+    /** A call that never got a token (the holder's refresh said unlinked) has nothing to report: the holder is left. */
+    @Test fun anUnlinkedReportWithoutATokenTellsTheHolderNothing() = runTest {
+        holderInstalled()
+        val c = client()
+        c.accessToken()
+        c.signOutUnlinked(null)
+        assertEquals(holderToken, holderSecrets.getString(Secrets.ACCESS))
+    }
+
     @Test fun anUnlinkedOwnSignInIsDeviceUnlinked() = runTest {
         val ownEndpoint = FakeTokenEndpoint().apply { refreshAnswer = { throw TokenRefused(TokenRefused.DEVICE_UNLINKED) } }
         val mine = TokenHolder(ownSecrets, { ownEndpoint }, now = { 0L })
