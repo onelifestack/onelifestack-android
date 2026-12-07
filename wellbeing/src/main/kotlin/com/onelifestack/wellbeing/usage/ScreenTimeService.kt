@@ -256,12 +256,16 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
      */
     override suspend fun handoverOffer(): HandoverOffer? {
         if (!Onboarding.finished(secrets)) return null
-        val (agreed, mainSynced) = withContext(Dispatchers.IO) {
+        val (marks, mainSynced) = withContext(Dispatchers.IO) {
             val db = store()
-            db.tx { (db.kv(ImportFromMainApp.AGREED) != null || db.kv(ImportFromMainApp.DONE) != null) to (db.kv(ImportFromMainApp.MAIN_SYNC) == "true") }
+            db.tx {
+                ((db.kv(ImportFromMainApp.AGREED) != null) to (db.kv(ImportFromMainApp.DONE) != null)) to (db.kv(ImportFromMainApp.MAIN_SYNC) == "true")
+            }
         }
-        val lookup = if (agreed) null else ask.lookupWithin()
-        return HandoverOffer.of(agreed, mainSynced, withContext(Dispatchers.IO) { syncOn() }, lookup)
+        val (agreed, done) = marks
+        val lookup = if (agreed || done) null else ask.lookupWithin()
+        val (sync, ready) = withContext(Dispatchers.IO) { syncOn() to readyToTakeOver() }
+        return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
     }
 
     /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */

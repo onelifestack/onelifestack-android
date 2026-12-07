@@ -7,10 +7,12 @@ import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.onboarding.MemoryReminders
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.usage.Today
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,12 +32,22 @@ class HandoverCardTest {
     private class Phone : AppController.ScreenTime {
         var main: MainApp.Lookup = MainApp.Lookup.Answered(Handover.State(true, setOf("starter-water"), hasData = true, handedOver = false, syncOn = true))
         var agreed = false
+        var done = false
+        var ready = true
         var mainSynced = false
         var syncOn = false
         val yeses = ArrayList<Boolean>()
+
+        /** While set, the next card read waits for it (a main app slow to answer). */
+        var gate: CompletableDeferred<Unit>? = null
         override fun hasAccess() = true
         override suspend fun refresh(): Today? = null
-        override suspend fun handoverOffer() = HandoverOffer.of(agreed, mainSynced, syncOn, if (agreed) null else main)
+        override suspend fun handoverOffer(): HandoverOffer? {
+            val asked = if (agreed || done) null else main
+            val before = HandoverOffer.of(agreed, done, mainSynced, syncOn, ready, asked)
+            gate?.let { g -> gate = null; g.await(); return before } // answers what it read before it waited
+            return before
+        }
         override suspend fun agreeHandover(mainSyncOn: Boolean) {
             yeses += mainSyncOn
             agreed = true
@@ -78,8 +90,11 @@ class HandoverCardTest {
         advanceUntilIdle()
         assertEquals("sync turned on here, with the same account", 1, turnOns)
         assertEquals("then the yes, and the import in the background", listOf(true), phone.yeses)
+        assertEquals(HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = false), c.home.handover)
+        phone.done = true // the import is stored
+        c.onStart()
+        advanceUntilIdle()
         assertNull("nothing left to say: sync is on here", c.home.handover)
-        assertEquals(AppController.HANDOVER_STARTED, c.home.handoverNote)
     }
 
     @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {
@@ -90,6 +105,11 @@ class HandoverCardTest {
         advanceUntilIdle()
         assertEquals("sync left off", 0, turnOns)
         assertEquals(listOf(true), phone.yeses)
+        // until the import is done the main app still sends it: said as what happens once it has moved
+        assertEquals(HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = true), c.home.handover)
+        phone.done = true
+        c.onStart()
+        advanceUntilIdle()
         assertEquals(HandoverOffer.SyncGap, c.home.handover)
         // the gap stays on Home until sync is turned on here, from the card
         c.handoverTurnOnSync()
@@ -105,7 +125,7 @@ class HandoverCardTest {
         advanceUntilIdle()
         assertEquals(1, turnOns)
         assertEquals("the handover still goes ahead", listOf(true), phone.yeses)
-        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        assertEquals(HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = true), c.home.handover)
         assertEquals(AppController.SYNC_FAILED, c.home.handoverNote)
     }
 
@@ -116,6 +136,35 @@ class HandoverCardTest {
         c.handoverYes()
         advanceUntilIdle()
         assertEquals(0, turnOns)
+        phone.done = true
+        c.onStart()
+        advanceUntilIdle()
         assertNull("no gap: the account wasn't getting this phone's time before either", c.home.handover)
+    }
+
+    /** Review of the fixes, finding 3: Usage Access or notifications skipped here: the card says the import waits. */
+    @Test fun afterTheYesWithoutUsageAccessTheCardSaysWhatItWaitsFor() = runTest {
+        phone.ready = false
+        phone.syncOn = true
+        val c = onHome()
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals(HandoverOffer.Pending(waitingForAccess = true, syncOffAhead = false), c.home.handover)
+    }
+
+    /** Review of the fixes, finding 4: a card read that began before the yes and answers after it is dropped. */
+    @Test fun anOlderCardReadNeverBringsTheQuestionBack() = runTest {
+        val c = onHome()
+        val gate = CompletableDeferred<Unit>()
+        phone.gate = gate
+        c.onStart() // Home read again: the card read waits on the main app
+        runCurrent()
+        c.handoverYes()
+        advanceUntilIdle()
+        val after = c.home.handover
+        assertTrue(after is HandoverOffer.Pending)
+        gate.complete(Unit) // the older read answers Ask now
+        advanceUntilIdle()
+        assertEquals(after, c.home.handover)
     }
 }

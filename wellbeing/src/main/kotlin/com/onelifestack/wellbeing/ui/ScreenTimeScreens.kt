@@ -9,7 +9,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -148,7 +147,8 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
                 Body(AppController.HANDOVER_SYNC_NOTICE)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clickable(role = Role.Switch) { model.handoverSyncSwitch(!s.handoverSync) },
+                        // a consent switch: its state is read out (toggleable), not only "double tap to activate"
+                        .toggleable(value = s.handoverSync, role = Role.Switch, onValueChange = model::handoverSyncSwitch),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Sync with your account", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -158,6 +158,18 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
             }
             s.handoverNote?.let { Error(it) }
             if (s.handoverBusy) Busy() else Primary("Bring them over", onClick = model::handoverYes)
+        }
+        is HandoverOffer.Pending -> {
+            Title("Bringing your screen time over")
+            Body(if (offer.waitingForAccess) AppController.HANDOVER_WAITING else AppController.HANDOVER_UNDER_WAY)
+            if (offer.syncOffAhead) {
+                Body(AppController.SYNC_OFF_AHEAD)
+                Body(Everyday.PRIVACY)
+                s.handoverNote?.let { Error(it) }
+                if (s.handoverBusy) Busy() else Primary("Turn sync on", onClick = model::handoverTurnOnSync)
+            } else {
+                s.handoverNote?.let { Error(it) }
+            }
         }
         HandoverOffer.SyncGap -> {
             Title("Your screen time isn't reaching your account")

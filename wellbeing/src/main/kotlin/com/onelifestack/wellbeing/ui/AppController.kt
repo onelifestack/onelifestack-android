@@ -150,11 +150,16 @@ class AppController(
     @Volatile private var offerBusy = false
     @Volatile private var offerNote: String? = null
 
+    /** Bumped by every read or change of the card: an older read that answers later is dropped. */
+    private val offerReads = java.util.concurrent.atomic.AtomicLong()
+
     /** Reads the card again (its own read: the main app may take up to 3 s, Home's numbers never wait for it). */
     private fun loadOffer() {
+        val gen = offerReads.incrementAndGet()
         io({ log("handover card: $it", null) }) {
             val o = screenTime.handoverOffer()
-            if (offerNote == HANDOVER_STARTED) offerNote = null // said once, after the yes
+            // a yes (or sync turned on) since this read began: its answer is from before, and would bring the card back
+            if (gen != offerReads.get() || offerBusy) return@io
             if (o != offer) {
                 offer = o
                 offerSync = (o as? HandoverOffer.Ask)?.syncDefault ?: true
@@ -178,6 +183,7 @@ class AppController(
         val ask = offer as? HandoverOffer.Ask ?: return
         if (offerBusy) return
         offerBusy = true
+        offerReads.incrementAndGet()
         offerNote = null
         (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         io({
@@ -187,17 +193,19 @@ class AppController(
         }) {
             if (ask.askSync && offerSync) offerNote = turnOnFromCard()
             screenTime.agreeHandover(ask.mainSyncOn)
+            offerReads.incrementAndGet()
             offer = screenTime.handoverOffer()
             offerBusy = false
-            if (offer == null && offerNote == null) offerNote = HANDOVER_STARTED
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }
     }
 
-    /** "Turn sync on" under the sync gap (the privacy copy above it). */
+    /** "Turn sync on" under the sync gap, or while waiting with sync off here (the privacy copy above it). */
     fun handoverTurnOnSync() {
-        if (offer != HandoverOffer.SyncGap || offerBusy) return
+        val o = offer
+        if (offerBusy || !(o == HandoverOffer.SyncGap || (o is HandoverOffer.Pending && o.syncOffAhead))) return
         offerBusy = true
+        offerReads.incrementAndGet()
         offerNote = null
         (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         io({
@@ -206,6 +214,7 @@ class AppController(
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
         }) {
             offerNote = turnOnFromCard()
+            offerReads.incrementAndGet()
             offer = screenTime.handoverOffer()
             offerBusy = false
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
@@ -548,7 +557,13 @@ class AppController(
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         const val NO_BROWSER = "There's no browser on this phone to sign in with."
-        const val HANDOVER_STARTED = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the background."
+        const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the background."
+        const val HANDOVER_WAITING = "Waiting for Usage Access and notifications to be on for My Digital Well Being. " +
+            "Until then OneLifeStack keeps counting your time and showing your reminders."
+
+        /** While waiting, with sync declined here: what happens once it has moved (review #2). */
+        const val SYNC_OFF_AHEAD = "Sync is off in My Digital Well Being. Once your screen time has moved here, it no longer " +
+            "reaches your account until you turn sync on."
 
         /** The card before the yes, when OneLifeStack syncs this phone and this app doesn't (review #2). */
         const val HANDOVER_SYNC_NOTICE = "OneLifeStack sends this phone's screen time to your account. Once it moves here, " +
