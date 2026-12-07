@@ -74,8 +74,13 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   found in place (develop already merged, nothing new on it; #27 MERGEABLE). Every wellbeing `SyncedReminders`
   reachable by a guess has `synced` wired (AppModel's, which the editor's `AndroidTabsData` uses, and the job's).
   Gradle was refused in that session, so tests and lint were not re-run locally; #27's CI at e4f1403a: `build` and
-  `emulator` SUCCESS. Gap: no JVM test catches `remindersNow` reverting to a bare `reminders.tick()` (the tests pin
-  `zoneThenTick` itself; the "2 tests fail" check removed the guess inside it).
+  `emulator` SUCCESS (and at e6805188).
+- **Job wiring pinned (2026-12-07, after e6805188):** the gap above (no test caught `remindersNow` going back to a
+  bare `reminders.tick()`) is closed by `JobWiringTest` in both apps: it reads `ScreenTimeService.kt` (as
+  `PickerTypesTest`; the service needs a Keystore-backed store, so no Robolectric was added) and asserts that
+  `remindersNow` returns through `zoneThenTick(` and the service has no `.tick(` of its own. **Not run locally**
+  (Gradle refused this session): neither the new tests nor the remove-the-call mutation were seen to fail or pass;
+  CI on the PR is the check.
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
