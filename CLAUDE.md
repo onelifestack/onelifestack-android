@@ -9,6 +9,11 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+feat/issue-23 (from develop): p2b Task 4. The main app's `HandoverProvider` (signature-checked `call()`) hands screen
+time and reminders to My Digital Well Being. The wellbeing app imports once (idempotent) and tells it, then the main
+app hides Screen time/Reminders and stops its alarms. One notification per slot, including after a main-app
+reinstall. JVM and Robolectric tests, lint and assemble pass. Emulator pass and `loop gate` not run (refused), so the
+issue stays open. See STATUS.md.
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
 end + first save set it; zone line on Reminders). JVM-tested; gate, `loop similar` and the Asia/Kolkata emulator pass
 not run (refused). The main app's `startersChosen` has the same bug: needs an issue. See STATUS.md.
