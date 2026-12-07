@@ -480,11 +480,14 @@ class EverydayRunnerTest {
     @Test fun anEraseWithNoZoneGuessesThePhonesZoneEvenWithSyncOn() = runTest {
         val tokyo = ZoneId.of("Asia/Tokyo")
         val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { tokyo })
-        syncedWithData(r)
+        val id = syncedWithData(r)
         assertNull(zone())
         r.deleteEverything()
         assertEquals("Asia/Tokyo", zone())
-        r.round()
+        // a guess (review of #36, 3): the lowest stamp, so a zone the account gets from any device wins
+        val field = db.fields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID)!!.getValue("timezone")
+        assertEquals(Own.madeUpHlc(id), field.h)
+        r.round() // the pull sees the wipe point this delete already folded: the guess isn't forgotten
         assertEquals("Asia/Tokyo", zone())
 
         server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }

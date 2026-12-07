@@ -497,8 +497,8 @@ object Everyday {
 
     /**
      * "Delete everything": `DELETE /api/everyday` first; then, locally, the everyday tables and the outbox are emptied,
-     * the cursor and last-seen wipe point removed (the next pull starts at seq 0), and the answered wipe point raises
-     * the clock, so the next own stamp is above it whatever this phone's wall time. Device id and sync choice are
+     * the cursor removed (the next pull starts at seq 0), and the answered wipe point raises the clock, so the next
+     * own stamp is above it whatever this phone's wall time, and is kept as the last-seen wipe point. Device id and sync choice are
      * kept, and so is the reminder zone ([keptZone]; this phone's zone [phoneZone] when none was stored), stamped
      * again. Answers the wipe point.
      */
@@ -514,10 +514,19 @@ object Everyday {
             db.clearEveryday()
             db.deleteKv(CURSOR)
             db.deleteKv(WIPED)
-            if (SERVER_HLC.matches(wipedAt)) raiseClock(db, wipedAt)
-            // stamped now, above the wipe point: the next pull's wipe doesn't drop it, and it goes up again
-            val z = zone?.v ?: phoneZone?.let(::JsonString)
-            if (z != null) Own.settings(db, self(db), mapOf(TIMEZONE to z), now)
+            if (SERVER_HLC.matches(wipedAt)) {
+                raiseClock(db, wipedAt)
+                // folded here already: the next pull, seeing the same point, doesn't forget again what this phone
+                // writes from now on (the zone guess below, which has the lowest stamp; pickups counted since)
+                db.setKv(WIPED, wipedAt)
+            }
+            if (zone != null) {
+                // the kept zone, stamped now: above the wipe point, and it goes up again
+                Own.settings(db, self(db), mapOf(TIMEZONE to zone.v), now)
+            } else if (phoneZone != null) {
+                // a guess (review of #36, 3): the lowest stamp, so a zone the account gets from any device wins
+                Own.settings(db, self(db), mapOf(TIMEZONE to JsonString(phoneZone)), now, madeUp = true)
+            }
         }
         wipedAt
     }
