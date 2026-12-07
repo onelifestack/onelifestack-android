@@ -32,6 +32,12 @@ class HandedOver(private val prefs: SharedPreferences, private val wellbeingInst
      */
     fun wellbeingSyncOff(): Boolean = !prefs.getBoolean(WELLBEING_SYNC, true)
 
+    /**
+     * This phone's screen time no longer reaches the account: the wellbeing app said its sync is off while this app is
+     * signed in with sync on ([signedInWithSync], read only when it matters).
+     */
+    fun syncGap(signedInWithSync: () -> Boolean): Boolean = wellbeingSyncOff() && signedInWithSync()
+
     /** Kept only when it changed (asked on every wellbeing reminder check). */
     fun wellbeingSync(on: Boolean) {
         if (prefs.getBoolean(WELLBEING_SYNC, true) != on || !prefs.contains(WELLBEING_SYNC)) prefs.edit().putBoolean(WELLBEING_SYNC, on).apply()

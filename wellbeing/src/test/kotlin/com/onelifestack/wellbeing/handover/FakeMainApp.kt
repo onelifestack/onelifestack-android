@@ -14,6 +14,10 @@ class FakeMainApp : MainApp {
     /** The main app is signed in with sync on. */
     var syncOn = false
     var told = 0
+
+    /** What this app said of its sync through [syncChanged]. */
+    val syncSaid = ArrayList<Boolean>()
+    var syncFails = false
     var pageReads = 0
     val rows = HashMap<Handover.Kind, List<Handover.Row>>()
 
@@ -48,5 +52,10 @@ class FakeMainApp : MainApp {
     override fun imported() {
         if (ackFails) throw IllegalStateException("main app gone mid-call")
         told++
+    }
+
+    override fun syncChanged(on: Boolean) {
+        if (syncFails) throw IllegalStateException("main app gone mid-call")
+        syncSaid += on
     }
 }

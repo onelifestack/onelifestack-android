@@ -59,4 +59,10 @@ class AndroidMainApp(
     override fun imported() {
         check(call(Handover.IMPORTED, extras = syncExtras())?.getBoolean(Handover.OK) == true) { "the main app didn't take the handover" }
     }
+
+    /** An older main app (from before [Handover.SYNC]) answers nothing: it hears it with the next [Handover.STATE]. */
+    override fun syncChanged(on: Boolean) {
+        if (!installed() || !sameKey() || !hasProvider()) return
+        call(Handover.SYNC, extras = Bundle().apply { putBoolean(Handover.WELLBEING_SYNC, on) })
+    }
 }

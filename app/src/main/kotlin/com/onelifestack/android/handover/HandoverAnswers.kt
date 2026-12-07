@@ -50,4 +50,7 @@ class HandoverAnswers(
         wellbeingSyncOn?.let(wellbeingSync)
         mark()
     }
+
+    /** Kept as it is said: no database opened, so the "moved" block's gap follows the wellbeing app's switch at once. */
+    override fun wellbeingSyncChanged(on: Boolean) = wellbeingSync(on)
 }

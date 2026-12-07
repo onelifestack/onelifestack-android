@@ -31,6 +31,13 @@ object Handover {
     /** The wellbeing app has imported: the main app stops its reminders and hides screen time. Answers [OK]. */
     const val IMPORTED = "imported"
 
+    /**
+     * The wellbeing app's sync was just turned on or off (extra [WELLBEING_SYNC]), said at once rather than with the next
+     * [STATE] (a reminder check, up to ~15 min later), so the main app's "no longer reaches your account" block follows
+     * the switch. Answers [OK]; without the extra it changes nothing and answers nothing.
+     */
+    const val SYNC = "sync"
+
     const val JSON = "json"
     const val AFTER = "after"
 

@@ -39,6 +39,7 @@ class MainAppImportTest {
             return fake.page(kind, after)
         }
         override fun imported() = fake.imported()
+        override fun syncChanged(on: Boolean) = fake.syncChanged(on)
     }
 
     @After fun tearDown() {

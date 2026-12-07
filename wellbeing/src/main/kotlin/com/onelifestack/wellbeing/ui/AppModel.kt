@@ -47,8 +47,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         onboarding = Onboarding(screenTime.secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
         screenTime = screenTime,
         tabsData = AndroidTabsData(app, screenTime, reminders),
-        turnOnSync = { screenTime.everyday.turnOn() },
-        turnOffSync = screenTime.everyday::turnOff,
+        // either way (a failed turn-on is off again), a main app that was handed over hears it at once
+        turnOnSync = { try { screenTime.everyday.turnOn() } finally { screenTime.syncChangedSoon() } },
+        turnOffSync = { try { screenTime.everyday.turnOff() } finally { screenTime.syncChangedSoon() } },
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,

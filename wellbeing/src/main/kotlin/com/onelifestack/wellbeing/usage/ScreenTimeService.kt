@@ -34,6 +34,7 @@ import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.handover.MainAppAsk
 import com.onelifestack.wellbeing.handover.MainAppImport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
@@ -221,6 +222,22 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     )
 
     private suspend fun leftToMainApp(): (String) -> Boolean = ask.leftToMainApp()
+
+    private val syncToMainApp = com.onelifestack.wellbeing.handover.MainAppSync(
+        store = ::store,
+        mainApp,
+        syncOn = ::syncOn,
+        log = { msg, e -> Log.w(TAG, msg, e) },
+    )
+    private val telling = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * This app's sync was just turned on or off (Settings or the handover card): a main app that was handed over hears
+     * it now ([com.onelifestack.wellbeing.handover.MainAppSync]), in the background, so the switch never waits on it.
+     */
+    fun syncChangedSoon() {
+        telling.launch { syncToMainApp.tell() }
+    }
 
     /** This app can count screen time and show reminders: only then is the main app told to stop both. */
     private fun readyToTakeOver(): Boolean = source.hasAccess() && ReminderNotifier.canShow(app)

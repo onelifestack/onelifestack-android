@@ -13,7 +13,7 @@ import com.onelifestack.core.handover.Handover
 
 /**
  * The handover to My Digital Well Being (p2b Task 4): this phone's screen-time history and the reminders, read-only,
- * through `ContentResolver.call` ([Handover.STATE], [Handover.PAGE], [Handover.IMPORTED]). Exported with the signature
+ * through `ContentResolver.call` ([Handover.STATE], [Handover.PAGE], [Handover.IMPORTED], [Handover.SYNC]). Exported with the signature
  * permission `com.onelifestack.permission.ACCOUNT`; and since Android doesn't apply a provider's permissions to
  * `call()`, every call checks the caller's signing key itself: only apps signed with the shared OneLifeStack key are
  * answered. No query, no writes. Calls arrive on binder threads (the database may be opened there, never on main).
@@ -25,6 +25,9 @@ class HandoverProvider : ContentProvider() {
         fun state(wellbeingSyncOn: Boolean? = null): Handover.State
         fun page(kind: Handover.Kind, after: String?): String
         fun imported(wellbeingSyncOn: Boolean? = null)
+
+        /** The wellbeing app's sync was just turned [on] or off ([Handover.SYNC]). */
+        fun wellbeingSyncChanged(on: Boolean) {}
     }
 
     // nothing is read at start: the database opens on the first call, off the main thread
@@ -59,6 +62,10 @@ class HandoverProvider : ContentProvider() {
             Handover.PAGE -> {
                 val kind = Handover.Kind.of(arg) ?: return null
                 Bundle().apply { putString(Handover.JSON, source().page(kind, extras?.getString(Handover.AFTER))) }
+            }
+            Handover.SYNC -> {
+                source().wellbeingSyncChanged(wellbeingSync ?: return null)
+                Bundle().apply { putBoolean(Handover.OK, true) }
             }
             Handover.IMPORTED -> {
                 source().imported(wellbeingSync)

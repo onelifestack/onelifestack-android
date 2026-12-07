@@ -28,6 +28,9 @@ interface MainApp {
 
     /** Tells the main app the import is stored: it stops its reminders and hides screen time. */
     fun imported()
+
+    /** Tells the main app this app's sync was just turned [on] or off ([Handover.SYNC], [MainAppSync]). */
+    fun syncChanged(on: Boolean)
 }
 
 /**
