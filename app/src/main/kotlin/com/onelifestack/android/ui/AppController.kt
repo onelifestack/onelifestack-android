@@ -158,10 +158,9 @@ class AppController(
      */
     private fun handOver(on: Boolean) {
         if (_handedOver.value == on) return
-        _handedOver.value = on
-        val s = _screen.value
-        if (on && (s.movedToWellbeing() || s is Screen.Home)) _screen.value = home()
-        if (!on && s is Screen.Home) {
+        _handedOver.value = on // set before the screen is read: with showTab's re-check, one of the two sees the other
+        if (on) _screen.update { if (it.movedToWellbeing() || it is Screen.Home) home() else it }
+        if (!on && _screen.value is Screen.Home) {
             _screen.value = home()
             refreshHome()
         }
@@ -173,6 +172,9 @@ class AppController(
     /** Every tab screen is shown through here: one of the moved screens, once handed over, lands on Home instead. */
     private fun showTab(s: Screen) {
         _screen.value = if (handedOver && s.movedToWellbeing()) home() else s
+        // a flip that landed between the check and the write (review of the fixes, 6): the screen is set before the
+        // mark is read again, so either this sees the flip or the flip sees this screen
+        if (handedOver) _screen.update { if (it.movedToWellbeing()) home() else it }
     }
 
     /** How this phone's onboarding began (cached off the main thread with [step]). */
@@ -889,7 +891,11 @@ class AppController(
         screenTime?.let { st ->
             scope.launch(dispatcher) {
                 try {
-                    st.handedOverChanges().collect(::handOver)
+                    st.handedOverChanges().collect { on ->
+                        // the gap is read with the flip, so the moved block says it at once (review of the fixes, 6)
+                        if (on) syncGap = runCatching { st.syncGap() }.onFailure { log("sync gap not read", it) }.getOrDefault(syncGap)
+                        handOver(on)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) { // the next Home read reads the mark again

@@ -214,6 +214,20 @@ class OnboardingFlowTest {
         assertTrue(!(c.screen.value as Screen.Home).syncGap)
     }
 
+    /** Review of the fixes, finding 6: the handover lands while Home is up: the gap is said at once, not on the next read. */
+    @Test fun aHandoverWatchedWhileHomeIsUpSaysTheGapAtOnce() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.handed = true
+        st.gap = true
+        st.handedFlow.value = true
+        runCurrent()
+        val home = c.screen.value as Screen.Home
+        assertTrue(home.handedOver)
+        assertTrue("the gap is read with the flip", home.syncGap)
+    }
+
     /** The tabs' reads and writes, in memory: enough for Reminders and its editor. */
     private class Data : TabsData {
         val saved = ArrayList<com.onelifestack.android.onboarding.Reminder>()
