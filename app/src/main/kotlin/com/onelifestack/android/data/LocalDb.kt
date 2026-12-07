@@ -153,12 +153,13 @@ interface UsageDao {
     @Query("select * from st_reminder_event where at >= :from order by at, id") fun eventsFrom(from: Long): List<EventEntity>
     @Query("select * from st_session order by start, id") fun allSessions(): List<SessionEntity>
 
-    // the handover's keyset pages (p2b Task 4): an index range each, never the whole table
+    // the handover's keyset pages (p2b Task 4): an index range each, never the whole table. Hours follow the primary
+    // key's order (device_id, app_id, hour_start), so no sort is needed (RoomHandoverPagesTest checks the plan)
     @Query(
-        "select * from st_usage_hour where device_id = :d and (hour_start > :h or (hour_start = :h and app_id > :a)) " +
-            "order by hour_start, app_id limit :n",
+        "select * from st_usage_hour where device_id = :d and (app_id > :a or (app_id = :a and hour_start > :h)) " +
+            "order by app_id, hour_start limit :n",
     )
-    fun hoursAfter(d: String, h: Long, a: String, n: Int): List<UsageHourEntity>
+    fun hoursAfter(d: String, a: String, h: Long, n: Int): List<UsageHourEntity>
     @Query("select * from st_session where device_id = :d and id > :after order by id limit :n")
     fun sessionsAfter(d: String, after: String, n: Int): List<SessionEntity>
     @Query("select * from st_reminder_event where device_id = :d and id > :after order by id limit :n")
@@ -271,8 +272,8 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
     override fun eventsFrom(from: Long) = dao.eventsFrom(from).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }
     override fun allSessions() = dao.allSessions().map { it.toRec() }
 
-    override fun hoursAfter(device: String, hourStart: Long, appId: String, limit: Int) =
-        dao.hoursAfter(device, hourStart, appId, limit).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
+    override fun hoursAfter(device: String, appId: String, hourStart: Long, limit: Int) =
+        dao.hoursAfter(device, appId, hourStart, limit).map { UsageHourRec(it.deviceId, it.appId, it.hourStart, it.seconds, it.hlc) }
     override fun sessionsAfter(device: String, after: String, limit: Int) = dao.sessionsAfter(device, after, limit).map { it.toRec() }
     override fun eventsAfter(device: String, after: String, limit: Int) =
         dao.eventsAfter(device, after, limit).map { EventRec(it.id, it.reminderId, it.deviceId, it.slot, it.action, it.at) }

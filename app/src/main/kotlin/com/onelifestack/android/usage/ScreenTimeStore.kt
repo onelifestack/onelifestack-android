@@ -34,10 +34,10 @@ interface LocalStore : SyncDb {
     // The phone's database answers them with an index range (WHERE key > last ORDER BY key LIMIT n); these defaults
     // are the same rule over the whole table, for the memory store of the tests.
 
-    /** [device]'s usage hours after ([hourStart], [appId]), by hour then app. */
-    fun hoursAfter(device: String, hourStart: Long, appId: String, limit: Int): List<com.onelifestack.core.sync.UsageHourRec> =
-        allHours().filter { it.deviceId == device && (it.hourStart > hourStart || (it.hourStart == hourStart && it.appId > appId)) }
-            .sortedWith(compareBy({ it.hourStart }, { it.appId })).take(limit)
+    /** [device]'s usage hours after ([appId], [hourStart]), by app then hour (the primary key's order). */
+    fun hoursAfter(device: String, appId: String, hourStart: Long, limit: Int): List<com.onelifestack.core.sync.UsageHourRec> =
+        allHours().filter { it.deviceId == device && (it.appId > appId || (it.appId == appId && it.hourStart > hourStart)) }
+            .sortedWith(compareBy({ it.appId }, { it.hourStart })).take(limit)
 
     /** [device]'s sessions after the id [after], by id. */
     fun sessionsAfter(device: String, after: String, limit: Int): List<SessionRec> =

@@ -34,9 +34,10 @@ object HandoverExport {
         val a = after ?: ""
         val got: List<Pair<String, Handover.Row>> = when (kind) {
             Handover.Kind.HOURS -> {
-                val h = if (after == null) Long.MIN_VALUE else after.substringBefore('|').toLong()
-                db.hoursAfter(self, h, if (after == null) "" else after.substringAfter('|'), n)
-                    .map { "${it.hourStart}|${it.appId}" to Handover.Hour(it.appId, it.hourStart, it.seconds) }
+                // cursor "appId|hourStart" (the hour last: an app id is never split by it)
+                val h = if (after == null) Long.MIN_VALUE else after.substringAfterLast('|').toLong()
+                db.hoursAfter(self, if (after == null) "" else after.substringBeforeLast('|'), h, n)
+                    .map { "${it.appId}|${it.hourStart}" to Handover.Hour(it.appId, it.hourStart, it.seconds) }
             }
             Handover.Kind.SESSIONS -> db.sessionsAfter(self, a, n).map { it.id to Handover.Session(it.appId, it.start, it.end) }
             Handover.Kind.EVENTS -> db.eventsAfter(self, a, n).map { it.id to Handover.Event(it.reminderId, it.slot, it.action, it.at) }

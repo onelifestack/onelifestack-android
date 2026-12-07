@@ -76,6 +76,30 @@ class RoomHandoverPagesTest {
         assertEquals(5, all(sql, Handover.Kind.EVENTS).size)
     }
 
+    /**
+     * Review of the fixes, finding 2: every page is an index range in the index's own order: no temporary sort, no
+     * full scan. (SQLite here, SQLCipher on the phone: the same planner.)
+     */
+    @Test fun everyPageReadsAnIndexRangeWithoutSorting() {
+        val queries = listOf(
+            "select * from st_usage_hour where device_id = 'me' and (app_id > 'a' or (app_id = 'a' and hour_start > 0)) order by app_id, hour_start limit 1001",
+            "select * from st_session where device_id = 'me' and id > 'x' order by id limit 1001",
+            "select * from st_reminder_event where device_id = 'me' and id > 'x' order by id limit 1001",
+            "select * from st_app where app_id > 'x' order by app_id limit 1001",
+            "select * from st_pickups where day > 'x' order by day limit 1001",
+        )
+        val db = room.openHelper.readableDatabase
+        for (q in queries) {
+            val plan = db.query("explain query plan $q").use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("detail"))) } }
+            assertFalse("sorted: $q -> $plan", plan.any { "TEMP B-TREE" in it })
+            assertTrue("an index range: $q -> $plan", plan.any { "INDEX" in it || "PRIMARY KEY" in it })
+        }
+        // the check itself catches the old hours order (by hour, then app), which sorted every page
+        val old = "select * from st_usage_hour where device_id = 'me' and (hour_start > 0 or (hour_start = 0 and app_id > 'a')) order by hour_start, app_id limit 1001"
+        val oldPlan = db.query("explain query plan $old").use { c -> buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("detail"))) } }
+        assertTrue("the old query sorted: $oldPlan", oldPlan.any { "TEMP B-TREE" in it })
+    }
+
     @Test fun hasDataLooksAtOneRow() {
         assertFalse(HandoverExport.hasData(sql, me))
         sql.tx { sql.putHour(UsageHourRec("desktop", "code.exe", t, 1800, "1764583200000-0000-desktop")) }
