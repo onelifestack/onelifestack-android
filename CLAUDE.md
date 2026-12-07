@@ -9,12 +9,16 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
-feat/issue-20 (from develop, develop merged in; PR #27): existing installs left on UTC by the skipped starters are
+feat/issue-20 (from develop, develop merged in incl. #26; PR #27): existing installs left on UTC by the skipped starters are
 repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps; `JobWiringTest`
 pins `remindersNow` to it; seen to fail with the call removed), and re-armed;
 the main app's twin is fixed the same way. Wellbeing never guesses the zone while signed in with sync on (owner
 ruling; the account's zone wins). Unit tests and lint pass; gate and `loop similar` not run (refused); the emulator
 pass is owed, run with the device passes (#25). Open for the owner: a pre-sync guess still goes up at first join. See STATUS.md.
+feat/issue-21 (from develop): My Digital Well Being's website in `wellbeing/site/` (`build.py`, as My Battery's) and
+`scripts/publish-wellbeing-site.sh`; not published. PR #26 fixes done: "Before publishing" checklist in the site's
+README (android #24, desktop #33, release URLs, `/app/`), `WEB_APP = ""`, hero visible without JS/motion, contrast
+read from `site.css`, "No ads" not "free". Never built here (Python refused), no screenshots (device pass #25).
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
 end + first save set it; zone line on Reminders). Installs onboarded before it stayed on UTC until a reminder save:
 fixed by feat/issue-20.
