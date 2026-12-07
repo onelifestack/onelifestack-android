@@ -173,6 +173,13 @@ class OlsApiTest {
         assertEquals("bad_reply", codeOf { api.listDevices("T") })
     }
 
+    /** Device pass finding 1: the server sends a keyless everyday device's keys as null; it reads as not keyed. */
+    @Test fun aKeylessEverydayDeviceReadsAsNotKeyed() = runBlocking {
+        val w = FakeWire().answer(200, """[{"id":"d1","name":"Chrome","kind":"web","boxPub":null,"signPub":null,"current":false,"live":true},""" +
+            """{"id":"d2","name":"Pixel","kind":"android","boxPub":"QQ==","signPub":"Qg==","current":false,"live":true}]""")
+        assertEquals(listOf(false, true), w.api().listDevices("T").map { it.keyed })
+    }
+
     /** Minor (phase 2c): no redirect is followed (a bearer or pair secret must not be replayed elsewhere). */
     @Test fun redirectsAreNeverFollowed() {
         val http = Http("https://ols.test", OkHttpClient(), ServerClock { 0 })

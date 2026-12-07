@@ -651,7 +651,8 @@ class AppController(
                 throw e
             }
             this.email = s.reply.user.email
-            // an account made just now in the browser (no devices, no check): its recovery code is made here
+            // an account made just now in the browser, or used only in My Digital Well Being (no keyed device, no check):
+            // its recovery code is made here
             val fresh = flows.freshForEmptyAccount(s)
             _screen.value = if (fresh != null) Screen.ShowRecovery(fresh) else Screen.EnterRecovery(s, empty = false)
         }
