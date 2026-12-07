@@ -116,6 +116,19 @@ class AccountFlowsTest {
         assertTrue(secrets.values.isEmpty())
     }
 
+    /** Review of #36: a device with only one key isn't keyless: it blocks a fresh code, at sign-in and at the claim. */
+    @Test fun aDeviceWithOnlyOneKeyStillBlocks() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.devices += FakeServerApi.Device("half", a.user.id, "B", "", "browser")
+        val f = flows()
+        assertNull(f.freshForEmptyAccount(f.signIn("a@b.c")))
+        server.devices.clear()
+        val fresh = f.freshForEmptyAccount(f.signIn("a@b.c"))!!
+        server.devices += FakeServerApi.Device("half2", a.user.id, "", "S", "browser2")
+        assertEquals(ACCOUNT_CHANGED, (runCatching { f.finish(fresh) }.exceptionOrNull() as FlowError).code)
+        assertNull(a.check)
+    }
+
     /** ... and one with keys that registers while the fresh code is on screen refuses the claim, as before. */
     @Test fun aKeyedDeviceAppearingNextToKeylessOnesStillRefusesTheClaim() = runTest {
         val a = server.addAccount("a@b.c")
