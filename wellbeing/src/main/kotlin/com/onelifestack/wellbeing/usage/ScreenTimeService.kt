@@ -292,10 +292,15 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     override suspend fun signedIn(): Boolean = accountView().signedIn
 
     /** The open screen's listener for a finished import (Home reads its card again); the latest replaces the last. */
-    @Volatile private var importDone: (() -> Unit)? = null
+    private val importListener = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    private val importDone: (() -> Unit)? get() = importListener.get()
 
     override fun onImportDone(listener: () -> Unit) {
-        importDone = listener
+        importListener.set(listener)
+    }
+
+    override fun clearImportDone(listener: () -> Unit) {
+        importListener.compareAndSet(listener, null)
     }
 
     /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */

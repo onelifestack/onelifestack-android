@@ -52,6 +52,7 @@ class HandoverCardTest {
         override suspend fun signedIn() = signedIn
         var importListener: (() -> Unit)? = null
         override fun onImportDone(listener: () -> Unit) { importListener = listener }
+        override fun clearImportDone(listener: () -> Unit) { if (importListener === listener) importListener = null }
         override suspend fun agreeHandover(mainSyncOn: Boolean) {
             yeses += mainSyncOn
             agreed = true
@@ -122,6 +123,17 @@ class HandoverCardTest {
         phone.importListener!!() // ...and said so
         advanceUntilIdle()
         assertNull("Home read the card again", c.home.handover)
+    }
+
+    /** Review of #36, 4: a controller that is gone (its view model cleared) no longer listens; a newer one stays. */
+    @Test fun aClosedControllerStopsListeningForTheImportButANewerOneKeepsIt() = runTest {
+        val old = onHome()
+        val newer = onHome()
+        val newest = phone.importListener
+        old.close()
+        assertTrue("the newer one still listens", phone.importListener === newest)
+        newer.close()
+        assertNull(phone.importListener)
     }
 
     /** Device pass finding 5: after an unlink this app is signed out, so the card offers Sign in, not "Turn sync on". */

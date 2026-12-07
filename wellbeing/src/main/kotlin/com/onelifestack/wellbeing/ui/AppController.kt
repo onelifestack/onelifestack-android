@@ -154,6 +154,9 @@ class AppController(
 
         /** [listener] runs (off the main thread) when a background import ends; the latest listener replaces the last. */
         fun onImportDone(listener: () -> Unit) = Unit
+
+        /** Stops [listener] (only if it is still the one listening: a newer screen's stays). */
+        fun clearImportDone(listener: () -> Unit) = Unit
     }
 
     /**
@@ -216,10 +219,15 @@ class AppController(
     /** Bumped by every read or change of the card: an older read that answers later is dropped. */
     private val offerReads = java.util.concurrent.atomic.AtomicLong()
 
+    /** Device pass finding 4: Home showed "Bringing your screen time over" until a tab change; now it reads again. */
+    private val importDone: () -> Unit = { (_screen.value as? Screen.Home)?.let { refreshHome() } }
+
     init {
-        // device pass finding 4: Home showed "Bringing your screen time over" until a tab change; now it reads again
-        screenTime.onImportDone { (_screen.value as? Screen.Home)?.let { refreshHome() } }
+        screenTime.onImportDone(importDone)
     }
+
+    /** The view model is gone (review of #36, 4): the service no longer holds this controller. */
+    fun close() = screenTime.clearImportDone(importDone)
 
     /** Reads the card again (its own read: the main app may take up to 3 s, Home's numbers never wait for it). */
     private fun loadOffer() {

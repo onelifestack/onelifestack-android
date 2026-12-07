@@ -96,6 +96,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    override fun onCleared() {
+        controller.close()
+        super.onCleared()
+    }
+
     private companion object {
         const val TAG = "MyDigitalWellBeing"
     }
