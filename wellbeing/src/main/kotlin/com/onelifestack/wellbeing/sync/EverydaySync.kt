@@ -541,6 +541,11 @@ object Everyday {
      * After an erase with no wipe point (unlinked, on-phone delete): the zone goes back as it was (value and stamp).
      * None was stored: this phone's zone is guessed, as the #16/#20 rule, even signed in with sync on (an erase leaves
      * the account's zone out of reach here).
+     *
+     * The zone put back is not queued: after an unlinked erase there is no account device to send it from (a later
+     * turn-on queues every stamped settings field, [backfill]); after the on-phone delete the server still holds it, as
+     * the zone was never deleted there. The guess goes through [Own.settings], which queues only with an account
+     * device ([NoOutbox]), with the lowest stamp, so the account's zone wins either way.
      */
     private fun putZoneBack(db: LocalStore, zone: Field?, phoneZone: String?) {
         if (zone != null) {
