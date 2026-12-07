@@ -3,6 +3,45 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 
 ## Wellbeing handover from the main app, one notification per slot (feat/issue-23 from develop 3efa9aa6, 2026-12-07)
 p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were never run (see "Not run").
+
+### Controller's rulings on the independent review of PR #30 (#32, 2026-12-07)
+PR #30 now says "Refs #23": the emulator pass is owed under #25. Each ruling is its own commit, not pushed.
+| Ruling | What changed | Test |
+|---|---|---|
+| 1 Sync gap | Main app: `Handover.State.syncOn`; the wellbeing app sends its sync on STATE and IMPORTED; the moved block says "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account…". Wellbeing: Home's handover card asks first ("Bring them over"), and when the main app syncs and this app doesn't, it says so and offers sync, switched on. Declined: the card says what happens once moved, then the gap, each with "Turn sync on" | `HandoverOfferTest`, `HandoverCardTest`, `OnboardingFlowTest.theMovedBlockSaysPlainly…`, `HandedOverTest`, `HandoverAnswersTest` |
+| 2 Fail open | `Lookup.Unknown`, a timeout, an exception or a main app too old to ask: this app shows its own reminders | `OneNotificationPerSlotTest`, `MainAppAskTest` |
+| 3 Screens react | The main app watches the mark (`HandedOver.changes()`): Reminders, Screen time and their pages leave for Home, the tabs go, Back skips them, saves are refused | `OnboardingFlowTest.aHandoverWhileRemindersIsOpen…`, `aScreenTimeReadStartedBeforeTheHandover…` |
+| 4 Re-import | Once handed over, `state()` reports `hasData` without opening the database; the wellbeing app imports again and tells again | `HandoverAnswersTest`, `ImportFromMainAppTest.handedOverThereButNoMarksHere…` (passed without a wellbeing change) |
+| 5 Import off Home | `refresh()` no longer imports. `MainAppImport`: single flight, run from the 15-minute job after the reminder check and in the background after the yes, with a 120 s deadline (`TooSlow`). Export pages by keyset (hours by `(app_id, hour_start)`, the primary key's order) | `MainAppImportTest` (10 s pages: `start()` returns at once), `RoomHandoverPagesTest` (incl. EXPLAIN QUERY PLAN, no sort) |
+| 6 Timeout | `MainAppAsk`, 3 s limit | `MainAppAskTest` (virtual time ends at 3000) |
+| 7 CI cache | `~/.m2/repository/org/robolectric`, keyed on the Robolectric version in `libs.versions.toml` | CI |
+
+Ruling 5's "`refresh()` still returns promptly" is tested on `MainAppImport`, because `refresh()` no longer calls the
+import at all.
+
+**Design choice (mine, for the owner):** the wellbeing app now asks before the first import. I read that from
+ruling 1's "handover screen" together with ruling 5's "after the user says yes". Without the yes nothing moves.
+
+**Review of the fixes** (android-reviewer on 8f69dc07..a6aa8863, without my reasoning):
+| Finding | Label | Done |
+|---|---|---|
+| 1 A re-import after the handover re-stamped old reminders | accepted | the main app's own stamps are kept, nothing queued. Test: `aReimportAfterTheHandoverKeepsTheMainAppsStamps…` |
+| 2 The hours page sorted the whole table per page | accepted | keyset in the primary key's order. Test: `everyPageReadsAnIndexRangeWithoutSorting` |
+| 3 After the yes the card promised more than was true | accepted | `Pending`: waiting for Usage Access, or under way; the gap is said as what happens once moved. Tests: `HandoverOfferTest`, `HandoverCardTest` |
+| 4 An older card read could bring the question back | accepted | generation guard. Test: `anOlderCardReadNeverBringsTheQuestionBack` (not shown failing first) |
+| 5 The card has no "Not now" | deferred to the owner | product choice |
+| 6 The gap line was stale on the flip; `showTab` could race the flip | accepted | the gap is read with the flip (test failed first: `aHandoverWatchedWhileHomeIsUpSaysTheGapAtOnce`); the race is closed by a re-check (no deterministic test) |
+| TalkBack: the sync row wasn't read as a switch | accepted | `toggleable(role = Switch)` |
+| Duplicates with an old main app or a blocked cross-app start | accepted risk | ruling 2 chooses two notifications over none |
+
+- **Ran here**: `:core:test :account:testDebugUnitTest :app:testDebugUnitTest :wellbeing:testDebugUnitTest
+  :app:lintDebug :wellbeing:lintDebug :app:assembleDebug :wellbeing:assembleDebug :app:compileDebugAndroidTestKotlin
+  :wellbeing:compileDebugAndroidTestKotlin` → BUILD SUCCESSFUL. core 81, account 51, app 458 (1 skipped), wellbeing
+  314 (1 skipped), 0 failed. `--rerun-tasks` failed on a Windows file lock (`:account` classes.jar held open), so
+  this run reused up-to-date tasks.
+- **Not run**: `loop gate android` (refused to this worker), adb and the emulator (the pass for #23 runs under #25).
+- **For the owner**: the card has no "Not now" (finding 5); the sync switch is on by default (ruling 1). The note
+  below about an old main app is reversed: it now gives **two** notifications per slot, not none.
 - **Main app (`:app`)**: `HandoverProvider` (authority `com.onelifestack.app.handover`, `call()` only, no query or
   writes) hands this phone's own usage hours, sessions, pickups and reminder events, the app names, and the reminders
   and settings over to My Digital Well Being. It is exported under the signature permission
@@ -55,11 +94,8 @@ p2b Task 4 (#13, #15 fix 2). Not done: the emulator pass and `loop gate` were ne
   checked on the Windows emulator: one slot giving one notification with both apps installed, and the main app's
   screens being gone after the import. Not checked against the plan text either: the web repo's p2b plan (Task 4)
   couldn't be read here (`gh api` refused, no `docs/vendor/` copy). The issue, #13 and #15 were read.
-- **For the owner**: with a main app from before this change installed, the wellbeing app shows **no** reminders at
-  all, including ones only it has, until the main app is updated or removed. That's wider than "not the same clock
-  reminder". It's needed because an old main app can't say which ones it shows.
-- **For the owner, first:** review finding 2 (deferred). With wellbeing sync off, which is the default, this phone's
-  usage stops reaching the account once the handover happens.
+- ~~With an old main app the wellbeing app shows no reminders~~: reversed by ruling 2 (fail open, duplicates instead).
+- ~~Review finding 2 (sync gap)~~: done under ruling 1 above.
 - **For the owner (cost):** the reinstall fix asks the main app on every wellbeing reminder check, so its process is
   started each time, permanently. After the handover it answers without opening its database. The alternative is to
   stop asking once told, which brings back two notifications per slot after a main-app reinstall.

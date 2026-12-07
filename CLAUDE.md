@@ -13,7 +13,9 @@ feat/issue-23 (from develop): p2b Task 4. The main app's `HandoverProvider` (sig
 time and reminders to My Digital Well Being. The wellbeing app imports once (idempotent) and tells it, then the main
 app hides Screen time/Reminders and stops its alarms. One notification per slot, including after a main-app
 reinstall. JVM and Robolectric tests, lint and assemble pass. Emulator pass and `loop gate` not run (refused), so the
-issue stays open. See STATUS.md.
+issue stays open. Then #32: the controller's rulings on PR #30's review (sync gap said and offered, reminders fail
+open, main-app screens react, re-import, import off Home with keyset paging, CI Robolectric cache) plus the review of
+those fixes. PR says "Refs #23"; the emulator pass is owed under #25. See STATUS.md.
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
 end + first save set it; zone line on Reminders). JVM-tested; gate, `loop similar` and the Asia/Kolkata emulator pass
 not run (refused). The main app's `startersChosen` has the same bug: needs an issue. See STATUS.md.
