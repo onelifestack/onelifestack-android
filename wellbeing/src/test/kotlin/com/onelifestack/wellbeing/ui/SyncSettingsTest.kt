@@ -273,6 +273,33 @@ class SyncSettingsTest {
         assertFalse(c.settings.busy)
     }
 
+    /** Review 3: unlinked elsewhere, the delete erased this phone's data: Settings doesn't say "nothing was deleted". */
+    @Test fun aDeleteAnsweredUnlinkedSaysSoNotNothingDeleted() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        val s = c.settings
+        assertTrue(db.hours.isEmpty())
+        assertNull("the notice says it all", s.error)
+        assertEquals(EverydayRunner.UNLINKED, s.view!!.syncNote)
+        assertFalse(s.busy)
+    }
+
+    @Test fun aDeleteWhenSignedOutSaysSignIn() = runTest {
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, "unauthorized", "You're signed out.") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_SIGNED_OUT, c.settings.error)
+    }
+
     @Test fun signedOutThereIsNoDelete() = runTest {
         account = AccountView(signedIn = false, holder = false)
         history()

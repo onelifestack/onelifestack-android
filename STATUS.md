@@ -51,6 +51,18 @@ Left over from #19 after PR #22. Robolectric is now in `:wellbeing`'s tests too 
     bare-404 tests (behavioural failures).
   - Never run red: `HttpBearerTest` (written with the fix), `SyncSettingsTest` (red only as compile errors).
   - Pins existing behaviour: `HistoryResetTest`.
+- **Review** (android-reviewer on 3efa9aa6..ac4fcd02, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | 1 With sync off, an unlinked phone is never erased: the round makes no call | deferred to the owner | noticing it needs a call (a refresh or the API) while sync is off, and "nothing leaves the phone until sync is on" forbids that. Delete everything still works |
+  | 2 Turning on with an unlinked sign-in erases history that never left the phone | rejected | API.md and R19 erase the device's local data on `device_unlinked` whatever its origin; the guard is only there so it happens once |
+  | 3 Every delete failure said "Nothing was deleted, check your connection" | accepted | test first: unlinked shows only the notice, a 401 says sign in, other failures say what stayed on the phone. `checkSoon` runs in a `finally` |
+  | 4 Leaving Settings mid-delete could skip the local clear after the server deleted | accepted | `EverydayRunner.deleteEverything` runs `NonCancellable`, still bounded |
+  | 5 After an API `device_unlinked`, the app still looked signed in, so the switch could erase again | accepted | test first: `TokenHolder.signOutUnlinked()` and `AccountClient.signOutUnlinked()` drop this app's own sign-in and keep the reason. The holder's sign-in is left to the main app |
+  | 6 `Retention.prune` parsed the whole outbox on every read | accepted | test first: the read's `pruneHere` drops rows only; the round's `prune` drops the outbox entries before the push |
+  | 7 The KDoc said a failed `UNLINKED` write is "said again" | accepted | comment fixed: it reads as a plain sign-out |
+  | a11y: "Deleted." isn't announced | accepted | Settings' note is a polite live region |
+  | a11y: focus lost when "Delete everything" is tapped; "Delete it all" has no warning colour | rejected | same pattern as the reminder delete already in the app |
 - **Not done (needs dependencies the owner hasn't approved):** Compose UI tests of the buttons (`ui-test-junit4`)
   and WorkManager tests (`work-testing`). Robolectric alone can't click Compose. The delete flow and the notices are
   tested at the controller and runner level.
@@ -60,7 +72,7 @@ Left over from #19 after PR #22. Robolectric is now in `:wellbeing`'s tests too 
   | core | 77 | 0 | 0 |
   | account | 57 | 0 | 0 |
   | app | 427 | 0 | 1 (already there) |
-  | wellbeing | 281 | 0 | 1 (already there) |
+  | wellbeing | 284 (after the review fixes) | 0 | 1 (already there) |
 
   `lintDebug` (wellbeing, account, app), `:wellbeing:assembleDebug assembleRelease`, `:app:assembleRelease` and
   `:wellbeing:compileDebugAndroidTestKotlin` all pass.

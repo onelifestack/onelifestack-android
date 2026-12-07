@@ -132,7 +132,9 @@ object Everyday {
     const val DELETE_CONFIRM = "Delete it all"
     const val DELETE_KEEP = "Keep it"
     const val DELETED = "Deleted. Your screen time and reminders are gone from our server and from this phone."
-    const val DELETE_FAILED = "Nothing was deleted. Check your connection and try again."
+    /** No answer, or a refusal: the server may not have deleted, and this phone kept everything. */
+    const val DELETE_FAILED = "Your screen time and reminders couldn't be deleted, so they're still on this phone. Check your connection and try again."
+    const val DELETE_SIGNED_OUT = "You're signed out, so nothing was deleted. Sign in again, then delete."
 }
 
 /**

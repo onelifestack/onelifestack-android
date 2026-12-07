@@ -369,7 +369,15 @@ class AppController(
         if (!s.deleteAsk || s.busy) return
         _screen.value = s.copy(busy = true)
         io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
-            del()
+            try {
+                del()
+            } catch (e: com.onelifestack.core.net.ApiError) {
+                log("delete everything: $e", null)
+                // unlinked elsewhere: this phone's data was erased and Sync & data's notice says so; nothing to add
+                val unlinked = e.status == 401 && e.code == com.onelifestack.core.net.ApiError.DEVICE_UNLINKED
+                tabs?.goSettings(error = if (unlinked) null else if (e.status == 401) Everyday.DELETE_SIGNED_OUT else Everyday.DELETE_FAILED)
+                return@io
+            }
             tabs?.goSettings(note = Everyday.DELETED)
         }
     }

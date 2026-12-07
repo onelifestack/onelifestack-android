@@ -101,6 +101,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         api = api,
         deviceName = ::deviceName,
         ping = { ping() },
+        forgetSignIn = account::signOutUnlinked,
     )
 
     /**

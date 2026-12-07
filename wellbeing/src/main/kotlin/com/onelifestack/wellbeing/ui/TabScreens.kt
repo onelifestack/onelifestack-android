@@ -50,8 +50,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -509,7 +511,8 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
     val tabs = model.tabs ?: return@Page
     val context = LocalContext.current
     Title("Settings")
-    s.note?.let { Body(it) }
+    // a result ("Deleted.", "You're signed in.") is read out by TalkBack, as an error is
+    s.note?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge) }
     s.error?.let { Error(it) }
     val v = s.view
     if (v == null) {

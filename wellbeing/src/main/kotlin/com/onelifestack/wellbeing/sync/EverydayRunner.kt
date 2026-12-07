@@ -37,6 +37,11 @@ class EverydayRunner(
     /** This phone's presence for each round's ping (the tracker and the screen); null: none. */
     private val ping: suspend () -> Ping? = { null },
     private val timeoutMs: Long = Everyday.TIMEOUT_MS,
+    /**
+     * After an unlinked erase: this app's own sign-in is dropped too (the web forgets it), so Settings offers Sign in
+     * rather than a switch that would only be refused again.
+     */
+    private val forgetSignIn: suspend () -> Unit = {},
 ) {
     private val mutex = Mutex()
 
@@ -76,7 +81,14 @@ class EverydayRunner(
     }
 
     /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
-    private suspend fun erase(db: LocalStore) = withContext(NonCancellable) { Everyday.eraseUnlinked(db, UNLINKED) }
+    private suspend fun erase(db: LocalStore) = withContext(NonCancellable) {
+        Everyday.eraseUnlinked(db, UNLINKED)
+        try {
+            forgetSignIn()
+        } catch (e: Exception) {
+            // the data is gone either way; the sign-in ends on its next refusal
+        }
+    }
 
     /** [block], erasing this phone's everyday data first when the server says it was unlinked elsewhere. */
     private suspend fun <T> unlinkedErases(db: LocalStore, block: suspend () -> T): T = try {
@@ -89,11 +101,14 @@ class EverydayRunner(
     /**
      * Settings' "Delete everything" (after its confirm): [Everyday.deleteEverything] on the server, then here. Signed in
      * only; works with sync on or off (the server may hold this phone's data from before). Throws the server's error,
-     * nothing deleted here then; unlinked elsewhere, this phone's data is erased anyway (and the error thrown).
+     * nothing deleted here then; unlinked elsewhere, this phone's data is erased anyway (and the error thrown). Not
+     * cancellable (bounded instead): once the server may have deleted, leaving Settings must not skip the local clear.
      */
-    suspend fun deleteEverything() = mutex.withLock {
-        val db = store()
-        unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api) } }
+    suspend fun deleteEverything() = withContext(NonCancellable) {
+        mutex.withLock {
+            val db = store()
+            unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api) } }
+        }
     }
 
     /**

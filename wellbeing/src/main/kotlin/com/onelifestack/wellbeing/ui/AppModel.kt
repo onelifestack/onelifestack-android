@@ -50,8 +50,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,
         deleteEverything = {
-            screenTime.everyday.deleteEverything()
-            ScreenTimeService.checkSoon(app) // the reminders went too: the next alarm is set again
+            try {
+                screenTime.everyday.deleteEverything()
+            } finally {
+                ScreenTimeService.checkSoon(app) // the reminders may have gone (deleted, or erased): the alarm is set again
+            }
         },
     )
 

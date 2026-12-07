@@ -95,6 +95,17 @@ class TokenHolder(
     suspend fun checkedRenew(failed: String): String? = renew(failed) ?: if (unlinked()) throw DeviceUnlinked() else null
 
     /**
+     * The API itself answered 401 `device_unlinked` (no refresh was tried: none can help): this sign-in is over, as if
+     * the refresh had been refused for that reason. Tokens dropped locally (the server already ended the session),
+     * [unlinked] kept. Nothing stored: nothing to do.
+     */
+    suspend fun signOutUnlinked() {
+        lock.withLock {
+            if (runCatching { secrets.getString(Secrets.ACCESS) }.getOrNull() != null) discard(unlinked = true)
+        }
+    }
+
+    /**
      * The last sign-in ended because this device was unlinked on another device or browser (the refresh was refused
      * with [TokenRefused.DEVICE_UNLINKED]), and nobody signed in or out since. Kept across restarts. Off the main thread.
      */
@@ -235,7 +246,8 @@ class TokenHolder(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // not kept: the next refusal or call says it again (the server keeps answering device_unlinked)
+            // not kept (`secret_store_write_failed`): this end then reads as a plain sign-out and nothing is erased;
+            // the tokens go anyway, so nothing more is sent from this sign-in
         }
         try {
             secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)

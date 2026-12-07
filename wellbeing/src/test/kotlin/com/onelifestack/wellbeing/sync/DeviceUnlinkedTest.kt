@@ -46,7 +46,8 @@ class DeviceUnlinkedTest {
 
     private val db = MemoryLocalStore()
     private val store = NoOutbox(db)
-    private val runner = EverydayRunner({ store }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") })
+    // as ScreenTimeService: the erase also drops this app's own sign-in, so Settings offers Sign in, not the switch
+    private val runner = EverydayRunner({ store }, api, { "Pixel" }, { now }, { ZoneId.of("UTC") }, forgetSignIn = holder::signOutUnlinked)
     private val device = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
     private fun signedIn(until: Long) = secrets.putAll(
@@ -94,6 +95,10 @@ class DeviceUnlinkedTest {
         assertEquals(ApiError.DEVICE_UNLINKED, e.code)
         assertEquals("not renewed: no refresh can help", 1, wire.seen.size)
         assertErased()
+        // review 5: the sign-in goes too (as the web forgets it), so the switch can't turn sync on and erase again
+        assertEquals(com.onelifestack.account.AccountState.SignedOut, holder.load())
+        assertNull(secrets.getString(Secrets.REFRESH))
+        assertTrue(holder.unlinked())
     }
 
     @Test fun deviceUnlinkedOnTheRefreshErases() = runBlocking {

@@ -124,4 +124,15 @@ class RetentionTest {
             left,
         )
     }
+
+    /** Review 6: the phone's own housekeeping (every read) leaves the outbox to the round, which prunes it before a push. */
+    @Test fun theReadsHousekeepingLeavesTheOutboxToTheRound() {
+        val db = MemoryLocalStore()
+        val now = ms("2026-12-05T12:00:00Z")
+        val old = ms("2025-11-06T00:00:00Z") - 3_600_000
+        db.tx { Own.hour(db, "0f8fad5b-d9cb-469f-a165-70867728950e", "com.x", old, 60, now) }
+        Retention.pruneHere(db, now, ZoneId.of("UTC"))
+        assertEquals("the row goes", 0, db.hours.size)
+        assertEquals("the queued change waits for the round's prune", 1, db.outbox(Int.MAX_VALUE).size)
+    }
 }

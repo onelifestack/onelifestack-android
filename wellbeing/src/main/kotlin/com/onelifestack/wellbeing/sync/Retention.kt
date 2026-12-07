@@ -53,10 +53,11 @@ object Retention {
     }
 
     /**
-     * The phone's own housekeeping, sync on or off (every read of screen time): [prune] in the account's zone when it
-     * has one, else [phone]'s, in one transaction.
+     * The phone's own housekeeping, sync on or off (every read of screen time): the rows [prune] deletes, in the
+     * account's zone when it has one, else [phone]'s, in one transaction. The outbox is left to the round's [prune]
+     * before its push, so a read never parses a long outbox (it grows while sync is paused).
      */
     fun pruneHere(db: LocalStore, nowMs: Long, phone: ZoneId) {
-        db.tx { prune(db, nowMs, zone(db, phone)) }
+        db.tx { db.dropOlderThan(cutoff(nowMs, zone(db, phone))) }
     }
 }

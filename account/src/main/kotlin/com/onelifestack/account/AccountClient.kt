@@ -134,6 +134,14 @@ class AccountClient(
         if (connect() == Source.OwnSignIn) own.checkedRenew(failed).also { _state.value = own.state.value }
         else accessToken()?.takeIf { it != failed }
 
+    /**
+     * The API answered 401 `device_unlinked`: this app's own sign-in is over ([TokenHolder.signOutUnlinked]). The
+     * holder's is left to the main app, which hears the same answer on its next call or refresh.
+     */
+    suspend fun signOutUnlinked() {
+        if (connect() == Source.OwnSignIn) own.signOutUnlinked().also { _state.value = own.state.value }
+    }
+
     suspend fun state(): AccountState {
         if (connect() == Source.OwnSignIn) return own.load().also { _state.value = it }
         val r = remote ?: return reconnected { state() }
