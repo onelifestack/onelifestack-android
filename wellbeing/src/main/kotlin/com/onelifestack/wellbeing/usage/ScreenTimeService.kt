@@ -31,6 +31,7 @@ import com.onelifestack.wellbeing.handover.AndroidMainApp
 import com.onelifestack.wellbeing.handover.ImportFromMainApp
 import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.handover.MainAppAsk
+import com.onelifestack.wellbeing.handover.MainAppImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.onelifestack.wellbeing.onboarding.Onboarding
@@ -224,24 +225,26 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     /**
      * Brings the main app's screen time and reminders over once ([ImportFromMainApp]), after onboarding; then the main
-     * app is told and stops its own. Safe to call on every start and from the job: done once, told once.
+     * app is told and stops its own. Run on the job ([readAndCheck]) and once in the background after the person's
+     * yes, never on Home's refresh (review #6); one at a time, with an overall deadline. Done once, told once.
      */
-    suspend fun importFromMainApp(): ImportFromMainApp.Result? {
-        if (!Onboarding.finished(secrets)) return null
-        val r = withContext(Dispatchers.IO) {
-            synchronized(importing) {
-                ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver).run()
+    val imports = MainAppImport(
+        importer = {
+            if (!Onboarding.finished(secrets)) null
+            else ImportFromMainApp(::store, mainApp, ::deviceId, System::currentTimeMillis, zone = { Retention.zone(store()) }, ready = ::readyToTakeOver)
+        },
+        scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
+        done = { r ->
+            if (r is ImportFromMainApp.Result.Imported) {
+                Log.i(TAG, "imported ${r.rows} rows from the main app (told: ${r.told})")
+                checkSoon(app) // the imported reminders: re-armed here
+                syncSoon(app) // and sent, when sync is on
+            } else if (r == ImportFromMainApp.Result.TooSlow) {
+                Log.w(TAG, "the main app's pages took too long: importing again on the next job")
             }
-        }
-        if (r is ImportFromMainApp.Result.Imported) {
-            Log.i(TAG, "imported ${r.rows} rows from the main app (told: ${r.told})")
-            checkSoon(app) // the imported reminders: re-armed here
-            syncSoon(app) // and sent, when sync is on
-        }
-        return r
-    }
-
-    private val importing = Any()
+        },
+        log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+    )
 
     // ---- the account ----
 
@@ -340,27 +343,14 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     /** This app's own Usage Access, asked of the system every time (a grant to the main app never counts here). */
     override fun hasAccess() = source.hasAccess()
 
-    /** Reads what's new, then today. */
+    /** Reads what's new, then today. Never waits on the main app: the import runs on the job ([imports]). */
     override suspend fun refresh(): Today {
-        importQuietly()
         readNow()
         return reader().today()
     }
 
-    /** [importFromMainApp], its failure only logged (tried again on the next start or job). */
-    private suspend fun importQuietly() {
-        try {
-            importFromMainApp()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "import from the main app failed", e)
-        }
-    }
-
-    /** One read and one reminder check, for the job. */
+    /** One read and one reminder check, then the import from the main app while it isn't done, for the job. */
     suspend fun readAndCheck() {
-        importQuietly()
         try {
             readNow()
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -371,6 +361,11 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         runCatching { remindersNow(read = false) }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             Log.w(TAG, "reminder check failed", it)
+        }
+        // after the check, so a slow main app never delays a reminder; the import re-arms the check itself
+        runCatching { imports.runNow() }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            Log.w(TAG, "import from the main app failed", it)
         }
     }
 

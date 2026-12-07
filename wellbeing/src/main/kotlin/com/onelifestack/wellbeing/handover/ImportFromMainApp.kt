@@ -57,6 +57,10 @@ class ImportFromMainApp(
     private val now: () -> Long,
     private val zone: () -> ZoneId,
     private val ready: () -> Boolean = { true },
+    /** A monotonic clock (ms) for [deadlineMs]; not [now], which stamps rows. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The whole read may take this long; past it nothing is written and the next run starts over. */
+    private val deadlineMs: Long = DEADLINE_MS,
 ) {
     sealed interface Result {
         /** No main app here: nothing read, nothing written. */
@@ -66,6 +70,9 @@ class ImportFromMainApp(
         data object NotYet : Result
 
         data object AlreadyDone : Result
+
+        /** The main app's pages took longer than the deadline: nothing written, nothing told; the next run tries again. */
+        data object TooSlow : Result
 
         /** Imported earlier; the main app was told only now. */
         data object Told : Result
@@ -91,7 +98,12 @@ class ImportFromMainApp(
         // imported before (a main app that forgot the handover): its reminders and settings are this app's now
         val again = db.tx { db.kv(FIRST) != null }
         val kinds = if (again) Handover.Kind.entries - setOf(Handover.Kind.REMINDERS, Handover.Kind.SETTINGS) else Handover.Kind.entries
-        val read = kinds.associateWith(::readAll)
+        val until = clock() + deadlineMs
+        val read = try {
+            kinds.associateWith { readAll(it, until) }
+        } catch (e: TooSlowException) {
+            return Result.TooSlow
+        }
         val me = self()
         val t = now()
         val n = db.tx {
@@ -111,11 +123,16 @@ class ImportFromMainApp(
         false
     }
 
-    private fun readAll(kind: Handover.Kind): List<Handover.Row> {
+    private class TooSlowException : Exception()
+
+    /** Every page of [kind]; past [until] ([clock]) it stops (a binder call can't be cut short: checked between pages). */
+    private fun readAll(kind: Handover.Kind, until: Long): List<Handover.Row> {
         val out = ArrayList<Handover.Row>()
         var after: String? = null
         do {
+            if (clock() > until) throw TooSlowException()
             val p = main.page(kind, after)
+            if (clock() > until) throw TooSlowException()
             out += p.rows
             check(p.next == null || p.next != after) { "the main app's pages don't move on" }
             after = p.next
@@ -216,6 +233,9 @@ class ImportFromMainApp(
          * [MainAppReminders.check]) brings usage and events only, so the reminders and settings edited here since stay.
          */
         const val FIRST = "handover.first"
+
+        /** How long one import may spend reading the main app's pages. */
+        const val DEADLINE_MS = 120_000L
 
         private const val MADE_UP = "0000000000000-"
     }
