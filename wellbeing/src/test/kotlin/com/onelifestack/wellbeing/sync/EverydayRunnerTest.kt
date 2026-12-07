@@ -301,6 +301,23 @@ class EverydayRunnerTest {
         assertTrue("the local history went too", db.hours.isEmpty())
     }
 
+    @Test fun deviceUnlinkedOnTheSwitchOffErases() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        r.turnOff() // no error for the person: off here either way
+        assertErased()
+    }
+
+    @Test fun deviceUnlinkedOnThePresencePingErases() = runTest {
+        val r = runner()
+        syncedWithData(r)
+        ping = Ping(now, now)
+        server.refuse = { if (it == "putPresence") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertErased()
+    }
+
     @Test fun aPlain401MeansSignInAgainAndErasesNothing() = runTest {
         val r = runner()
         val id = syncedWithData(r)

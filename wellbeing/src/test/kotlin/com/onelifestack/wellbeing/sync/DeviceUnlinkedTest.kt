@@ -88,7 +88,7 @@ class DeviceUnlinkedTest {
     @Test fun deviceUnlinkedOnTheApiErases() = runBlocking {
         signedIn(until = now + 600_000)
         synced()
-        wire.answer(401, """{"status":401,"title":"Unauthorized","code":"device_unlinked","detail":"This device was unlinked from your account"}""")
+        wire.answer(401, """{"status":401,"code":"device_unlinked","detail":"unlinked"}""")
 
         val e = roundFails()
 

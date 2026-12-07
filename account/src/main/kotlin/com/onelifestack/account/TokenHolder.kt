@@ -240,6 +240,14 @@ class TokenHolder(
      * the server said this device was unlinked elsewhere, kept as [Secrets.UNLINKED]; any other end clears it. Under [lock].
      */
     private fun discard(unlinked: Boolean = false) {
+        // the tokens first: while one is still stored, a caller outside the lock ([current]) clears the reason
+        try {
+            secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // `secret_store_write_failed`: SharedPreferences has already dropped them in memory
+        }
         try {
             if (unlinked) secrets.putAll(mapOf(Secrets.UNLINKED to "1".encodeToByteArray()))
             else secrets.remove(Secrets.UNLINKED)
@@ -247,14 +255,7 @@ class TokenHolder(
             throw e
         } catch (e: Exception) {
             // not kept (`secret_store_write_failed`): this end then reads as a plain sign-out and nothing is erased;
-            // the tokens go anyway, so nothing more is sent from this sign-in
-        }
-        try {
-            secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // `secret_store_write_failed`: SharedPreferences has already dropped them in memory
+            // the tokens are gone anyway, so nothing more is sent from this sign-in
         }
         publish(AccountState.SignedOut)
     }

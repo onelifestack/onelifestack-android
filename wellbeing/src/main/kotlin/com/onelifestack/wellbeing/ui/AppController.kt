@@ -40,6 +40,11 @@ class AppController(
      * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteEverything]). Null: no such button (tests of the rest).
      */
     private val deleteEverything: (suspend () -> Unit)? = null,
+    /**
+     * Set when this phone was unlinked from the account elsewhere and its everyday data erased
+     * ([com.onelifestack.wellbeing.sync.UnlinkedNotice]): told above every screen until the person dismisses it.
+     */
+    private val unlinkedNotice: Notice? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -73,9 +78,37 @@ class AppController(
     @Volatile private var noticeDismissed = false
 
     private fun readNotice() {
+        readUnlinked()
         val n = resetNotice ?: return
         if (noticeDismissed) return
         _historyReset.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    private val _unlinked = MutableStateFlow(false)
+
+    /** "This phone was unlinked … erased here" shows above every screen while true. */
+    val unlinked: StateFlow<Boolean> = _unlinked
+
+    /** An OK being stored: a read meanwhile mustn't show the notice again. */
+    @Volatile private var unlinkedDismissing = false
+
+    private fun readUnlinked() {
+        val n = unlinkedNotice ?: return
+        if (unlinkedDismissing) return
+        _unlinked.value = runCatching { n.pending() }.onFailure { log("notice not read", it) }.getOrDefault(false)
+    }
+
+    /** "OK" under the unlinked notice: gone for good (until another unlink). */
+    fun dismissUnlinked() {
+        unlinkedDismissing = true
+        _unlinked.value = false
+        io {
+            try {
+                unlinkedNotice?.seen()
+            } finally {
+                unlinkedDismissing = false
+            }
+        }
     }
 
     /** "OK" under the notice: it never shows again (until another reset). */

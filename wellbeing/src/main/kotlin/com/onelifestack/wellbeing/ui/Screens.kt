@@ -35,20 +35,25 @@ fun AppScreens(model: AppController, screen: Screen) {
     // Screens the app may start on leave it on Back (Nav.Back.Exit); everything else is handled by Nav.
     BackHandler(enabled = Nav.back(screen) != Nav.Back.Exit) { model.back() }
     val reset by model.historyReset.collectAsStateWithLifecycle()
+    val unlinked by model.unlinked.collectAsStateWithLifecycle()
     Column {
-        if (reset) HistoryResetNotice(model::dismissHistoryReset)
+        if (reset) OneTimeNotice(HISTORY_RESET, model::dismissHistoryReset)
+        if (unlinked) OneTimeNotice(com.onelifestack.wellbeing.sync.EverydayRunner.UNLINKED, model::dismissUnlinked)
         Box(Modifier.weight(1f)) { WithTabBar(screen, model) { ScreenBody(model, screen) } }
     }
 }
 
-/** Once after a lost Keystore key: the database could not be read, so it started anew. */
+/**
+ * Told once above every screen, until OK: after a lost Keystore key (the database could not be read, so it started
+ * anew), or after this phone was unlinked from the account elsewhere (its everyday data erased).
+ */
 @Composable
-private fun HistoryResetNotice(onOk: () -> Unit) = Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+private fun OneTimeNotice(text: String, onOk: () -> Unit) = Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(HISTORY_RESET, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
         TextButton(onClick = onOk, modifier = Modifier.heightIn(min = 48.dp)) { Text("OK") }
     }
 }

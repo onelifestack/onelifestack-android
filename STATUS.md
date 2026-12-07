@@ -28,8 +28,17 @@ Left over from #19 after PR #22. Robolectric is now in `:wellbeing`'s tests too 
       happens once.
     - Later rounds make no call (no device), so `syncNow` no longer retries forever.
     - Any other 401 erases nothing.
-  - **The notice:** it shows in Settings → Sync & data (as `REMOVED` does) until sync is turned on again. It isn't
-    shown on Home.
+  - **The notice:** `UnlinkedNotice` (kv `everyday.notice`, written in the erase's transaction) shows above every
+    screen like the history-reset notice (`OneTimeNotice`, polite live region, a 48 dp OK) until OK, and in Settings →
+    Sync & data meanwhile. OK removes it for good. Tests: `theUnlinkedNoticeShowsAboveEveryScreenUntilOk` (red first)
+    and `aRemovedPhonesNoteIsNotTheUnlinkedBanner`.
+  - **Sign-in:** an API `device_unlinked` also drops this app's own sign-in (`signOutUnlinked`), as the web forgets
+    it. The main app's sign-in is left to the main app.
+  - **Not covered (owner's decision):** with sync off the job makes no call, so an unlink isn't noticed until sync is
+    turned on again or Delete everything is used.
+    - This app's own sign-in: noticing would need a refresh while sync is off.
+    - The main app's sign-in: the main app refreshes anyway, so asking it over the binder each round would notice it
+      with no new traffic. That's a choice, not done here.
 - **3 Bare 404:** a push answered 404 now asks `GET /api/devices` first. Re-registering happens only when this device
   is really gone. Otherwise the round fails and the outbox stays.
 - **4 `Retention.zone`:** `"Not/AZone"` was already safe: `AccountSettings.read` drops an unparseable zone, so
@@ -72,14 +81,21 @@ Left over from #19 after PR #22. Robolectric is now in `:wellbeing`'s tests too 
   | core | 77 | 0 | 0 |
   | account | 57 | 0 | 0 |
   | app | 427 | 0 | 1 (already there) |
-  | wellbeing | 284 (after the review fixes) | 0 | 1 (already there) |
+  | wellbeing | 288 (after the review fixes and the notice) | 0 | 1 (already there) |
 
   `lintDebug` (wellbeing, account, app), `:wellbeing:assembleDebug assembleRelease`, `:app:assembleRelease` and
   `:wellbeing:compileDebugAndroidTestKotlin` all pass.
+- **More tests:** `deviceUnlinkedOnTheSwitchOffErases` and `deviceUnlinkedOnThePresencePingErases`. They pin code
+  from the first commit and were never seen red.
+- **`TokenHolder.discard`:** removes the tokens before writing the unlink reason. Otherwise a token read outside the
+  lock could clear it in between.
+- **Not reviewed:** the review-fix commit and the notice commit came after the reviewer's range (3efa9aa6..ac4fcd02).
 - **Not run:**
-  - `loop gate` (it needs approval, refused here).
-  - Any emulator or phone run.
-  - The 360 dp, font scale 2.0 and TalkBack checks of the history-reset notice and the new button.
+  - `loop gate`: refused (it needs approval this worker can't give).
+  - Any emulator or phone run: `adb` was refused.
+  - The 360 dp, font scale 2.0 and TalkBack checks of the history-reset notice, the unlinked notice and the new
+    button. Their code follows the existing patterns (48 dp minimum, theme text styles, live regions); that is not a
+    device check.
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in

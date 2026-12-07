@@ -14,6 +14,7 @@ import com.onelifestack.wellbeing.sync.FakeEverydayServer
 import com.onelifestack.wellbeing.sync.LocalDevice
 import com.onelifestack.wellbeing.sync.NoOutbox
 import com.onelifestack.wellbeing.sync.Own
+import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import com.onelifestack.wellbeing.usage.Today
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -104,6 +105,7 @@ class SyncSettingsTest {
             turnOffSync = runner::turnOff,
             account = signIn,
             deleteEverything = { runner.deleteEverything() },
+            unlinkedNotice = UnlinkedNotice { store },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
@@ -298,6 +300,47 @@ class SyncSettingsTest {
         advanceUntilIdle()
         assertTrue(db.hours.isNotEmpty())
         assertEquals(Everyday.DELETE_SIGNED_OUT, c.settings.error)
+    }
+
+    // ---- unlinked from another device: the one-time notice ----
+
+    /** Erased by the job (app closed): told above every screen, once, until OK; not again in a new start. */
+    @Test fun theUnlinkedNoticeShowsAboveEveryScreenUntilOk() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        assertFalse(c.unlinked.value)
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        runCatching { runner.round() } // the job's round
+
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertTrue("told on Home, where the erased data is missed", c.unlinked.value)
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        assertTrue(c.unlinked.value)
+        assertEquals(EverydayRunner.UNLINKED, c.settings.view!!.syncNote)
+
+        c.dismissUnlinked()
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertNull("seen: gone for good", Sync.notice(db))
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertFalse("a new start doesn't tell it again", settings().unlinked.value)
+    }
+
+    @Test fun aRemovedPhonesNoteIsNotTheUnlinkedBanner() = runTest {
+        history()
+        val c = settings()
+        turnOn(c)
+        server.unlink(db.kv(Sync.DEVICE)!!) // removed (404 on the push), not device_unlinked: no erase, no banner
+        runner.round()
+        c.goTab(Tab.HOME)
+        advanceUntilIdle()
+        assertFalse(c.unlinked.value)
+        assertEquals(EverydayRunner.REMOVED, Sync.notice(db))
     }
 
     @Test fun signedOutThereIsNoDelete() = runTest {

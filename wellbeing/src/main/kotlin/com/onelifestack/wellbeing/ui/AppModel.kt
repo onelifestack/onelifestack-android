@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.sync.SyncedReminders
+import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.ScreenTimeService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,
+        unlinkedNotice = UnlinkedNotice(screenTime::store),
         deleteEverything = {
             try {
                 screenTime.everyday.deleteEverything()
