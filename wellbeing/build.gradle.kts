@@ -109,6 +109,14 @@ dependencies {
     testImplementation(libs.org.json)
     // Android pieces on the JVM (the owner approved Robolectric on 6 Dec 2026), as in :account
     testImplementation(libs.robolectric)
+    // Compose UI tests under Robolectric (PR #31 ruling 2: the notice at 360x640 dp and font scale 2.0). The test
+    // manifest adds the empty host activity to debug builds only.
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    // lifts its androidx.test pieces to the versions the instrumented tests already use
+    testImplementation(libs.test.core)
+    testImplementation(libs.test.junit)
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.core)
