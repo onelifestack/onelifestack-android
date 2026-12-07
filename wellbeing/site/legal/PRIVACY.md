@@ -1,6 +1,6 @@
 # My Digital Well Being privacy policy
 
-_Last updated: 2026-12-06. Plain words first; nothing here is hidden in small print._
+_Last updated: 2026-12-07. Plain words first; nothing here is hidden in small print._
 
 **My Digital Well Being works without an account. On your phone, your screen time and reminders stay on the phone unless you sign in and turn sync on. Sync is off until you switch it on, and you can delete everything at any time.**
 
@@ -38,10 +38,10 @@ When a device syncs, it also tells the server whether it is in use right now and
 - **Your reminders, settings and the names of your apps and devices** stay until you delete them.
 
 ## Deleting {#delete}
-- **Everything synced:** in the web app, **Settings > Sync & data > Delete all screen-time data**; the phone and desktop apps have the same choice under **Settings > Sync & data**. It deletes your data from our server at once, and every device with sync on clears its own copy the next time it syncs. A device with sync off keeps its own copy until you delete it there or uninstall.
+- **Everything synced:** in the web app, **Settings > Sync & data > Delete all screen-time data**; the phone app has the same choice under **Settings > Sync & data**. It deletes your data from our server at once, and every phone with sync on clears its own copy the next time it syncs. A phone with sync off keeps its own copy until you delete it there or uninstall.
 - **Turning sync off** stops sending anything new. What is already on the server stays until you delete it; screen time and reminder history also go after 13 months, as above.
 - **Only this phone:** uninstall the app. That deletes everything it kept.
-- **Removing a device:** when you remove a phone or computer from your account from another device or the web app, that device erases its own copy of your data the next time it connects. Signing out on a device itself never erases anything there.
+- **Removing a phone:** when you remove a phone from your account from another device or the web app, that phone erases its own copy of your data the next time it connects. Signing out on the phone itself never erases anything there.
 - **Your whole account:** write to {EMAIL} from the address you signed up with. See [Delete your data](/support/#delete).
 
 ## What we never do {#never}

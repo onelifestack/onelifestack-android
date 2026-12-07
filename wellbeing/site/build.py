@@ -5,16 +5,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SRC, DIST, LEGAL = ROOT / "src", ROOT / "dist", ROOT / "legal"
-# Screenshots of the app, taken on the Windows emulator with sample data only (README.md). Each shows once its file
-# is here; none yet, so the gallery is left out until they are.
+# Screenshots of the app, taken on the Windows emulator with sample data only (shots/README.md). Each shows once its
+# file is here (names in GALLERY); with none, the gallery is left out.
 SHOTS = ROOT / "shots"
 
 # ---------- the one place to change the address (owner: production domains not decided yet) ----------
 DOMAIN = "mydigitalwellbeing.onelifestack.com"
 BASE = f"https://{DOMAIN}"
 # The web app (onelifestack-app's wellbeing role) under the same domain, served by its own deploy, not from this dist.
-# "" turns every web-app link into "coming soon".
-WEB_APP = "/app/"
+# "" turns every web-app link into "coming soon". Set it to "/app/" only once that deploy answers there (README,
+# "Before publishing").
+WEB_APP = ""
 EMAIL = "hello@onelifestack.com"
 # Store links only once real listings exist; until then "coming soon". Android: closed test, not on Play.
 # Windows: the installer goes on onelifestack-desktop's GitHub releases once one is published.
@@ -149,7 +150,7 @@ FAQ = [
  ("Why did a reminder come late?", "Your phone saves battery by holding back apps that aren't open, so a reminder can come a few minutes late. If a set-time reminder is more than 10 minutes late, the app skips it and waits for the next one, so you never get a pile of old reminders at once."),
  ("Can I pick quiet hours?", "Yes. In Settings, choose the times when no reminders show, for example 22:00 to 07:00."),
  ("Which devices does it run on?", "Android 8.0 and newer, and Windows computers. The web app works in a current browser."),
- ("Is it free?", "Yes. There are no ads and nothing to buy."),
+ ("Are there ads?", "No. There are no ads, and nothing in the app tracks you."),
 ]
 # The app's screens, by file name in shots/ (only the ones present are shown). Sample data only.
 GALLERY = [
@@ -188,9 +189,9 @@ def home():
 <h1>See where your day goes.</h1>
 <p class="lead">Your phone and your computer each keep their own count, so the whole day is hard to see. My Digital Well Being puts your screen time from all of them in one place, and gives you a gentle nudge to drink water, stretch and rest your eyes.</p>
 <div class="cta-row">{web_button("primary")}<a class="btn ghost" href="#surfaces">Phone and Windows</a></div>
-<p class="note">Free. Works without an account on your phone. Syncing between devices is your choice.</p></div>
+<p class="note">Works without an account on your phone. Syncing between devices is your choice.</p></div>
 {hero_art()}</div></section>
-<div class="promise"><div class="wrap"><ul><li>Free, no ads</li><li>No account needed on the phone</li><li>Sync only if you turn it on</li><li>Delete everything, any time</li></ul></div></div>
+<div class="promise"><div class="wrap"><ul><li>No ads</li><li>No account needed on the phone</li><li>Sync only if you turn it on</li><li>Delete everything, any time</li></ul></div></div>
 <section id="what"><div class="wrap"><div class="section-head"><p class="eyebrow">What it does</p><h2>One honest picture of your screen time.</h2><p>No scores and no guilt. Just where the time went, on every device you use, so you can decide what to do with it.</p></div><div class="grid">{feats}</div></div></section>
 <section id="reminders" class="tint"><div class="wrap"><div class="section-head"><p class="eyebrow">Gentle reminders</p><h2>Small nudges, at the right moment.</h2><p>Pick from four ready-made ones, change them, or write your own: at set times, every so many minutes, or after a stretch of screen use. Each reminder offers Snooze 10 min and Skip, and a Done button when you want to count it.</p></div>
 <ol class="steps">{rems}</ol>
@@ -217,7 +218,7 @@ def support():
 <h2 id="delete">Delete your data</h2>
 <p>You can delete your data yourself at any time, or ask us to do it. Deleting is for good: we can't bring it back.</p>
 <h3>Everything synced to your account</h3>
-<p>In the web app, open <strong>Settings &gt; Sync &amp; data</strong> and choose <strong>Delete all screen-time data</strong>. The phone and Windows apps have the same choice under <strong>Settings &gt; Sync &amp; data</strong>. This deletes your screen time, reminders and settings from our server straight away, and every device with sync on clears its own copy the next time it syncs. A device with sync off keeps its own copy until you delete it there or uninstall.</p>
+<p>In the web app, open <strong>Settings &gt; Sync &amp; data</strong> and choose <strong>Delete all screen-time data</strong>. The phone app has the same choice under <strong>Settings &gt; Sync &amp; data</strong>. This deletes your screen time, reminders and settings from our server straight away, and every phone with sync on clears its own copy the next time it syncs. A phone with sync off keeps its own copy until you delete it there or uninstall.</p>
 <h3>What is only on your phone</h3>
 <p>Uninstall My Digital Well Being. Its data lives only in the app's private storage, so uninstalling deletes all of it. It is never in Android's cloud backup.</p>
 <h3>Your whole account</h3>
@@ -272,26 +273,45 @@ def og_png(w=1200, h=630, size=300):
         return (*(c or (0xDC, 0xE6, 0xFD)), 255)
     return png(w, h, px, ss=1)  # one sample a pixel: 1200×630 in pure Python stays quick
 
-# ---------- contrast check (WCAG AA 4.5:1, light and dark; the colours of src/site.css) ----------
+# ---------- contrast check (WCAG AA, light and dark), with the colours read from src/site.css ----------
 def lum(h):
     c = [int(h[i:i+2], 16) / 255 for i in (1, 3, 5)]
     c = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in c]
     return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
 def ratio(a, b):
     la, lb = sorted((lum(a), lum(b)), reverse=True); return (la + .05) / (lb + .05)
-LIGHT = {"bg": "#FFFFFF", "surface": "#FFFFFF", "tint": "#F5F8FD", "blue": "#DCE6FD", "outline": "#E1E8F4"}
-DARK = {"bg": "#0F1115", "surface": "#1B1F27", "tint": "#171A21", "blue": "#1C3F86", "outline": "#2C3240"}
+
+def css_tokens(css):
+    """site.css's colour tokens as (light, dark): light is the first :root block, dark is light with the :root inside
+    @media (prefers-color-scheme: dark) laid over it."""
+    tok = lambda m: dict(re.findall(r"--([\w-]+):\s*(#[0-9A-Fa-f]{6})\b", m.group(1))) if m else {}
+    light = tok(re.search(r":root\s*\{([^}]*)\}", css))
+    return light, {**light, **tok(re.search(r"prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}", css))}
+
+# (foreground token, background token, minimum ratio), checked in both schemes. Text is 4.5:1. A control's edge (the
+# ghost button's --control) and the focus ring (--primary) are 3:1 on every background they sit on. The device bars
+# and the sample notification in the hero are decoration (aria-hidden), so they are not in the list.
+TEXT_ON = ("bg", "surface", "tint", "blue", "soon")
+CONTRAST = ([(fg, bg, 4.5) for fg in ("ink", "muted") for bg in TEXT_ON]
+            + [("link", bg, 4.5) for bg in ("bg", "surface", "tint", "soon")]
+            + [("on-primary", "primary", 4.5), ("promise-ink", "promise-bg", 4.5)]
+            + [(fg, bg, 3) for fg in ("control", "primary") for bg in ("bg", "surface", "tint")])
+
+def border_misuse(css):
+    """--border is below 3:1 on purpose (cards and rules): the selectors that use it for text or a control's edge."""
+    return [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if "var(--border)" in body
+            and (re.search(r"(?<![-\w])color:\s*var\(--border\)", body) or re.search(r"\.btn|button|summary|input|select", sel))]
+
 def check_contrast():
-    pairs = []
-    for name, (ink, muted, link), bgs in [("light", ("#111827", "#3F4A5C", "#1A56DB"), LIGHT), ("dark", ("#E4E8F0", "#C3CAD8", "#8AB4F8"), DARK)]:
-        for bn, b in bgs.items():
-            pairs += [(ink, b, f"{name} ink/{bn}"), (muted, b, f"{name} muted/{bn}")]
-            if bn != "blue": pairs.append((link, b, f"{name} link/{bn}"))
-    # buttons, the promise strip, the disabled ("coming soon") button, the skip link
-    pairs += [("#FFFFFF", "#1A56DB", "on-primary"), ("#062E6F", "#8AB4F8", "dark on-primary"),
-              ("#111827", "#E1E8F4", "coming soon"), ("#E4E8F0", "#2C3240", "dark coming soon"),
-              ("#DCE6FD", "#1A56DB", "promise"), ("#062E6F", "#8AB4F8", "dark promise")]
-    return [(n, round(ratio(a, b), 2)) for a, b, n in pairs if ratio(a, b) < 4.5]
+    css = (SRC / "site.css").read_text(encoding="utf-8")
+    problems = []
+    for scheme, tokens in zip(("light", "dark"), css_tokens(css)):
+        for fg, bg, need in CONTRAST:
+            gone = [t for t in (fg, bg) if t not in tokens]
+            if gone: problems.append(f"contrast {scheme}: no --{gone[0]} colour in site.css"); continue
+            r = ratio(tokens[fg], tokens[bg])
+            if r < need: problems.append(f"contrast {scheme} {fg} on {bg}: {r:.2f}, needs {need}")
+    return problems + [f"site.css: {s} uses --border (decoration only) for text or a control; use --control" for s in border_misuse(css)]
 
 def main():
     if DIST.exists(): shutil.rmtree(DIST)
@@ -304,7 +324,7 @@ def main():
         if (SHOTS / f).exists(): shutil.copy(SHOTS / f, DIST / "assets/shots" / f)
 
     pages = {"/": shell("/", "My Digital Well Being: your screen time in one place, and gentle reminders",
-                        "Your screen time from your phone and computers in one place, and gentle reminders to drink water, stretch and rest your eyes. Free, no ads; sync is your choice.", home())}
+                        "Your screen time from your phone and computers in one place, and gentle reminders to drink water, stretch and rest your eyes. No ads; sync is your choice.", home())}
     pages["/privacy/"] = article("/privacy/", "Privacy policy", "What My Digital Well Being keeps, where, for how long, and how to delete it. In plain words.", md(fill((LEGAL / "PRIVACY.md").read_text(encoding="utf-8"))), "Privacy policy")
     pages["/support/"] = article("/support/", "Support", "Get help with My Digital Well Being, or delete your data.", support(), "Support")
     for path, h in pages.items():
@@ -338,11 +358,13 @@ def check(pages):
         for url in re.findall(r'href="(https?://[^"]*)"', h):
             if not re.match(rf"https://({re.escape(DOMAIN)}|onelifestack\.com|play\.google\.com|github\.com)(/|$)", url): problems.append(f"{path}: unexpected outside link {url}")
     if 'id="delete"' not in pages["/support/"]: problems.append("/support/: the #delete section Play needs is missing")
-    for n, r in check_contrast(): problems.append(f"contrast {n}: {r}")
+    problems += check_contrast()
     if "http://" in (DIST / "assets/site.css").read_text(encoding="utf-8"): problems.append("css has an insecure url")
     return problems
 
 if __name__ == "__main__":
     pr = main()
     if pr: print("\n".join(pr)); sys.exit(1)
-    print("site built:", sum(1 for _ in DIST.rglob("*.html")), "pages;", sum(1 for f, _, _ in GALLERY if (SHOTS / f).exists()), "screenshots")
+    missing = [f for f, _, _ in GALLERY if not (SHOTS / f).exists()]
+    print("site built:", sum(1 for _ in DIST.rglob("*.html")), "pages;", len(GALLERY) - len(missing), "screenshots",
+          f"(to add in wellbeing/site/shots/: {', '.join(missing)})" if missing else "")

@@ -15,6 +15,11 @@ case "$branch" in
        exit 1
      fi ;;
 esac
+# The copy is written for the release and leans on work that may not be merged yet: the owner ticks the list first.
+if [ "${LAUNCH_CHECKLIST:-}" != "done" ]; then
+  echo "Tick 'Before publishing' in wellbeing/site/README.md first, then run with LAUNCH_CHECKLIST=done." >&2
+  exit 1
+fi
 python3 wellbeing/site/build.py
 work=wellbeing/site/.publish
 if [ ! -d "$work/.git" ]; then

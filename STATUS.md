@@ -16,19 +16,27 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   13 months for usage hours, sessions and reminder events (settings, reminders, app and device records don't age);
   presence only in server memory, 10 minutes. The page makes no claim about encryption at rest on the server: the
   owner can add one once the deployment provides it.
-- **Claims written "as it will be" (not true of develop's Android app yet), as the issue allows:**
-  1. "Delete all screen-time data" under **Settings > Sync & data** on the phone (privacy `#delete`, support `#delete`;
-     the home page's "Delete everything, any time" and the FAQ lean on it too): `Everyday.deleteEverything` exists,
-     no screen calls it yet (rest of #19). The web app has it today.
-  2. A phone removed from the account from another device erases its own copy (rest of #19). On develop it does the
-     opposite on purpose: it keeps its rows and registers again under a new id (`Everyday.ensureDevice`).
-  3. The same two on the Windows app (onelifestack-desktop, not readable from here).
-  4. Sign-in and sync at all in a **release** build: `SERVER_URL` and `ACCOUNTS_URL` are empty in release until the
-     owner names the production servers, so a released phone can't sign in or sync yet.
-  5. The web app at `/app/` (`WEB_APP`), linked from the hero, the surfaces and the footer: GitHub Pages alone can't
-     serve it (README step 5). Set `WEB_APP = ""` before publishing if it isn't there; the links become "coming soon".
+- **Claims written for the release:** listed, each with its issue, the copy it backs and how to check it, in
+  `wellbeing/site/README.md` **Before publishing**; the publish script refuses to run without `LAUNCH_CHECKLIST=done`.
+  Phone delete-everything and the erase on an unlink from elsewhere (android #24), release `SERVER_URL` and
+  `ACCOUNTS_URL` (empty in `wellbeing/build.gradle.kts` `release`), the web app at `/app/`. Windows (desktop #33) is no
+  longer claimed: the delete and erase lines name the web app and the phone only, because the desktop erase is in open
+  PRs (#32, #35), not on its `develop`. The desktop code itself was not readable from this session (`gh api` and code
+  search refused), so that is judged from the PR list, not the code.
   For the owner (policy, not code): account deletion by email, "not made for children under 13", "we use it only to
-  run My Digital Well Being", and whether `hello@onelifestack.com` is the address to show.
+  run My Digital Well Being", and whether `hello@onelifestack.com` is the address to show; "free" (the site now says
+  only "No ads").
+- **PR #26 review fixes (2026-12-07):** the checklist above; `WEB_APP = ""` (the hero's main button reads "Web app:
+  coming soon"); the hero shows in a static render: motion only behind `.motion` (set by `site.js`), no start state
+  with zero opacity or width, the bars no longer paused at their start while the card is off screen (at 360 px it
+  is), the scroll reveal only shifts; the contrast check reads the tokens from `site.css`, checks controls and the
+  focus ring at 3:1, and fails on `--border` used for text or a control (the ghost button now uses a new `--control`,
+  #64748B light / #94A3B8 dark, by hand 4.8:1 and 7.4:1 on the page); "Free" removed; `shots/README.md` lists the
+  screenshot names and the build names the missing ones; `dist/` and `.publish/` git-ignored. The FAQ's `details`
+  keep `--border` (its summary text identifies the control).
+  **Not run:** the build (`python wellbeing/site/build.py`, `python -c` and `node -e` all refused; only
+  `python --version` ran), so the new contrast code and the motion change are desk-checked only, never executed or
+  rendered; no 360 px render; `loop gate` (no app code changed).
 - **Review** (android-reviewer on the first version of this diff, before the squash, without my reasoning):
   | Finding | Label | Done |
   |---|---|---|
@@ -54,8 +62,9 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   appears once PNGs are put in `wellbeing/site/shots/` (README). Copying the Inter font from My Battery was refused, so
   the site uses system fonts. `loop gate` not tried (refused in every earlier session; no app code changed). The
   publish script was never run, no `-site` repo, Pages or DNS was touched, nothing pushed.
-- **To check by the owner (or a session allowed to run Python):** `python3 wellbeing/site/build.py` must print
-  `site built: 4 pages; 0 screenshots`; then preview at 360 px, light and dark, and capture the pages for the PR.
+- **To check by the owner (or a session allowed to run Python):** `python3 wellbeing/site/build.py` must exit 0 and
+  print `site built: 4 pages; 0 screenshots (to add in wellbeing/site/shots/: 01-home.png, …)`; then preview at
+  360 px, light and dark, with and without JS, and capture the pages for the PR.
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in

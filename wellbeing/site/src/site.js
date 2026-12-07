@@ -6,7 +6,8 @@
   if (!calm) root.classList.add("motion");
   const $$ = (s, r = d) => [...r.querySelectorAll(s)];
 
-  // Scroll reveal, only when motion is welcome.
+  // Scroll reveal, only when motion is welcome. It only shifts things a little (site.css): nothing is ever hidden, so a
+  // render that never scrolls still shows every section.
   if (!calm && "IntersectionObserver" in window) {
     const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12, rootMargin: "0px 0px -6% 0px" });
     $$(".section-head, .tile, .panel, details, .gallery figure, .steps li, .article h2").forEach((el) => {
@@ -15,9 +16,4 @@
       io.observe(el);
     });
   }
-
-  // Pause the hero's loops when it is out of sight or the tab is hidden.
-  const art = d.querySelector(".hero-art");
-  if (art && "IntersectionObserver" in window) new IntersectionObserver((es) => art.classList.toggle("off", !es[0].isIntersecting)).observe(art);
-  d.addEventListener("visibilitychange", () => root.classList.toggle("paused", d.hidden));
 })();
