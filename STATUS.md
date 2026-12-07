@@ -70,6 +70,12 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   failed). **Not run:** `loop gate android` (needs approval this session can't give), `loop similar` (searched by hand:
   the guess sites above are all), adb. The emulator pass (zone line at 360 dp / largest font / dark / TalkBack,
   `dumpsys alarm` in Asia/Kolkata) is owed and runs with the device passes (#25).
+- **Re-check (2026-12-07, a later session at e4f1403a):** items 1-5 of the PR #27 brief read against the code and
+  found in place (develop already merged, nothing new on it; #27 MERGEABLE). Every wellbeing `SyncedReminders`
+  reachable by a guess has `synced` wired (AppModel's, which the editor's `AndroidTabsData` uses, and the job's).
+  Gradle was refused in that session, so tests and lint were not re-run locally; #27's CI at e4f1403a: `build` and
+  `emulator` SUCCESS. Gap: no JVM test catches `remindersNow` reverting to a bare `reminders.tick()` (the tests pin
+  `zoneThenTick` itself; the "2 tests fail" check removed the guess inside it).
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
