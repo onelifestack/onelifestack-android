@@ -30,7 +30,18 @@ the device check.
 5. **Joined phone's zone** (656474f): once a pull read everything (kv `st.pulled`, set by `SyncEngine`'s round) and no
    zone is stored, a PAIRED phone guesses its zone with the lowest stamp (`zoneIfUnset`), as wellbeing #20/#36. Left:
    between two guesses the higher device id still wins. `JobZoneTest` (red first), `SyncEngineTest`.
-- **Unit tests:** `:app` 487 (1 skipped), `:wellbeing` 398 (1 skipped), `:core` 82, `:account` 60, 0 failed.
+- **PR #38 review fixes:** (1) no erase claimed for the main app: on a report its shared sign-in ends and it asks to
+  sign in again on its next start (`UnlinkedReportTest` in :app). (2) The mark and the report name the token the
+  refused call itself sent: `Http` puts it on the 401 `device_unlinked` `ApiError.refusedBearer` (never in
+  `toString`), `HttpEverydayApi` for a refresh refused as unlinked, `EverydayRunner` passes it on;
+  `AccountClient.lastToken` is gone (`HttpBearerTest`, `AccountClientTest`, `UnlinkedSignInTest`: T1 sent, T2 handed
+  out meanwhile, 401 for T1 → mark hash(T1), card Sign in). (3) No token known: the mark is the account's token at the
+  unlink, none when the account already says signed out; "any" only if the account can't be asked (the safe side:
+  signed out here until the account says signed out or a sign-in finishes here). (4) Checked, not bugs: the main
+  app's `st.pulled` is in its LocalDb, deleted whole on every account-gone path (unlink, sign-out here, "Sign in
+  again" → forget); wellbeing's `everyday.name` is kept by Delete everything and the on-phone delete because the
+  device stays (the next round refreshes it), and the unlinked erase removes it.
+- **Unit tests:** `:app` 489 (1 skipped), `:wellbeing` 402 (1 skipped), `:core` 84, `:account` 61, 0 failed.
 - **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass.
 - **Not run:** `loop gate`, emulator/adb (the controller's device check), assemble.
 
