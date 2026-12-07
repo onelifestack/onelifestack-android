@@ -39,25 +39,25 @@ fun AppScreens(model: AppController, screen: Screen) {
     val reset by model.historyReset.collectAsStateWithLifecycle()
     val unlinked by model.unlinked.collectAsStateWithLifecycle()
     BoxWithConstraints {
-        val cap = maxHeight * NOTICES_MAX
+        // at most [NOTICES_MAX] of the screen, but never so little that OK and a line of text can't show (landscape)
+        val cap = maxOf(maxHeight * NOTICES_MAX, NOTICE_MIN).coerceAtMost(maxHeight)
         Column {
-            // the notices never take more than [NOTICES_MAX] of the screen: their text scrolls, each OK stays in view
-            if (reset || unlinked) Column(Modifier.heightIn(max = cap).testTag(NOTICES_TAG)) {
-                if (reset) OneTimeNotice(HISTORY_RESET, model::dismissHistoryReset, Modifier.weight(1f, fill = false))
-                if (unlinked) {
-                    OneTimeNotice(
-                        com.onelifestack.wellbeing.sync.EverydayRunner.UNLINKED, model::dismissUnlinked,
-                        Modifier.weight(1f, fill = false),
-                    )
-                }
+            // one notice at a time (the unlinked one first; the other shows after its OK): its text scrolls within
+            // the cap, its OK stays in view
+            if (unlinked || reset) Column(Modifier.heightIn(max = cap).testTag(NOTICES_TAG)) {
+                if (unlinked) OneTimeNotice(com.onelifestack.wellbeing.sync.EverydayRunner.UNLINKED, model::dismissUnlinked)
+                else OneTimeNotice(HISTORY_RESET, model::dismissHistoryReset)
             }
             Box(Modifier.weight(1f)) { WithTabBar(screen, model) { ScreenBody(model, screen) } }
         }
     }
 }
 
-/** The share of the screen's height the one-time notices may take together (PR #31 review 2: large font). */
+/** The share of the screen's height a one-time notice may take (PR #31 review 2: large font). */
 private const val NOTICES_MAX = 0.4f
+
+/** A notice's floor: its padding (24), spacing (8), the 48 dp OK and one line of text at font scale 2.0 (48). */
+private val NOTICE_MIN = 128.dp
 internal const val NOTICES_TAG = "notices"
 
 /**
@@ -66,15 +66,15 @@ internal const val NOTICES_TAG = "notices"
  * within the height it is given; OK is outside the scroll, always reachable.
  */
 @Composable
-private fun OneTimeNotice(text: String, onOk: () -> Unit, modifier: Modifier = Modifier) =
-    Surface(modifier, color = MaterialTheme.colorScheme.secondaryContainer) {
+private fun OneTimeNotice(text: String, onOk: () -> Unit) =
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text,
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                Modifier.weight(1f, fill = false).heightIn(min = 24.dp).verticalScroll(rememberScrollState()),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

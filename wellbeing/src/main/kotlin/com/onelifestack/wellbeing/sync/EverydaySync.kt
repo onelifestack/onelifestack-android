@@ -508,9 +508,18 @@ object Everyday {
     /**
      * Signed out, "Delete all screen-time data on this phone": the everyday tables and the outbox are emptied here only;
      * nothing is asked of the server. The device id, sync choice, cursor and wipe point stay, so a later sign-in goes on
-     * from where it was (the server's copy is not pulled back down).
+     * from where it was (the server's copy is not pulled back down). A read under way is refused (its version
+     * bumped) and reads again over the emptied tables.
+     *
+     * Known limit (PR #31 review, for the owner): with a device kept, the hour in progress at the delete is counted
+     * again from zero, and once signed in that partial hour replaces the server's (newer stamp).
      */
-    suspend fun deleteLocal(db: LocalStore) = lock.withLock { db.tx { db.clearEveryday() } }
+    suspend fun deleteLocal(db: LocalStore) = lock.withLock {
+        db.tx {
+            db.clearEveryday()
+            db.tracker()?.let { db.putTracker(it.copy(version = it.version + 1)) }
+        }
+    }
 
     /**
      * Queues this phone's own history, which was never queued while it had no account device ([NoOutbox]): its usage

@@ -91,6 +91,7 @@ class SyncSettingsTest {
     }
 
     private val signIn = OwnSignIn()
+    private var localFails = false
     private val launched = ArrayList<AppController.Launch>()
     private val browser = ArrayList<Any>()
 
@@ -106,7 +107,10 @@ class SyncSettingsTest {
             account = signIn,
             deleteEverything = { runner.deleteEverything() },
             unlinkedNotice = UnlinkedNotice { store },
-            deleteLocal = { runner.deleteLocal() },
+            deleteLocal = {
+                check(!localFails) { "database unreadable" }
+                runner.deleteLocal()
+            },
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.launches.collect { launched += it } }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { c.browserLaunch.collect { browser += it } }
@@ -423,6 +427,44 @@ class SyncSettingsTest {
         assertEquals(Everyday.DELETE_UNLINKED, s.error)
         assertFalse(c.unlinked.value)
         assertFalse(s.busy)
+
+        // still looks signed in (the main app's token not yet refused): the on-phone delete is what's offered now
+        assertTrue(s.view!!.signedIn)
+        assertTrue(s.localDelete)
+        val calls = server.calls
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue("deleted here", db.hours.isEmpty())
+        assertEquals("no call", calls, server.calls)
+        assertEquals(Everyday.DELETED_LOCAL, c.settings.note)
+    }
+
+    /** Review of the fixes, 5: an unlinked notice left from an earlier erase isn't taken as this delete's erase. */
+    @Test fun aLeftoverUnlinkedNoticeDoesntHideADeleteThatErasedNothing() = runTest {
+        db.setKv(Sync.NOTICE, Sync.NOTICE_UNLINKED) // erased earlier, not dismissed; no device since
+        history()
+        server.refuse = { if (it == "deleteAll") ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked") else null }
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_UNLINKED, c.settings.error)
+    }
+
+    /** Review of the fixes, 7: the on-phone delete makes no call, so its failure doesn't blame the connection. */
+    @Test fun aFailedOnPhoneDeleteSaysSoWithoutBlamingTheConnection() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        localFails = true
+        val c = settings()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertTrue(db.hours.isNotEmpty())
+        assertEquals(Everyday.DELETE_LOCAL_FAILED, c.settings.error)
+        assertFalse(c.settings.busy)
     }
 
     /** The privacy copy promises the button: it names where it is, and the button is there under that name. */

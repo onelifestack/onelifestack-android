@@ -314,6 +314,22 @@ class EverydayRunnerTest {
         assertEquals(0, erasedCalls)
     }
 
+    /**
+     * Review of the fixes, 9: never synced, the first push fails, and switching the server back off is answered
+     * unlinked: the history still stays (the snapshot taken before turning on decides, not the device just made).
+     */
+    @Test fun neverSyncedHistorySurvivesAnUnlinkedSwitchOffAfterAFailedFirstPush() = runTest {
+        history()
+        val kept = db.hours.values.map { it.seconds }
+        server.beforePush = { throw ApiError(0, ApiError.NETWORK, "no answer") }
+        server.refuse = { if (it == "setSync:off") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(0) { runner().turnOn() }
+        // re-keyed to the server's id by the first join, but every hour is still here
+        assertEquals("the local history stays", kept, db.hours.values.map { it.seconds })
+        assertFalse(Everyday.syncChoice(db))
+        assertNull(Everyday.notice(db))
+    }
+
     /** A phone that did sync before still erases when turning on again finds it unlinked. */
     @Test fun aPhoneThatSyncedBeforeStillErasesWhenTurningOnFindsItUnlinked() = runTest {
         var erasedCalls = 0

@@ -390,8 +390,8 @@ class AppController(
      */
     fun deleteAsk() {
         val s = _screen.value as? Screen.Settings ?: return
-        val v = s.view ?: return
-        if (s.busy || (if (v.signedIn) deleteEverything else deleteLocal) == null) return
+        if (s.view == null) return
+        if (s.busy || (if (s.deletesLocally) deleteLocal else deleteEverything) == null) return
         _screen.value = s.copy(deleteAsk = true, syncAsk = false, note = null, error = null)
     }
 
@@ -408,10 +408,11 @@ class AppController(
     fun deleteConfirm() {
         val s = _screen.value as? Screen.Settings ?: return
         if (!s.deleteAsk || s.busy) return
-        if (s.view?.signedIn == false) {
+        if (s.deletesLocally) {
             val local = deleteLocal ?: return
             _screen.value = s.copy(busy = true)
-            io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
+            // no call is made: only this phone's database can fail
+            io({ tabs?.goSettings(error = Everyday.DELETE_LOCAL_FAILED, localDelete = s.localDelete) }) {
                 local()
                 tabs?.goSettings(note = Everyday.DELETED_LOCAL)
             }
@@ -420,22 +421,26 @@ class AppController(
         val del = deleteEverything ?: return
         _screen.value = s.copy(busy = true)
         io({ tabs?.goSettings(error = Everyday.DELETE_FAILED) }) {
+            // a notice still showing from an earlier erase isn't this delete's
+            val noticeBefore = unlinkedPending()
             try {
                 del()
             } catch (e: com.onelifestack.core.net.ApiError) {
                 log("delete everything: $e", null)
-                // unlinked elsewhere: erased, and the notice says so; nothing erased (never synced): say what happened
-                val error = when {
-                    isUnlinked(e) -> unlinkedNote(Everyday.DELETE_UNLINKED)
-                    e.status == 401 -> Everyday.DELETE_SIGNED_OUT
-                    else -> Everyday.DELETE_FAILED
+                if (isUnlinked(e)) {
+                    // erased now: the notice says it all; nothing erased (never synced): say so, offer the phone's delete
+                    if (!noticeBefore && unlinkedPending()) tabs?.goSettings()
+                    else tabs?.goSettings(error = Everyday.DELETE_UNLINKED, localDelete = true)
+                    return@io
                 }
-                tabs?.goSettings(error = error)
+                tabs?.goSettings(error = if (e.status == 401) Everyday.DELETE_SIGNED_OUT else Everyday.DELETE_FAILED)
                 return@io
             }
             tabs?.goSettings(note = Everyday.DELETED)
         }
     }
+
+    private fun unlinkedPending() = runCatching { unlinkedNotice?.pending() == true }.getOrDefault(false)
 
     /** "Not now" under the privacy copy: sync stays as it was. */
     fun syncCancel() {
@@ -476,10 +481,7 @@ class AppController(
      * After a `device_unlinked` answer: nothing when this phone's data was erased (the unlinked notice says it all),
      * else [nothingErased].
      */
-    private fun unlinkedNote(nothingErased: String): String? {
-        val erased = runCatching { unlinkedNotice?.pending() == true }.getOrDefault(false)
-        return if (erased) null else nothingErased
-    }
+    private fun unlinkedNote(nothingErased: String): String? = if (unlinkedPending()) null else nothingErased
 
     // ---- Settings → Sync & data: Sign in ----
 

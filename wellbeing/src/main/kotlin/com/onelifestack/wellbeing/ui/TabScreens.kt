@@ -562,7 +562,11 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                 TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }
             // what the privacy copy promises: delete all of it at any time, here, sync on or off
-            if (!s.busy && !s.syncAsk) DeleteButton(model, s, Everyday.DELETE, Everyday.DELETE_ASK)
+            if (!s.busy && !s.syncAsk) {
+                // refused as unlinked with nothing erased: only this phone's copy can be deleted
+                if (s.localDelete) DeleteButton(model, s, Everyday.DELETE_LOCAL, Everyday.DELETE_LOCAL_ASK)
+                else DeleteButton(model, s, Everyday.DELETE, Everyday.DELETE_ASK)
+            }
         }
     }
     Section("About") {

@@ -178,8 +178,8 @@ class TabsController(
 
     // ---- Settings ----
 
-    fun goSettings(note: String? = null, syncAsk: Boolean = false, error: String? = null) {
-        show(Screen.Settings(note = note, syncAsk = syncAsk, error = error))
+    fun goSettings(note: String? = null, syncAsk: Boolean = false, error: String? = null, localDelete: Boolean = false) {
+        show(Screen.Settings(note = note, syncAsk = syncAsk, error = error, localDelete = localDelete))
         io({ show(Screen.Settings(error = it)) }) {
             val st = data.snapshot().settings
             val acc = data.account()
@@ -187,7 +187,7 @@ class TabsController(
                 st.timezone, st.timezoneSet, data.phoneZone(), st.quietHours, data.syncOn(), data.version,
                 signedIn = acc.signedIn, holder = acc.holder, syncNote = data.syncNotice(),
             )
-            if (current() is Screen.Settings) show(Screen.Settings(view, note, error = error, syncAsk = syncAsk))
+            if (current() is Screen.Settings) show(Screen.Settings(view, note, error = error, syncAsk = syncAsk, localDelete = localDelete))
         }
     }
 

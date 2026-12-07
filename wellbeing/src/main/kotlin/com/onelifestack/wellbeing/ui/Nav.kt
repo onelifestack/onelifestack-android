@@ -72,7 +72,14 @@ sealed interface Screen {
         val busy: Boolean = false,
         val syncAsk: Boolean = false,
         val deleteAsk: Boolean = false,
+        /**
+         * The server refused "Delete everything" as unlinked and nothing was erased, while the account still looks
+         * signed in (the main app's token not yet refused): only the on-phone delete is offered, as when signed out.
+         */
+        val localDelete: Boolean = false,
     ) : Screen {
+        /** The delete offered here works on this phone only ([Everyday.DELETE_LOCAL]). */
+        val deletesLocally: Boolean get() = view?.signedIn == false || localDelete
         /**
          * What "Sync & data" says: the privacy copy while it is asked, else on or off. Signed out with sync chosen
          * (the sign-in ended, e.g. this phone was removed elsewhere): nothing is sent until the person signs in again.
@@ -147,8 +154,10 @@ object Everyday {
      * the owner's review).
      */
     const val DELETE_LOCAL = "Delete all screen-time data on this phone"
-    const val DELETE_LOCAL_ASK = "Delete the screen time and reminders kept on this phone? You're signed out, so only this phone's copy is deleted: anything on our server stays until you sign in and use Delete everything. This can't be undone."
-    const val DELETED_LOCAL = "Deleted from this phone. Nothing on our server was touched."
+    const val DELETE_LOCAL_ASK = "Delete the screen time, reminders and reminder settings (quiet hours, time zone) kept on this phone? Only this phone's copy is deleted: nothing is deleted from our server. To delete it there too, sign in and use Delete everything. This can't be undone."
+    const val DELETED_LOCAL = "Deleted from this phone. Nothing was deleted from our server."
+    /** The on-phone delete makes no call: only this phone's database can have failed. */
+    const val DELETE_LOCAL_FAILED = "Your screen time and reminders couldn't be deleted from this phone, so they're still here. Try again."
 }
 
 /**

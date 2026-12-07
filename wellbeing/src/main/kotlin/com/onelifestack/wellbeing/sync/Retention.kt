@@ -40,17 +40,17 @@ object Retention {
 
     /**
      * Deletes usage hours, sessions (by start) and reminder events (by time) dated before [cutoff], and their queued
-     * changes: the server would delete them again at once, so they are never sent. Only when the cutoff moved since
-     * the last prune ([PRUNED]: a new day, or another zone); the outbox is read [PAGE] changes at a time, never whole
-     * (it grows while sync is paused). Called in the caller's transaction.
+     * changes: the server would delete them again at once, so they are never sent. The rows every time; the outbox
+     * only when the cutoff moved since the last prune ([PRUNED]: a new day, or another zone), read [PAGE] changes at a
+     * time, never whole (it grows while sync is paused). Called in the caller's transaction.
      *
      * A change of a row already past the line, queued after the prune at that same line, waits for the next day's
      * prune (the server deletes it on arrival meanwhile); every own write dates its rows now, so none is expected.
      */
     fun prune(db: LocalStore, nowMs: Long, zone: ZoneId) {
         val before = cutoff(nowMs, zone)
+        db.dropOlderThan(before) // a few indexed deletes: every time (pulled rows may be older)
         if (db.kv(PRUNED) == before.toString()) return
-        db.dropOlderThan(before)
         var after = Long.MIN_VALUE
         while (true) {
             val page = db.outboxAfter(after, PAGE)
