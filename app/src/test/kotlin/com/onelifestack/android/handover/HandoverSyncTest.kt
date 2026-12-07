@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class HandoverSyncTest {
     private val app: Application = RuntimeEnvironment.getApplication()
-    private val mark = HandedOver(app.getSharedPreferences(HandedOver.FILE, Context.MODE_PRIVATE)) { true }
+    private val mark = HandedOver(app.getSharedPreferences(HandedOver.FILE, Context.MODE_PRIVATE), { 0L })
     private lateinit var provider: HandoverProvider
 
     @Before fun setUp() {
