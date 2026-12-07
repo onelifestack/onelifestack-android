@@ -9,10 +9,11 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
-feat/issue-20 (from develop): existing installs left on UTC by the skipped starters are repaired at app start and
-before every job reminder check (`Onboarding.zoneIfDone`), and re-armed; the main app's twin bug is fixed the same
-way. JVM-tested, lint and builds pass; gate, `loop similar`, adb and the Asia/Kolkata emulator pass (360 dp, largest
-font, dark, TalkBack, `dumpsys alarm`) not run (refused). See STATUS.md.
+feat/issue-20 (from develop, develop merged in; PR #27): existing installs left on UTC by the skipped starters are
+repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps), and re-armed;
+the main app's twin is fixed the same way. Wellbeing never guesses the zone while signed in with sync on (owner
+ruling; the account's zone wins). Unit tests and lint pass; gate and `loop similar` not run (refused); the emulator
+pass is owed, run with the device passes (#25). Open for the owner: a pre-sync guess still goes up at first join. See STATUS.md.
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
 end + first save set it; zone line on Reminders). Installs onboarded before it stayed on UTC until a reminder save:
 fixed by feat/issue-20.

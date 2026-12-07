@@ -21,7 +21,7 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   armed reminders re-armed after the first zone write, once; the job's check alone; nothing before DONE; a stored
   zone kept; a failed write still opens Home / still ends onboarding; no device id); main app `OnboardingTest`
   (skip → sync → DONE sets the zone; PAIRED never guesses; `zoneIfDone`; failed guess) and `OnboardingFlowTest` (skip everything;
-  an existing install at the next start). The worker wiring itself is Android code, not JVM-tested.
+  an existing install at the next start). The job's "zone, then tick" is `zoneThenTick` (below), JVM-tested.
 - **Review** (android-reviewer on origin/develop..49624b65): 1 job never repairs (accepted, fixed); 2 main app zone
   waits for a cold start when the device id comes late (accepted, fixed by the job); 3 a failing guess blocks the last
   step (accepted, fixed); 4 PAIRED untested (accepted: checked the merge, a joiner's guess can beat the creator's,
@@ -32,14 +32,35 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   | 1 A join cut off between `acceptCode` and `beginOnboarding(PAIRED)` restarts as ACCOUNT (starters step and zone guess) | rejected here, open for the owner | older than this branch (`Onboarding.record` is unused); needs its own issue |
   | 2 A joined phone on an account with no zone stays on UTC | rejected (deliberate) | the cost of not letting a joiner's guess win; Settings offers "Use this phone's time zone" |
   | 3 The starters-saved branch could still block on a failed guess | accepted, fixed | test extended |
-  | 4 The job wiring has no test | rejected | Android code; only a Robolectric test would cover it (Robolectric still waits on the owner's yes) |
+  | 4 The job wiring has no test | rejected then, fixed in the PR #27 follow-up (below) | `zoneThenTick` is a plain function `remindersNow` calls |
   | 5 The job's guess plans no sync round | rejected | lowest stamp; the next round sends it, and the tick right after arms locally |
   | 6 A failed guess at onboarding's end isn't logged | rejected | start and the job retry it and log |
-- **#17:** merges without conflicts (`git merge-tree`); wellbeing `AppController` changes only its DONE branch in `start()`
-  (one call, wrapped and logged); `ScreenTimeService` uses a qualified name so no import line collides.
-- **Run:** `:app` and `:wellbeing` `testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run (refused to the
-  worker):** `loop gate android`, `loop similar` (searched by hand: no other zone-write site), adb, so no emulator
-  pass: the zone line at 360 dp / largest font / dark / TalkBack and `dumpsys alarm` in Asia/Kolkata are still owed.
+- **PR #27 follow-up (2026-12-07):**
+  - **Merged develop** (b7c702cc). The one conflict, wellbeing `AppController.start()` (#22 added
+    `started.complete(Unit)`): `started.complete(Unit)` first, then the DONE block (`zoneIfDone`, wrapped and logged, then
+    `refreshHome()`). `:app`/`:wellbeing` `testDebugUnitTest` and `lintDebug` passed on the merged tree before any change.
+  - **Job wiring tested:** `zoneThenTick` (`reminders/ZoneThenTick.kt`, both apps) is the background check's zone guess,
+    then the tick (main app: `Onboarding.zoneIfDone`, new accounts only); `ScreenTimeService.remindersNow` reads, then
+    calls it. Tests: wellbeing `ExistingInstallZoneTest` (the job alone arms 13:30 Kolkata; a failed guess still ticks
+    and logs), main app `JobZoneTest` (new account arms in Kolkata; PAIRED, before DONE: no guess; a failed guess logs
+    and ticks). With the guess line taken out, 2 tests fail in each app (run and seen, then put back).
+  - **Owner ruling, joined phones in wellbeing:** no zone guess while signed in to an account with sync on
+    (`ScreenTimeService.syncedToAccount`: the sync choice, then the account's state; unreadable counts as signed in).
+    The gate is in `SyncedReminders` (`synced`), so all four guess sites follow it: onboarding's end, every start, the
+    job, a reminder save. The account's zone wins; with none, Settings' existing "Use this phone's time zone" shows
+    (`TabScreens.kt`, shown while the zone differs from the phone's). Test `aSignedInSyncedPhoneNeverWritesAGuess`
+    (fails with the gate taken out).
+  - **Open for the owner:** a guess written *before* sync is turned on still goes up with the first join (#22's
+    `backfill`, pinned by `firstJoinQueuesTheHistoryUnderTheServerId`), with the made-up stamp: any zone the account set
+    wins over it, but it beats another device's *guess* with a lower device id, and after a wiped account `backfill`
+    gives it a fresh stamp. Dropping a guess at first join would change #22's tested behaviour, so it is not done here.
+  - **Weak test:** `aFailedZoneWriteStillOpensHome` asserts the "zone not set" log and its cause; main app twin
+    `aFailedZoneWriteAtStartStillOpensHomeAndIsLogged` added.
+  - Robolectric: the owner approved it (it stays in `:account` only; nothing here needed it).
+- **Run:** `:app` and `:wellbeing` `testDebugUnitTest` and `lintDebug` pass (JobZoneTest 4, OnboardingFlowTest 28, 0
+  failed). **Not run:** `loop gate android` (needs approval this session can't give), `loop similar` (searched by hand:
+  the guess sites above are all), adb. The emulator pass (zone line at 360 dp / largest font / dark / TalkBack,
+  `dumpsys alarm` in Asia/Kolkata) is owed and runs with the device passes (#25).
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
