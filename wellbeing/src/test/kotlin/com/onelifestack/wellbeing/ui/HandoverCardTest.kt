@@ -70,9 +70,12 @@ class HandoverCardTest {
         override suspend fun cancelSignIn() = Unit
     }
 
+    private var fronts = 0
+
     private fun TestScope.onHome(): AppController {
         val c = AppController(
             account = account,
+            cameToFront = { fronts++ },
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
@@ -143,6 +146,15 @@ class HandoverCardTest {
         c.handoverTurnOnSync()
         advanceUntilIdle()
         assertEquals(1, turnOns)
+    }
+
+    /** Device pass finding 7: the app coming to the front asks for a sync round (throttled by [ForegroundRound]). */
+    @Test fun comingToTheFrontAsksForASyncRound() = runTest {
+        val c = onHome()
+        val before = fronts
+        c.onStart()
+        advanceUntilIdle()
+        assertEquals(before + 1, fronts)
     }
 
     @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {

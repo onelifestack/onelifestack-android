@@ -51,6 +51,11 @@ class AppController(
      * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteLocal]). Null: no such button (tests of the rest).
      */
     private val deleteLocal: (suspend () -> Unit)? = null,
+    /**
+     * The app came to the front: with sync on, one round soon, throttled
+     * ([com.onelifestack.wellbeing.sync.ForegroundRound], device pass finding 7). Off the main thread.
+     */
+    private val cameToFront: (suspend () -> Unit)? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -693,6 +698,7 @@ class AppController(
      * while signed out is read again (the person may have signed in in the main app meanwhile).
      */
     fun onStart() {
+        cameToFront?.let { f -> io { f() } }
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
