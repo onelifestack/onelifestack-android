@@ -85,7 +85,11 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   2 of 2 failed in each app (BUILD FAILED), then restored. **Still not run:** `loop gate android`, `loop similar`, adb
   and the emulator pass (owed, with the device passes, #25).
 - **Second develop merge (2026-12-07):** develop gained #26 (wellbeing website, docs and `wellbeing/site/` only); the
-  only conflicts were this file and CLAUDE.md (both entries kept). No app code changed in the merge.
+  only conflicts were this file and CLAUDE.md (both entries kept). No app code changed in the merge. On the merged
+  tree (e4cf7574): `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest :wellbeing:lintDebug
+  :app:lintDebug`: BUILD SUCCESSFUL; `ExistingInstallZoneTest` 11/11, `JobZoneTest` 4/4, `JobWiringTest` 2/2 in each
+  app, 0 skipped. Items 1-5 of the PR #27 brief re-read against the code and in place. **Still not run:** `loop gate
+  android`, `loop similar`, adb and the emulator pass (owed, with the device passes, #25).
 
 ## Wellbeing: marketing website, not published (feat/issue-21 from develop 3efa9aa6, 2026-12-06)
 - **What:** `wellbeing/site/` (`build.py`, `src/site.css`, `src/site.js`, `src/icon.svg`, `legal/PRIVACY.md`,
