@@ -78,9 +78,12 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - **Job wiring pinned (2026-12-07, after e6805188):** the gap above (no test caught `remindersNow` going back to a
   bare `reminders.tick()`) is closed by `JobWiringTest` in both apps: it reads `ScreenTimeService.kt` (as
   `PickerTypesTest`; the service needs a Keystore-backed store, so no Robolectric was added) and asserts that
-  `remindersNow` returns through `zoneThenTick(` and the service has no `.tick(` of its own. **Not run locally**
-  (Gradle refused this session): neither the new tests nor the remove-the-call mutation were seen to fail or pass;
-  CI on the PR is the check.
+  `remindersNow` returns through `zoneThenTick(` and the service has no `.tick(` of its own.
+- **Local run (2026-12-07, at 89b95b12):** `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest
+  :wellbeing:lintDebug :app:lintDebug`: BUILD SUCCESSFUL. `JobWiringTest` 2/2 in each app, `ExistingInstallZoneTest`
+  11/11, 0 skipped. Mutation: `remindersNow` changed to `return reminders.tick()` in both apps → `JobWiringTest`
+  2 of 2 failed in each app (BUILD FAILED), then restored. **Still not run:** `loop gate android`, `loop similar`, adb
+  and the emulator pass (owed, with the device passes, #25).
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in

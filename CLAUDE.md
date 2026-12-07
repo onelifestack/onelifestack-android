@@ -11,7 +11,7 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
 ## Where we left off
 feat/issue-20 (from develop, develop merged in; PR #27): existing installs left on UTC by the skipped starters are
 repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps; `JobWiringTest`
-pins `remindersNow` to it, not run locally: CI checks it), and re-armed;
+pins `remindersNow` to it; seen to fail with the call removed), and re-armed;
 the main app's twin is fixed the same way. Wellbeing never guesses the zone while signed in with sync on (owner
 ruling; the account's zone wins). Unit tests and lint pass; gate and `loop similar` not run (refused); the emulator
 pass is owed, run with the device passes (#25). Open for the owner: a pre-sync guess still goes up at first join. See STATUS.md.
