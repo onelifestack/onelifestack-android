@@ -110,11 +110,22 @@ class Onboarding(
     private fun go(from: Step): Step {
         val next = after(from)
         // onboarding ends however it ends (starters saved or skipped): reminders follow this phone's zone unless one is
-        // set (issue #16: skipped, it stayed "UTC" and a 13:30 reminder fired at 19:00 in Kolkata). Written before DONE
-        // is stored, so a crash between the two can't leave onboarding over without a zone.
-        if (next == Step.DONE) zone()?.let(reminders::zoneIfUnset)
+        // set (issue #16: skipped, it stayed "UTC" and a 13:30 reminder fired at 19:00 in Kolkata). Only a guess: a
+        // failure never keeps onboarding from ending, since every start and reminder check retry it ([zoneIfDone], #20).
+        if (next == Step.DONE) runCatching { zone()?.let(reminders::zoneIfUnset) }
         secrets.putAll(mapOf(STEP to next.name.encodeToByteArray()))
         return next
+    }
+
+    /**
+     * Once onboarding is over, reminders follow this phone's zone unless one is stored (a guess, as [go] writes).
+     * Called at every app start and before every reminder check: an install that ended onboarding before issue #16's
+     * fix never runs [go] again, so its reminders stayed on "UTC" until a reminder was saved (issue #20). Writes
+     * nothing once a zone is stored, nor while signed in to an account with sync on (the store's `synced`: the
+     * account's zone wins).
+     */
+    fun zoneIfDone() {
+        if (step() == Step.DONE) zone()?.let(reminders::zoneIfUnset)
     }
 
     /** Usage Access answered (turned on, or skipped). */

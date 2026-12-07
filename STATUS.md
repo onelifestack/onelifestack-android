@@ -110,11 +110,190 @@ ruling 1's "handover screen" together with ruling 5's "after the user says yes".
   stop asking once told, which brings back two notifications per slot after a main-app reinstall.
 - Tried this run as CLAUDE.md and the skill write them: `../pipeline/bin/loop gate android` and `~/bin/winemu`. Both
   were refused.
+## Reminders: repair the UTC zone on existing installs, both apps (feat/issue-20 from develop b2387b2e, 2026-12-06)
+- **Existing installs (wellbeing):** a phone that ended onboarding with the starters skipped before #16 never runs
+  onboarding's last step again. `Onboarding.zoneIfDone()` (a guess with the lowest stamp, written only when no zone is
+  stored) now runs at app start once onboarding is DONE (`AppController.start`, before Home's read) and before every
+  reminder check of the 15-minute job (`ScreenTimeService.remindersNow`), so a phone whose app is never opened after
+  the update is fixed too. The write calls `changed` (`checkSoon`), which re-arms what was armed in the new zone.
+- **Main app:** had the same bug (`startersChosen` wrote the zone only when starters were saved). #17 does not turn
+  the main app's reminders off (its `app/` changes are pairing only, as of origin/feat/issue-15 a8b665f9), so it is
+  fixed here: a new account's onboarding writes the guess whenever it ends; `beginOnboarding` (every start) and the
+  job (through `Onboarding.zoneIfDone`) repeat it once DONE. A joined (PAIRED) phone never guesses: every guess has
+  the stamp `0000000000000-0000-<deviceId>`, so between two guesses the higher device id wins, and a joiner's guess
+  could replace the zone the account's own phone guessed on every device. Joined phones never guessed before either. That also covers a phone whose device id (`Secrets.DEVICE_ID`, needed to stamp the guess)
+  arrives after onboarding ends, which `zoneIfUnset` otherwise skips silently.
+- **`self()` null (item 3):** in wellbeing it can't be (`ScreenTimeService.deviceId` makes the id on first use); a
+  comment says so and `withoutADeviceIdNoZoneIsGuessed` pins the skip. In the main app it can, and start/job retry.
+- **Onboarding's end:** a failed zone guess no longer fails the last step (both apps), since start and the job retry.
+- **Tests (failed first, then passed):** `ExistingInstallZoneTest` (start: `upcoming()` moves 13:30Z → 08:00Z;
+  armed reminders re-armed after the first zone write, once; the job's check alone; nothing before DONE; a stored
+  zone kept; a failed write still opens Home / still ends onboarding; no device id); main app `OnboardingTest`
+  (skip → sync → DONE sets the zone; PAIRED never guesses; `zoneIfDone`; failed guess) and `OnboardingFlowTest` (skip everything;
+  an existing install at the next start). The job's "zone, then tick" is `zoneThenTick` (below), JVM-tested.
+- **Review** (android-reviewer on origin/develop..49624b65): 1 job never repairs (accepted, fixed); 2 main app zone
+  waits for a cold start when the device id comes late (accepted, fixed by the job); 3 a failing guess blocks the last
+  step (accepted, fixed); 4 PAIRED untested (accepted: checked the merge, a joiner's guess can beat the creator's,
+  so PAIRED no longer guesses; test added).
+- **Review 2** (android-reviewer on 49624b65..e32e6744):
+  | Finding | Label | Why |
+  |---|---|---|
+  | 1 A join cut off between `acceptCode` and `beginOnboarding(PAIRED)` restarts as ACCOUNT (starters step and zone guess) | rejected here, open for the owner | older than this branch (`Onboarding.record` is unused); needs its own issue |
+  | 2 A joined phone on an account with no zone stays on UTC | rejected (deliberate) | the cost of not letting a joiner's guess win; Settings offers "Use this phone's time zone" |
+  | 3 The starters-saved branch could still block on a failed guess | accepted, fixed | test extended |
+  | 4 The job wiring has no test | rejected then, fixed in the PR #27 follow-up (below) | `zoneThenTick` is a plain function `remindersNow` calls |
+  | 5 The job's guess plans no sync round | rejected | lowest stamp; the next round sends it, and the tick right after arms locally |
+  | 6 A failed guess at onboarding's end isn't logged | rejected | start and the job retry it and log |
+- **PR #27 follow-up (2026-12-07):**
+  - **Merged develop** (b7c702cc). The one conflict, wellbeing `AppController.start()` (#22 added
+    `started.complete(Unit)`): `started.complete(Unit)` first, then the DONE block (`zoneIfDone`, wrapped and logged, then
+    `refreshHome()`). `:app`/`:wellbeing` `testDebugUnitTest` and `lintDebug` passed on the merged tree before any change.
+  - **Job wiring tested:** `zoneThenTick` (`reminders/ZoneThenTick.kt`, both apps) is the background check's zone guess,
+    then the tick (main app: `Onboarding.zoneIfDone`, new accounts only); `ScreenTimeService.remindersNow` reads, then
+    calls it. Tests: wellbeing `ExistingInstallZoneTest` (the job alone arms 13:30 Kolkata; a failed guess still ticks
+    and logs), main app `JobZoneTest` (new account arms in Kolkata; PAIRED, before DONE: no guess; a failed guess logs
+    and ticks). With the guess line taken out, 2 tests fail in each app (run and seen, then put back).
+  - **Owner ruling, joined phones in wellbeing:** no zone guess while sync is on (`zoneFromAccount`, pure Kotlin: this
+    phone's stored sync choice). Decided from the choice alone, not the sign-in: a bind to the main app that is slow,
+    refused or dead reads as signed out (review 3, finding 1), and sync on while signed out would send the guess up
+    at the next sign-in. So it is slightly stricter than "signed in with sync on". The gate is in `SyncedReminders`
+    (`synced`), so all four guess sites follow it: onboarding's end, every start, the job, a reminder save. The
+    account's zone wins; with none, Settings' existing "Use this phone's time zone" shows (`TabScreens.kt`, while the
+    zone differs from the phone's). Test `aSignedInSyncedPhoneNeverWritesAGuess` (fails with the gate taken out).
+  - **Review 3** (android-reviewer on 545af20b, without my reasoning):
+    | Finding | Label | Why |
+    |---|---|---|
+    | 1 High: an account that can't be read (bind timeout, dead holder) reads as SignedOut, so a synced phone guesses | accepted, fixed | the rule is the local sync choice (`zoneFromAccount`), tested; no bind |
+    | 2 A pre-sign-in guess goes up at first join; after a wiped account `backfill` re-stamps it | open for the owner | same as below; #22's tested behaviour |
+    | 3 The account bind adds up to 3 s before the tick / Home's read | accepted, fixed by 1 | the check is a local read now |
+    | 4 A synced phone on an account with no zone stays on UTC | for the owner (as ruled) | the ruling's cost; Settings' button is the cue |
+    | 5 Check and write in two transactions: sync turned on between them lets one guess out | rejected | a local read now (a window of one write), and the guess keeps the lowest stamp |
+  - **Open for the owner:** a guess written *before* sync is turned on still goes up with the first join (#22's
+    `backfill`, pinned by `firstJoinQueuesTheHistoryUnderTheServerId`), with the made-up stamp: any zone the account set
+    wins over it, but it beats another device's *guess* with a lower device id, and after a wiped account `backfill`
+    gives it a fresh stamp. Dropping a guess at first join would change #22's tested behaviour, so it is not done here.
+  - **Weak test:** `aFailedZoneWriteStillOpensHome` asserts the "zone not set" log and its cause; main app twin
+    `aFailedZoneWriteAtStartStillOpensHomeAndIsLogged` added.
+  - Robolectric: the owner approved it (it stays in `:account` only; nothing here needed it).
+- **Run:** `:app` and `:wellbeing` `testDebugUnitTest` and `lintDebug` pass (JobZoneTest 4, OnboardingFlowTest 28, 0
+  failed). **Not run:** `loop gate android` (needs approval this session can't give), `loop similar` (searched by hand:
+  the guess sites above are all), adb. The emulator pass (zone line at 360 dp / largest font / dark / TalkBack,
+  `dumpsys alarm` in Asia/Kolkata) is owed and runs with the device passes (#25).
+- **Re-check (2026-12-07, a later session at e4f1403a):** items 1-5 of the PR #27 brief read against the code and
+  found in place (develop already merged, nothing new on it; #27 MERGEABLE). Every wellbeing `SyncedReminders`
+  reachable by a guess has `synced` wired (AppModel's, which the editor's `AndroidTabsData` uses, and the job's).
+  Gradle was refused in that session, so tests and lint were not re-run locally; #27's CI at e4f1403a: `build` and
+  `emulator` SUCCESS (and at e6805188).
+- **Job wiring pinned (2026-12-07, after e6805188):** the gap above (no test caught `remindersNow` going back to a
+  bare `reminders.tick()`) is closed by `JobWiringTest` in both apps: it reads `ScreenTimeService.kt` (as
+  `PickerTypesTest`; the service needs a Keystore-backed store, so no Robolectric was added) and asserts that
+  `remindersNow` returns through `zoneThenTick(` and the service has no `.tick(` of its own.
+- **Local run (2026-12-07, at 89b95b12):** `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest
+  :wellbeing:lintDebug :app:lintDebug`: BUILD SUCCESSFUL. `JobWiringTest` 2/2 in each app, `ExistingInstallZoneTest`
+  11/11, 0 skipped. Mutation: `remindersNow` changed to `return reminders.tick()` in both apps → `JobWiringTest`
+  2 of 2 failed in each app (BUILD FAILED), then restored. **Still not run:** `loop gate android`, `loop similar`, adb
+  and the emulator pass (owed, with the device passes, #25).
+- **Second develop merge (2026-12-07):** develop gained #26 (wellbeing website, docs and `wellbeing/site/` only); the
+  only conflicts were this file and CLAUDE.md (both entries kept). No app code changed in the merge. On the merged
+  tree (e4cf7574): `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest :wellbeing:lintDebug
+  :app:lintDebug`: BUILD SUCCESSFUL; `ExistingInstallZoneTest` 11/11, `JobZoneTest` 4/4, `JobWiringTest` 2/2 in each
+  app, 0 skipped. Items 1-5 of the PR #27 brief re-read against the code and in place. **Still not run:** `loop gate
+  android`, `loop similar`, adb and the emulator pass (owed, with the device passes, #25).
+- **Re-checks (2026-12-07, at 21cc7591, b50b004a, 846a862a and 713567a1):** origin/develop still 48015a6a, already merged;
+  items 1-5 of the PR #27 brief in place, nothing to change; the stale "#17 merges without conflicts" line is gone
+  from both files. Each time `./gradlew --offline :wellbeing:testDebugUnitTest :app:testDebugUnitTest
+  :wellbeing:lintDebug :app:lintDebug`: BUILD SUCCESSFUL, no failed or erroring suite (`JobWiringTest` 2/2 each app,
+  `ExistingInstallZoneTest`, `JobZoneTest` green). Still not run: `loop gate android`, `loop similar`, adb, the
+  emulator pass (#25).
+
+## Wellbeing: marketing website, not published (feat/issue-21 from develop 3efa9aa6, 2026-12-06)
+- **What:** `wellbeing/site/` (`build.py`, `src/site.css`, `src/site.js`, `src/icon.svg`, `legal/PRIVACY.md`,
+  `README.md`) and `scripts/publish-wellbeing-site.sh`, built like My Battery's site (same shell, tiny markdown,
+  checks, contrast test) in the app's Classic palette. Pages: home, `/privacy/`, `/support/` (with `#delete`), 404.
+  No terms, press or credits pages (not asked for). `DOMAIN` in `build.py` is the one address value.
+- **Why there:** the repo holds two apps, so the source sits with the app (`wellbeing/site/`) and the script is named
+  for it (`publish-wellbeing-site.sh`), leaving `publish-site` free for the main app.
+- **Sources for the privacy page:** the wellbeing code on develop (manifest, `EverydaySync`, `HttpEverydayApi`,
+  `Retention`, `Own`, `AccountSettings`, `Nav.Everyday` copy, Settings screen) and the web repo's security and sync
+  docs (the "Everyday data" section and the sync rules on store links and on unlinking), read without writing
+  anything from that repo into this one. Key facts: sync data is readable by the server (not end-to-end encrypted;
+  the page says so); HTTPS only; the phone's database is SQLCipher with a Keystore-wrapped key, no Android backup;
+  13 months for usage hours, sessions and reminder events (settings, reminders, app and device records don't age);
+  presence only in server memory, 10 minutes. The page makes no claim about encryption at rest on the server: the
+  owner can add one once the deployment provides it.
+- **Claims written for the release:** listed, each with its issue, the copy it backs and how to check it, in
+  `wellbeing/site/README.md` **Before publishing**; the publish script refuses to run without `LAUNCH_CHECKLIST=done`.
+  Phone delete-everything and the erase on an unlink from elsewhere (android #24), release `SERVER_URL` and
+  `ACCOUNTS_URL` (empty in `wellbeing/build.gradle.kts` `release`), the web app at `/app/`. Windows (desktop #33) is no
+  longer claimed: the delete and erase lines name the web app and the phone only, because the desktop erase is in open
+  PRs (#32, #35), not on its `develop`. The desktop code itself was not readable from this session (`gh api` and code
+  search refused), so that is judged from the PR list, not the code.
+  For the owner (policy, not code): account deletion by email, "not made for children under 13", "we use it only to
+  run My Digital Well Being", and whether `hello@onelifestack.com` is the address to show; "free" (the site now says
+  only "No ads").
+- **PR #26 review fixes (2026-12-07):** the checklist above; `WEB_APP = ""` (the hero's main button reads "Web app:
+  coming soon"); the hero shows in a static render: motion only behind `.motion` (set by `site.js`), no start state
+  with zero opacity or width, the bars no longer paused at their start while the card is off screen (at 360 px it
+  is), the scroll reveal only shifts; the contrast check reads the tokens from `site.css`, checks controls and the
+  focus ring at 3:1, and fails on `--border` used for text or a control (the ghost button now uses a new `--control`,
+  #64748B light / #94A3B8 dark, by hand 4.8:1 and 7.4:1 on the page); "Free" removed; `shots/README.md` lists the
+  screenshot names and the build names the missing ones; `dist/` and `.publish/` git-ignored. The FAQ's `details`
+  keep `--border` (its summary text identifies the control).
+  Review (android-reviewer on 797401a0..the fix commit, without my reasoning; it found nothing blocking and, by
+  hand, every contrast pair passing):
+  | Finding | Label | Done |
+  |---|---|---|
+  | Medium: delete copy names only the phone, but setting `WINDOWS_URL` early would leave a synced PC's copy unsaid | accepted | the Windows checklist line: `WINDOWS_URL` only with #33's installer, then add Windows back |
+  | Medium: Windows claims not tied to #33 (surfaces card, FAQ, privacy "desktop app counts") not on the list | accepted | named in the same line, with "say coming" if no Windows app at launch |
+  | Low/Medium: `DOMAIN` and the policy's owner items not on the list | accepted | two checklist lines |
+  | Low: the Windows line couldn't be ticked as written | accepted | reworded as a tickable condition |
+  | Low: a missing dark block would re-check light colours silently | accepted | the build fails then; README says `CONTRAST` is still a list of pairs |
+  | Low: `.motion` after first paint can jump the hero and on-screen reveals | accepted in part | reveal skips what is on screen at load; the hero's 14 px rise stays (CSP forbids the inline script that would avoid it) |
+  | Low: the decorative notification at 360 px with large text may wrap | not fixed | not new; needs a render |
+  **Not run:** the build (`python wellbeing/site/build.py`, `python -c` and `node -e` all refused; only
+  `python --version` ran), so the new contrast code and the motion change are desk-checked only, never executed or
+  rendered; no 360 px render; `loop gate` (no app code changed).
+- **Review** (android-reviewer on the first version of this diff, before the squash, without my reasoning):
+  | Finding | Label | Done |
+  |---|---|---|
+  | High: "a reminder shows on the device you are using, and only once" (home, privacy); the phone has no presence routing and its ping never says which reminder fired | accepted | both lines rewritten: other devices' time counts towards screen-use reminders (backed by `ReminderRunner`) |
+  | Medium: "Each reminder has Done, Snooze 10 min and Skip"; Done only when a reminder counts it | accepted | reworded |
+  | Low: three starters named, the app has four (walk on, eyes off) | accepted | four, with which are on |
+  | Low: "nothing is sent while sync is off"; sign-in and the switch talk to the server (phone model name) | accepted | "no screen time or reminders"; the sign-in paragraph says what is sent |
+  | Low: delete "clears every device"; a device with sync off keeps its copy | accepted | said |
+  | Low: "stays until 13 months old" contradicts the retention list | accepted | reworded |
+  | Low: "cannot see your other installed packages"; WAKE_LOCK missing; change notice "in the app" | accepted | dropped, added, "on this page" |
+  | Medium: STATUS named the private repo's commit, paths and a server weakness | accepted | this section reworded |
+  | Medium: touch targets (footer, crumbs, brand, nav width) under 44 px | accepted | min-height/min-width 44 px |
+  | Low: `role="text"` invalid ARIA | accepted | plain `span.btn.soon` |
+  | Low: CSS read without an encoding; CRLF in CNAME/robots/manifest on Windows; transparent Apple touch icon; fixed 18 px body | accepted | fixed |
+  | Low: the hero's notification card may cover "Sample data" at 360 px | accepted, unverified | more room below the card on narrow screens; needs a render |
+  | Medium: `/app/` 404s on Pages | owner | the issue asks for the `/app/` placeholder; listed above (5) |
+  | Low: `DAY` in the sitemap and © makes every day's build differ | rejected | same as My Battery's and Pocketful's builds |
+  | Low: publish script `pull ‖ true`, no clean-tree check, `python3` on Git Bash | rejected | same as the sibling scripts; the owner runs it at launch |
+  | Re-review of the fixes | not run | — |
+- **Not run (refused to this session, nothing worked around):** `python wellbeing/site/build.py` and
+  `python -m py_compile` (both need approval), so **the site has never been built**: no link, alt, anchor or contrast
+  check has run, and there are no page screenshots for the PR. `adb` (refused), so **no app screenshots**: the gallery
+  appears once PNGs are put in `wellbeing/site/shots/` (README). Copying the Inter font from My Battery was refused, so
+  the site uses system fonts. `loop gate` not tried (refused in every earlier session; no app code changed). The
+  publish script was never run, no `-site` repo, Pages or DNS was touched, nothing pushed.
+- **To check by the owner (or a session allowed to run Python):** `python3 wellbeing/site/build.py` must exit 0 and
+  print `site built: 4 pages; 0 screenshots (to add in wellbeing/site/shots/: 01-home.png, …)`; then preview at
+  360 px, light and dark, with and without JS, and capture the pages for the PR.
+- **Re-check of the six #26 items (2026-12-07, later session):** all six read as done in the code at 24a808b2
+  (checklist in the site README, `WEB_APP = ""`, motion only behind `.motion`, contrast from `site.css` with
+  `--border` guarded, "No ads", gallery skipped with `shots/README.md`); no change needed. Desktop claim: the local
+  onelifestack-desktop checkout is on `develop` (not fetched: git and `gh api` refused) and a search of its source finds
+  no delete-all, erase or unlink code, which backs the web-and-phone-only wording. Still not run: the build
+  (`python wellbeing/site/build.py` needs approval); the contrast code is desk-checked (every pair by hand passes).
 
 ## Wellbeing: reminder zone when the starters are skipped (feat/issue-16 from develop 975ec929, 2026-12-06)
 - **Bug (7T):** "Skip for now" at "Pick some reminders" left the reminder zone at "UTC", so a 13:30 reminder in
   Asia/Kolkata was armed at 19:00 there. `Onboarding` now sets the phone's zone (made-up, lowest stamp) whenever it
   ends, before DONE is stored. `SyncedReminders.save(.., phoneZone)` fills it in on the first save if none is stored.
+  (Existing installs: #16 alone left them on UTC until a reminder save; feat/issue-20 repairs them at start and in
+  the job, and fixes the main app's twin.)
   The Reminders screen shows "Reminder times follow <zone>." from the same snapshot the engine and "Next at" use.
 - **Tests:** `SkippedStartersZoneTest` (the armed instant is 08:00Z for 13:30 Kolkata) failed first, then passed.
   `OnboardingStepsTest` pinned "skipped stores no zone" (the bug); that assertion is reversed.
@@ -130,7 +309,7 @@ ruling 1's "handover screen" together with ruling 5's "after the user says yes".
   | 5 An unreadable stored zone isn't replaced by a save | rejected | deliberate (issue #4 review) |
   | 6 Say where to change the zone | rejected | tried "You can change it in Settings.", then dropped: Settings offers the change only when the zone differs from the phone's, so the line would usually be false |
 - **Main app twin:** `app/.../onboarding/Onboarding.kt` `startersChosen` has the same `if (on != null)` zone write.
-  Not fixed here (out of scope); needs its own issue.
+  Not fixed here (out of scope); fixed in feat/issue-20.
 - **Run:** `:wellbeing:testDebugUnitTest`, `lintDebug`, `assembleDebug` pass. **Not run:** `loop gate`, `loop similar`
   (both refused to the worker), the emulator check with Asia/Kolkata (adb refused).
 

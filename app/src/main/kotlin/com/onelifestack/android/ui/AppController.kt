@@ -213,6 +213,8 @@ class AppController(
         if (s == Onboarding.Step.USAGE && screenTime?.hasAccess() == true) s = o.usageDone()
         this.path = o.path()
         if (s == Onboarding.Step.STARTERS) loadPicks() // a restart on the starters step shows what was picked
+        // over already (an install from before #20's fix, or no device id when it ended): reminders follow this zone
+        if (s == Onboarding.Step.DONE) runCatching { o.zoneIfDone() }.onFailure { log("zone not set", it) }
         step = s
         suggestedName = o.deviceName() ?: name
     }

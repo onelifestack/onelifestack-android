@@ -583,11 +583,49 @@ class OnboardingFlowTest {
 
     private val st = FakeScreenTime()
 
+    /** Issue #20: skipping every step still leaves the reminders on this phone's zone (they fired on UTC hours). */
+    @Test fun skippingEveryStepLeavesRemindersOnThePhonesZone() = runTest {
+        val c = controller(zone = { "Asia/Kolkata" })
+        onHomeAfterSkipping(c)
+        assertTrue(c.screen.value is Screen.Home)
+        assertTrue(reminders.rows.isEmpty()) // no starters
+        assertEquals("Asia/Kolkata", reminders.zone)
+    }
+
+    /** Issue #20: a phone onboarded before the fix (starters skipped, no zone) gets the phone's zone at the next start. */
+    @Test fun anExistingInstallGetsThePhonesZoneAtTheNextStart() = runTest {
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        onHomeAfterSkipping(controller(scope = process1)) // the old build: no zone known
+        assertNull(reminders.zone)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        val c2 = controller(zone = { "Asia/Kolkata" })
+        assertTrue(c2.screen.value is Screen.Home)
+        assertEquals("Asia/Kolkata", reminders.zone)
+    }
+
+    /** Issue #20: the start's zone guess failing still opens Home, and the failure is logged with its cause. */
+    @Test fun aFailedZoneWriteAtStartStillOpensHomeAndIsLogged() = runTest {
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        onHomeAfterSkipping(controller(scope = process1))
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        val broken = object : com.onelifestack.android.onboarding.ReminderStore by reminders {
+            override fun zoneIfUnset(zone: String) = throw IllegalStateException("database closed")
+        }
+        val logged = ArrayList<Pair<String, Throwable?>>()
+        val c2 = controller(zone = { "Asia/Kolkata" }, store = broken, log = { m, e -> logged += m to e })
+        assertTrue(c2.screen.value is Screen.Home)
+        val (_, cause) = logged.single { it.first == "zone not set" }
+        assertEquals("database closed", cause?.message)
+    }
+
     private fun TestScope.controller(
         sdk: Int = 34,
         scope: CoroutineScope = backgroundScope,
         onAccountGone: () -> Unit = {},
         tabsData: TabsData? = null,
+        zone: () -> String? = { null },
+        store: com.onelifestack.android.onboarding.ReminderStore = reminders,
+        log: (String, Throwable?) -> Unit = { _, _ -> },
     ) = AppController(
         tabsData = tabsData,
         api = server,
@@ -597,10 +635,11 @@ class OnboardingFlowTest {
         scope = scope,
         dispatcher = StandardTestDispatcher(testScheduler),
         flows = AccountFlows(server, secrets, "Pixel 8", { 0 }, { root.copyOf() }),
-        onboarding = Onboarding(secrets, sdk, reminders),
+        onboarding = Onboarding(secrets, sdk, store, zone),
         screenTime = st,
         onAccountGone = onAccountGone,
         browser = browser,
+        log = log,
     ).also { it.retryStart(); runCurrent() }
 
     private fun TestScope.createdAccount(c: AppController) {

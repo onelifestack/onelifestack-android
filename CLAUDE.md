@@ -16,9 +16,19 @@ reinstall. JVM and Robolectric tests, lint and assemble pass. Emulator pass and 
 issue stays open. Then #32: the controller's rulings on PR #30's review (sync gap said and offered, reminders fail
 open, main-app screens react, re-import, import off Home with keyset paging, CI Robolectric cache) plus the review of
 those fixes. PR says "Refs #23"; the emulator pass is owed under #25. See STATUS.md.
+feat/issue-20 (from develop, develop merged in incl. #26; PR #27): existing installs left on UTC by the skipped starters are
+repaired at app start and before every job reminder check (`zoneThenTick`, JVM-tested in both apps; `JobWiringTest`
+pins `remindersNow` to it; seen to fail with the call removed), and re-armed;
+the main app's twin is fixed the same way. Wellbeing never guesses the zone while signed in with sync on (owner
+ruling; the account's zone wins). Unit tests and lint pass (last at 713567a1); gate and `loop similar` not run (refused); the emulator
+pass is owed, run with the device passes (#25). Open for the owner: a pre-sync guess still goes up at first join. See STATUS.md.
+feat/issue-21 (from develop): My Digital Well Being's website in `wellbeing/site/` (`build.py`, as My Battery's) and
+`scripts/publish-wellbeing-site.sh`; not published. PR #26 fixes done: "Before publishing" checklist in the site's
+README (android #24, desktop #33, release URLs, `/app/`), `WEB_APP = ""`, hero visible without JS/motion, contrast
+read from `site.css`, "No ads" not "free". Never built here (Python refused), no screenshots (device pass #25).
 feat/issue-16 (from develop): wellbeing reminders follow the phone's zone when the starters are skipped (onboarding
-end + first save set it; zone line on Reminders). JVM-tested; gate, `loop similar` and the Asia/Kolkata emulator pass
-not run (refused). The main app's `startersChosen` has the same bug: needs an issue. See STATUS.md.
+end + first save set it; zone line on Reminders). Installs onboarded before it stayed on UTC until a reminder save:
+fixed by feat/issue-20.
 feat/issue-11 (= feat/issue-9 + fixes): the PR #10 review fixes (token holder off main, refresh cool-down, token
 writes under the refresh lock, busy sign-in screen, failed store → "Sign in again", pending TTL 15 min). It
 fast-forwards PR #10. JVM and Robolectric tests pass; there's no device pass yet. See STATUS.md.

@@ -24,6 +24,10 @@ keystore.properties
 *.log
 *.hprof
 
+# The wellbeing site's build output and the publish script's clone of the -site repo
+wellbeing/site/dist/
+wellbeing/site/.publish/
+
 # Reference copies of the private onelifestack-app (web rules, screens, plans): local only, never committed.
 # This repository is public.
 docs/vendor/
