@@ -57,7 +57,15 @@ class ReminderRunner(
         val me = self() ?: return emptyList()
         val sync = syncOn()
         val peers = emptyList<PeerPresence>() // no presence routing here (see the class note)
-        val mainShows = leftToMainApp()
+        // a failed ask leaves nothing to the main app: this app shows its own (review #3: never silence)
+        val mainShows: (String) -> Boolean = try {
+            leftToMainApp()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("reminder: the main app couldn't be asked", e)
+            NONE_LEFT
+        }
         val shown = mutex.withLock {
             val t = now()
             val input = input(me, t, sync, peers, mainShows)
@@ -170,6 +178,8 @@ class ReminderRunner(
     }
 
     companion object {
+        private val NONE_LEFT: (String) -> Boolean = { _ -> false }
+
         /** Events older than this can't affect a slot that can still fire (clock: today and yesterday). */
         const val EVENTS_MS = 2 * 86_400_000L
         const val SESSIONS_MS = 12 * 3_600_000L

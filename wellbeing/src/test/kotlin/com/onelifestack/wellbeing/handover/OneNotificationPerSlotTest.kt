@@ -15,8 +15,8 @@ import java.time.ZoneOffset
 
 /**
  * Both apps on one phone with the same clock reminder (#15 fix 2, plan Review Focus 4): one slot, exactly one
- * notification, before the import (the main app shows it), after it (this app does), with a main app too old to ask
- * (it does), and with no main app (this app does).
+ * notification, before the import (the main app shows it), after it (this app does), and with no main app (this app
+ * does). A main app too old to ask is the exception: both show it (review #3, fail open).
  *
  * The main app is played by a second runner over its own store: the same engine (the main app's is the copy this app
  * started from), showing only while its reminders are on, which is the rule its own runner keeps
@@ -72,9 +72,13 @@ class OneNotificationPerSlotTest {
         assertEquals(listOf("wellbeing"), slot())
     }
 
-    @Test fun aMainAppTooOldToAskKeepsItsRemindersAndThisAppStepsBack() = runTest {
+    /**
+     * Review #3 (controller's ruling): a main app that can't be asked is no longer left the slot. This app fails open
+     * and shows it too; a duplicate is acceptable, silence is not. (Was: this app stepped back and showed none.)
+     */
+    @Test fun aMainAppTooOldToAskMeansThisAppShowsItsOwnToo() = runTest {
         main.old = true
-        assertEquals(listOf("main"), slot())
+        assertEquals(listOf("main", "wellbeing"), slot())
     }
 
     @Test fun noMainAppThisAppShowsIt() = runTest {

@@ -223,9 +223,10 @@ class ImportFromMainApp(
 
 /**
  * One reminder, one notification per slot on this phone (#15 fix 2, plan Review Focus 4): while the main app still
- * shows reminders, the ones it shows are left to it. An older main app (nothing can be asked) is taken to show every
- * one, so this app shows none until it is updated or removed; one that answers is left exactly the ids it shows,
- * until it is told the import is done (then it shows none and this app shows them all).
+ * shows reminders, the ones it shows are left to it. A main app that answers is left exactly the ids it shows, until
+ * it is told the import is done (then it shows none and this app shows them all). One that can't be asked (an older
+ * build, no answer in time) is left none: this app fails open and shows its own, so a slot may show twice, never
+ * not at all (review #3).
  */
 object MainAppReminders {
     /** Was the main app told the import is done ([ImportFromMainApp.TOLD])? */
@@ -254,9 +255,13 @@ object MainAppReminders {
         return leftTo(lookup)
     }
 
+    /**
+     * The ids left to the main app. One that can't be asked (too old, no answer in time, not started) is left none:
+     * this app shows its own (review #3: a rare duplicate is acceptable, silence is not).
+     */
     fun leftTo(lookup: MainApp.Lookup): (String) -> Boolean = when (lookup) {
         MainApp.Lookup.Absent -> { _ -> false }
-        MainApp.Lookup.Unknown -> { _ -> true }
+        MainApp.Lookup.Unknown -> { _ -> false }
         is MainApp.Lookup.Answered -> if (lookup.state.remindersOn) lookup.state.reminderIds::contains else { _ -> false }
     }
 }

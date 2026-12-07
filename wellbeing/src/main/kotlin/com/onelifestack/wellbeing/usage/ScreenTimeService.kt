@@ -30,11 +30,9 @@ import com.onelifestack.wellbeing.data.RoomLocalStore
 import com.onelifestack.wellbeing.handover.AndroidMainApp
 import com.onelifestack.wellbeing.handover.ImportFromMainApp
 import com.onelifestack.wellbeing.handover.MainApp
-import com.onelifestack.wellbeing.handover.MainAppReminders
+import com.onelifestack.wellbeing.handover.MainAppAsk
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.Due
 import com.onelifestack.wellbeing.reminders.ReminderAlarm
@@ -208,25 +206,18 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
     private val mainApp: MainApp = AndroidMainApp(app)
 
     /**
-     * The reminders the main app still shows here, asked once per check with a short limit (it may have to start).
-     * Before the handover no answer in time counts as "it shows them all" (one notification, never two); after it, as
-     * "it shows none". A main app that forgot the handover (reinstalled, data cleared) is imported from and told again
-     * on the next start ([MainAppReminders.check]). The next check asks again.
+     * The reminders the main app still shows here, asked once per check with a 3 s limit ([MainAppAsk]). No answer in
+     * time, or none at all, leaves it none: this app shows its own (a rare duplicate, never silence). A main app that
+     * forgot the handover (reinstalled, data cleared) is imported from and told again ([MainAppReminders.check]).
      */
-    private suspend fun leftToMainApp(): (String) -> Boolean {
-        val toldWhenAsked = withContext(Dispatchers.IO) { MainAppReminders.told(store()) }
-        // a binder call can't be cut short: it runs detached, and the check stops waiting at the limit
-        val asked = asking.async { mainApp.lookup() }
-        val lookup = withTimeoutOrNull(MAIN_APP_MS) { asked.await() }
-        return withContext(Dispatchers.IO) {
-            MainAppReminders.check(store(), lookup ?: MainApp.Lookup.Unknown, toldWhenAsked) {
-                Log.i(TAG, "the main app forgot the handover: importing again")
-            }
-        }
-    }
+    private val ask = MainAppAsk(
+        store = ::store,
+        lookup = mainApp::lookup,
+        asking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
+        log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+    )
 
-    /** Where the main app is asked (cross-process, may block): outside any check's own scope. */
-    private val asking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private suspend fun leftToMainApp(): (String) -> Boolean = ask.leftToMainApp()
 
     /** This app can count screen time and show reminders: only then is the main app told to stop both. */
     private fun readyToTakeOver(): Boolean = source.hasAccess() && ReminderNotifier.canShow(app)
@@ -385,9 +376,6 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     companion object {
         private const val TAG = "MyDigitalWellBeing"
-
-        /** How long a reminder check waits for the main app's answer. */
-        private const val MAIN_APP_MS = 3_000L
 
         /** This app's secrets store: its prefs file and Keystore alias (data_extraction_rules.xml names the file). */
         const val SECRETS_FILE = "wellbeing_db"
