@@ -1,6 +1,39 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Device pass findings (fix/devpass-findings, from develop bcca39b, 2026-12-07)
+The emulator pass's seven findings, rulings as given, one commit each with its test first. The controller re-runs
+the device pass; no emulator or adb was run here.
+1. **Main app sign-in on a web-first account** (4bc4ecd): "empty" (fresh code allowed) now counts only *keyed*
+   devices (`DeviceView.keyed`, both keys present), in the sign-in snapshot and in the claim's re-read
+   (`writeCheckAsFirst`). Signal and why it is safe: My Digital Well Being's web sign-ins and app register
+   *keyless* everyday devices (`everyday: true`, no keys; the server sends `boxPub`/`signPub` null). A root reaches a
+   device only by being made there, by a typed code (needs the check) or by pairing (the claimer's keyed device), so a
+   keyless device can never hold one. A keyed device without a check still blocks (it may hold a root that never wrote
+   the check), and the server's write-once check (409 `exists`) still refuses a second root. **Not fixed (needs the
+   server):** a keyed device that never had a vault (e.g. a main-host browser sign-in left at the code step) still
+   blocks; telling it apart needs a server field (say a per-device `vault` flag set when it first writes vault data or
+   the check). The web's own "empty account" rule may want the same keyless change (onelifestack-app; not touched).
+   Tests: `keylessEverydayDevicesDontBlockAFreshCode`, `aKeyedDeviceWithoutACheckStillBlocksAFreshCode`,
+   `aKeyedDeviceAppearingNextToKeylessOnesStillRefusesTheClaim`, `aKeylessEverydayDeviceReadsAsNotKeyed` (2 red first).
+2. **Erases keep the reminder zone** (8943162): Delete everything stamps the kept zone again above the wipe point (so
+   the next pull keeps it, and it goes back up); the unlinked erase and the on-phone delete put it back as it was. None
+   stored: the phone's zone is guessed even signed in with sync on. 4 runner tests (red first);
+   `deleteEverythingAsksThenDeletesOnTheServerAndHere` now allows the zone's settings change in the outbox.
+3. **Switch/check rows say their state** (bee8faa): `toggleable(role)`; `SwitchRowSemanticsTest` (Robolectric
+   Compose, red first on ToggleableState).
+4. **Home refreshes when the background import ends** (`ScreenTime.onImportDone`, wired from `MainAppImport`'s done).
+   Test `homeLeavesBringingYourScreenTimeOverOnceTheImportIsDone` (red first).
+5. **Signed out after an unlink, the card offers Sign in** (`ScreenTime.signedIn`, `Screen.Home.handoverSignedOut`,
+   `handoverSignIn`); "Turn sync on" does nothing then. New copy `AppController.HANDOVER_SIGN_IN` for the owner.
+6. **Tab labels whole at font 2.0**: up to two lines, `BasicText` autoSize (floor 7 sp = 14 sp at 2.0).
+   `TabBarFontScaleTest` (360 dp, 2.0: no overflow/ellipsis, all characters, tabs >= 48 dp; red first).
+7. **A round when the app comes to the front** with sync on, at most every 5 min (`ForegroundRound`, kicks the existing
+   `syncSoon`). `ForegroundRoundTest` + a controller test.
+- **Unit tests:** `:wellbeing` 384 (1 skipped), `:app` 480 (1 skipped), `:core` 82, 0 failed (`:account` untouched).
+- **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass.
+- **Not run:** `loop gate`, emulator/adb (the controller's device pass), assemble.
+
 ## Finishing PR #31 (issue #33, on feat/issue-24, 2026-12-07)
 The owner's rulings on the independent review of PR #31, one commit each, then the review fixes. Nothing pushed
 from here; the worker pushes. The 360 dp / font 2.0 / TalkBack device check is owed under #25, so PR #31 now says
