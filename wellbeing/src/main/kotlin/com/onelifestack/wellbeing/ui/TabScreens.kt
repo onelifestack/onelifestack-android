@@ -7,6 +7,19 @@ import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,15 +82,72 @@ import com.onelifestack.wellbeing.reminders.ReminderNotifier
 
 /** The bottom bar. Text glyphs as icons: no icon library (no new dependency). */
 @Composable
-internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar {
+internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar(Modifier.testTag(TAB_BAR_TAG)) {
     for (t in Tab.entries) {
         NavigationBarItem(
             selected = t == current,
             onClick = { onPick(t) },
             icon = { Text(glyph(t), style = MaterialTheme.typography.titleMedium) },
-            label = { Text(t.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) },
+            label = { TabLabel(t.label) },
         )
     }
+}
+
+/** The bottom tab bar, for tests. */
+internal const val TAB_BAR_TAG = "tab-bar"
+
+/** A tab label's most height (two lines at 2.0 of the smallest size), so the bar doesn't grow without bound. */
+internal val TAB_LABEL_MAX_HEIGHT = 40.dp
+
+/**
+ * A tab's label, whole at any font scale (device pass finding 6: "Scree…" at 2.0 on 360 dp): up to two lines, broken
+ * only between words, at most [TAB_LABEL_MAX_HEIGHT] tall so the bar keeps a sane height (review of #36), and shrunk
+ * step by step only while it doesn't fit (never below 7 sp, so 14 sp at font scale 2.0). Centred.
+ */
+@Composable
+private fun TabLabel(text: String) {
+    val style = MaterialTheme.typography.labelMedium
+    BasicText(
+        text,
+        modifier = Modifier.heightIn(max = TAB_LABEL_MAX_HEIGHT),
+        // the line height follows the size (labelMedium's is a fixed 16 sp, which wouldn't shrink with it)
+        style = style.copy(color = LocalContentColor.current, textAlign = TextAlign.Center, lineHeight = 1.25.em),
+        maxLines = 2,
+        autoSize = WholeWords(max = style.fontSize),
+    )
+}
+
+/**
+ * Like `TextAutoSize.StepBased`, but a size fits only when nothing overflows (width, height, lines) and no line ends
+ * inside a word. From [max] down by [step]; [min] when none fits.
+ */
+private class WholeWords(
+    private val max: TextUnit,
+    private val min: TextUnit = 7.sp,
+    private val step: TextUnit = 0.5.sp,
+) : TextAutoSize {
+    override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
+        var size = max.value
+        while (size > min.value) {
+            val r = performLayout(constraints, text, size.sp)
+            if (fits(r, text.text)) return size.sp
+            size -= step.value
+        }
+        return min
+    }
+
+    private fun fits(r: TextLayoutResult, text: String): Boolean {
+        if (r.hasVisualOverflow || r.getLineEnd(r.lineCount - 1) < text.length) return false
+        for (line in 0 until r.lineCount - 1) {
+            val end = r.getLineEnd(line)
+            if (end <= 0 || end >= text.length) return false
+            if (!text[end - 1].isWhitespace() && !text[end].isWhitespace()) return false
+        }
+        return true
+    }
+
+    override fun equals(other: Any?) = other is WholeWords && other.max == max && other.min == min && other.step == step
+    override fun hashCode() = (max.hashCode() * 31 + min.hashCode()) * 31 + step.hashCode()
 }
 
 private fun glyph(t: Tab) = when (t) {
@@ -134,9 +204,10 @@ private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** One toggleable node (device pass finding 3): TalkBack reads its state ("on"/"off"), as the Home handover card. */
 @Composable
-private fun SwitchRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Switch) { onChange(!on) },
+internal fun SwitchRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -144,8 +215,8 @@ private fun SwitchRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = 
 }
 
 @Composable
-private fun CheckRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Checkbox) { onChange(!on) },
+internal fun CheckRow(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox, onValueChange = onChange),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Checkbox(checked = on, onCheckedChange = null)

@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onelifestack.wellbeing.onboarding.Onboarding
 import com.onelifestack.wellbeing.reminders.zoneFromAccount
+import com.onelifestack.wellbeing.sync.ForegroundRound
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.sync.UnlinkedNotice
 import com.onelifestack.wellbeing.usage.ScreenTimeService
@@ -42,6 +43,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         override suspend fun cancelSignIn() = screenTime.cancelSignIn()
     }
 
+    /** Opening the app with sync on: one round soon, at most every 5 minutes (device pass finding 7). */
+    private val foreground = ForegroundRound(
+        now = System::currentTimeMillis,
+        syncOn = { screenTime.syncOn() },
+        kick = { ScreenTimeService.syncSoonFresh(app) },
+    )
+
     val controller = AppController(
         scope = viewModelScope,
         dispatcher = Dispatchers.IO,
@@ -63,6 +71,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 screenTime.syncChangedSoon() // unlinked elsewhere, the erase turned sync off: a handed-over main app hears it
             }
         },
+        cameToFront = foreground::cameToFront,
         deleteLocal = {
             try {
                 screenTime.everyday.deleteLocal()
@@ -85,6 +94,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 Log.w(TAG, "sign-in redirect not tidied", e)
             }
         }
+    }
+
+    override fun onCleared() {
+        controller.close()
+        super.onCleared()
     }
 
     private companion object {

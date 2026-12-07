@@ -35,7 +35,15 @@ data class DeviceView(
     val sync: Boolean = true,
     /** ISO-8601 text as the server sends it, or null. */
     val lastSeenAt: String? = null,
-)
+) {
+    /**
+     * Registered with keys. A keyless device is an everyday-only one (My Digital Well Being's web sign-ins and app,
+     * docs/API.md "Devices" `everyday: true`): it can never be given a root (pairing seals it to a keyed device,
+     * a typed code needs the account check), so it can't hold vault data. Keyless only when both keys are blank: a
+     * reply with one key counts as keyed (fail closed, review of #36).
+     */
+    val keyed: Boolean get() = boxPub.isNotEmpty() || signPub.isNotEmpty()
+}
 
 /** One other device's latest presence ping (`GET /api/relay/presence`): still sealed. */
 data class PresenceItem(val device: String, val sealed: String, val at: String?)

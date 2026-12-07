@@ -44,7 +44,7 @@ sealed interface Screen {
         val waiting: Boolean = false,
     ) : Screen
 
-    /** [empty]: the account has no devices and no check, so only "make a new code" is offered (ruling 2). */
+    /** [empty]: the account has no keyed device and no check, so only "make a new code" is offered (ruling 2). */
     class EnterRecovery(val signIn: AccountFlows.PasswordSignIn, val empty: Boolean, val busy: Boolean = false, val error: String? = null) : Screen {
         /** A typed code needs an account check to open (ruling 2): without one, the field could only ever fail. */
         val takesTypedCode: Boolean get() = signIn.check is ServerCheck.Blob

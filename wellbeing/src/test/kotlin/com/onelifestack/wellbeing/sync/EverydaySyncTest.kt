@@ -362,7 +362,8 @@ class EverydaySyncTest {
             assertTrue(m.toString(), m.isEmpty())
         }
         assertNull(a.db.kv(Everyday.CURSOR))
-        assertNull(a.db.kv(Everyday.WIPED))
+        // folded and kept (review of #36, 3): the next pull doesn't forget again what this phone wrote since
+        assertEquals(wipedAt, a.db.kv(Everyday.WIPED))
         assertEquals("the device and the choice stay", "on", a.db.kv(Everyday.SYNC))
         assertNotNull(a.db.kv(Everyday.DEVICE))
         assertEquals(wipedAt, a.db.kv(Own.HLC_KEY))

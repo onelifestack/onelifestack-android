@@ -266,6 +266,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
             } else if (r == ImportFromMainApp.Result.TooSlow) {
                 Log.w(TAG, "the main app's pages took too long: importing again on the next job")
             }
+            importDone?.let { l -> runCatching(l).onFailure { Log.w(TAG, "Home not refreshed after the import", it) } }
         },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
     )
@@ -286,6 +287,20 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         val lookup = if (agreed || done) null else ask.lookupWithin()
         val (sync, ready) = withContext(Dispatchers.IO) { syncOn() to readyToTakeOver() }
         return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
+    }
+
+    override suspend fun signedIn(): Boolean = accountView().signedIn
+
+    /** The open screen's listener for a finished import (Home reads its card again); the latest replaces the last. */
+    private val importListener = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+    private val importDone: (() -> Unit)? get() = importListener.get()
+
+    override fun onImportDone(listener: () -> Unit) {
+        importListener.set(listener)
+    }
+
+    override fun clearImportDone(listener: () -> Unit) {
+        importListener.compareAndSet(listener, null)
     }
 
     /** The person's yes on the card: kept, with whether the main app synced; then the import runs in the background. */
@@ -472,6 +487,24 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         fun syncSoon(context: Context) {
             val req = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>().build()
             WorkManager.getInstance(context).enqueueUniqueWork(SYNC_SOON, androidx.work.ExistingWorkPolicy.KEEP, req)
+        }
+
+        /**
+         * [syncSoon] for the app coming to the front: false when a round is already running (KEEP then ignores the
+         * request, and that round began before), so the caller doesn't count it. One waiting to start counts: it runs
+         * after now. Blocking (reads WorkManager's state): off the main thread.
+         */
+        fun syncSoonFresh(context: Context): Boolean {
+            val running = try {
+                WorkManager.getInstance(context).getWorkInfosForUniqueWork(SYNC_SOON).get()
+                    .any { it.state == androidx.work.WorkInfo.State.RUNNING }
+            } catch (e: Exception) {
+                if (e is InterruptedException) Thread.currentThread().interrupt()
+                false
+            }
+            if (running) return false
+            syncSoon(context)
+            return true
         }
 
         /** The 15-minute read (WorkManager's shortest period). Kept if already scheduled; no input data. */

@@ -6,6 +6,7 @@ import com.onelifestack.wellbeing.handover.HandoverOffer
 import com.onelifestack.wellbeing.handover.MainApp
 import com.onelifestack.wellbeing.onboarding.MemoryReminders
 import com.onelifestack.wellbeing.onboarding.Onboarding
+import com.onelifestack.wellbeing.sync.ForegroundRound
 import com.onelifestack.wellbeing.usage.Today
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +49,11 @@ class HandoverCardTest {
             gate?.let { g -> gate = null; g.await(); return before } // answers what it read before it waited
             return before
         }
+        var signedIn = true
+        override suspend fun signedIn() = signedIn
+        var importListener: (() -> Unit)? = null
+        override fun onImportDone(listener: () -> Unit) { importListener = listener }
+        override fun clearImportDone(listener: () -> Unit) { if (importListener === listener) importListener = null }
         override suspend fun agreeHandover(mainSyncOn: Boolean) {
             yeses += mainSyncOn
             agreed = true
@@ -59,8 +65,21 @@ class HandoverCardTest {
     private var turnOns = 0
     private var turnOnFails = false
 
+    private var signIns = 0
+    private val account = object : AppController.Account {
+        override suspend fun startSignIn(): Any? { signIns++; return null }
+        override suspend fun finishSignIn(redirect: String) = true
+        override suspend fun cancelSignIn() = Unit
+    }
+
+    private var fronts = 0
+    private var clock = 0L
+    private val foreground = com.onelifestack.wellbeing.sync.ForegroundRound(now = { clock }, syncOn = { true }, kick = { fronts++; true })
+
     private fun TestScope.onHome(): AppController {
         val c = AppController(
+            account = account,
+            cameToFront = foreground::cameToFront, // wired as AppModel wires it
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
@@ -95,6 +114,67 @@ class HandoverCardTest {
         c.onStart()
         advanceUntilIdle()
         assertNull("nothing left to say: sync is on here", c.home.handover)
+    }
+
+    /** Device pass finding 4: the background import finishing refreshes Home at once, no tab change or reopen needed. */
+    @Test fun homeLeavesBringingYourScreenTimeOverOnceTheImportIsDone() = runTest {
+        val c = onHome()
+        c.handoverYes()
+        advanceUntilIdle()
+        assertEquals(HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = false), c.home.handover)
+        phone.done = true // the background import stored it...
+        phone.importListener!!() // ...and said so
+        advanceUntilIdle()
+        assertNull("Home read the card again", c.home.handover)
+    }
+
+    /** Review of #36, 4: a controller that is gone (its view model cleared) no longer listens; a newer one stays. */
+    @Test fun aClosedControllerStopsListeningForTheImportButANewerOneKeepsIt() = runTest {
+        val old = onHome()
+        val newer = onHome()
+        val newest = phone.importListener
+        old.close()
+        assertTrue("the newer one still listens", phone.importListener === newest)
+        newer.close()
+        assertNull(phone.importListener)
+    }
+
+    /** Device pass finding 5: after an unlink this app is signed out, so the card offers Sign in, not "Turn sync on". */
+    @Test fun signedOutAfterAnUnlinkTheSyncCardOffersSignIn() = runTest {
+        phone.done = true
+        phone.mainSynced = true
+        phone.signedIn = false
+        val c = onHome()
+        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        assertTrue(c.home.handoverSignedOut)
+        c.handoverTurnOnSync()
+        advanceUntilIdle()
+        assertEquals("no turn-on that could only be refused", 0, turnOns)
+        c.handoverSignIn()
+        advanceUntilIdle()
+        assertEquals(1, signIns)
+
+        phone.signedIn = true // signed in again
+        c.onStart()
+        advanceUntilIdle()
+        assertFalse(c.home.handoverSignedOut)
+        c.handoverTurnOnSync()
+        advanceUntilIdle()
+        assertEquals(1, turnOns)
+    }
+
+    /** Device pass finding 7: the app coming to the front asks for a sync round (throttled by [ForegroundRound]). */
+    @Test fun comingToTheFrontAsksForASyncRound() = runTest {
+        val c = onHome()
+        val before = fronts
+        clock += ForegroundRound.GAP_MS
+        c.onStart()
+        advanceUntilIdle()
+        assertEquals(before + 1, fronts)
+        clock += 60_000
+        c.onStart() // a minute later: within the window
+        advanceUntilIdle()
+        assertEquals(before + 1, fronts)
     }
 
     @Test fun declinedTheCardAndHomeSayTheGapPlainlyUntilSyncIsOnHere() = runTest {

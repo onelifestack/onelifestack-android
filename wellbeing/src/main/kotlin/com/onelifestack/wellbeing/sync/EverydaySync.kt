@@ -380,11 +380,13 @@ object Everyday {
      * ([LocalDevice.KEY]) and the screen-time reader's state stay: what was read before isn't read again. Answers
      * whether it erased.
      */
-    suspend fun eraseUnlinked(db: LocalStore): Boolean = lock.withLock {
+    suspend fun eraseUnlinked(db: LocalStore, phoneZone: String? = null): Boolean = lock.withLock {
         db.tx {
             if (db.kv(DEVICE) == null && !syncChoice(db)) return@tx false
+            val zone = keptZone(db)
             db.clearEveryday()
             for (k in listOf(DEVICE, FORMER_IDS, CURSOR, WIPED, PUSHED)) db.deleteKv(k)
+            putZoneBack(db, zone, phoneZone)
             db.setKv(SYNC, "off")
             db.setKv(NOTICE, NOTICE_UNLINKED)
             // a read under way with the server's id is refused and reads again under the local one
@@ -495,20 +497,69 @@ object Everyday {
 
     /**
      * "Delete everything": `DELETE /api/everyday` first; then, locally, the everyday tables and the outbox are emptied,
-     * the cursor and last-seen wipe point removed (the next pull starts at seq 0), and the answered wipe point raises
-     * the clock, so the next own stamp is above it whatever this phone's wall time. Device id and sync choice are
-     * kept. Answers the wipe point.
+     * the cursor removed (the next pull starts at seq 0), and the answered wipe point raises the clock, so the next
+     * own stamp is above it whatever this phone's wall time, and is kept as the last-seen wipe point. Device id and sync choice are
+     * kept, and so is the reminder zone ([keptZone]; this phone's zone [phoneZone] when none was stored), stamped
+     * again. Answers the wipe point.
      */
-    suspend fun deleteEverything(db: LocalStore, api: EverydayApi): String = lock.withLock {
+    suspend fun deleteEverything(
+        db: LocalStore,
+        api: EverydayApi,
+        now: Long = System.currentTimeMillis(),
+        phoneZone: String? = null,
+    ): String = lock.withLock {
         val wipedAt = api.deleteAll()
         db.tx {
+            val zone = keptZone(db)
             db.clearEveryday()
             db.deleteKv(CURSOR)
             db.deleteKv(WIPED)
-            if (SERVER_HLC.matches(wipedAt)) raiseClock(db, wipedAt)
+            if (SERVER_HLC.matches(wipedAt)) {
+                raiseClock(db, wipedAt)
+                // folded here already: the next pull, seeing the same point, doesn't forget again what this phone
+                // writes from now on (the zone guess below, which has the lowest stamp; pickups counted since)
+                db.setKv(WIPED, wipedAt)
+            }
+            if (zone != null) {
+                // the kept zone, stamped now: above the wipe point, and it goes up again
+                Own.settings(db, self(db), mapOf(TIMEZONE to zone.v), now)
+            } else if (phoneZone != null) {
+                // a guess (review of #36, 3): the lowest stamp, so a zone the account gets from any device wins
+                Own.settings(db, self(db), mapOf(TIMEZONE to JsonString(phoneZone)), now, madeUp = true)
+            }
         }
         wipedAt
     }
+
+    /**
+     * The reminder zone is this phone's setting (device pass finding 2, owner ruling): every erase keeps it. Read
+     * before the erase, inside its transaction.
+     */
+    private fun keptZone(db: LocalStore): Field? = db.fields(FieldTable.SETTINGS, Own.SETTINGS_ID)?.get(TIMEZONE)
+
+    /**
+     * After an erase with no wipe point (unlinked, on-phone delete): the zone goes back as it was (value and stamp).
+     * None was stored: this phone's zone is guessed, as the #16/#20 rule, even signed in with sync on (an erase leaves
+     * the account's zone out of reach here).
+     *
+     * The zone put back is not queued: after an unlinked erase there is no account device to send it from (a later
+     * turn-on queues every stamped settings field, [backfill]); after the on-phone delete the server still holds it, as
+     * the zone was never deleted there. The guess goes through [Own.settings], which queues only with an account
+     * device ([NoOutbox]), with the lowest stamp, so the account's zone wins either way.
+     */
+    private fun putZoneBack(db: LocalStore, zone: Field?, phoneZone: String?) {
+        if (zone != null) {
+            db.putFields(FieldTable.SETTINGS, Own.SETTINGS_ID, mapOf(TIMEZONE to zone))
+        } else if (phoneZone != null) {
+            Own.settings(db, self(db), mapOf(TIMEZONE to JsonString(phoneZone)), 0, madeUp = true)
+        }
+    }
+
+    /** The id this phone stamps with: the account device's, else the local one ([LocalDevice]). */
+    private fun self(db: LocalStore): String =
+        db.kv(DEVICE) ?: db.kv(LocalDevice.KEY) ?: java.util.UUID.randomUUID().toString().also { db.setKv(LocalDevice.KEY, it) }
+
+    private const val TIMEZONE = "timezone"
 
     /**
      * Signed out, "Delete all screen-time data on this phone": the everyday tables and the outbox are emptied here only;
@@ -519,9 +570,11 @@ object Everyday {
      * Known limit (PR #31 review, for the owner): with a device kept, the hour in progress at the delete is counted
      * again from zero, and once signed in that partial hour replaces the server's (newer stamp).
      */
-    suspend fun deleteLocal(db: LocalStore) = lock.withLock {
+    suspend fun deleteLocal(db: LocalStore, phoneZone: String? = null) = lock.withLock {
         db.tx {
+            val zone = keptZone(db)
             db.clearEveryday()
+            putZoneBack(db, zone, phoneZone)
             db.tracker()?.let { db.putTracker(it.copy(version = it.version + 1)) }
         }
     }

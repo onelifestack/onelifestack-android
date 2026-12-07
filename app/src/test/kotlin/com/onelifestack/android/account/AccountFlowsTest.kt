@@ -86,6 +86,60 @@ class AccountFlowsTest {
         assertNull(flows().freshForEmptyAccount(withDevice))
     }
 
+    /**
+     * Device pass finding 1: an account first used in My Digital Well Being (web sign-ins and the wellbeing app
+     * register keyless everyday devices, docs/API.md "Devices") has devices but no vault check. Keyless devices can't
+     * hold a root, so they don't block: the main app makes the account's code as for an empty account, and claims it.
+     */
+    @Test fun keylessEverydayDevicesDontBlockAFreshCode() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.devices += FakeServerApi.Device("wb-web-1", a.user.id, "", "", "wb-browser-1")
+        server.devices += FakeServerApi.Device("wb-web-2", a.user.id, "", "", "wb-browser-2")
+        val f = flows()
+        val s = f.signIn("a@b.c")
+        assertTrue(f.isEmpty(s))
+        val fresh = f.freshForEmptyAccount(s)!!
+        server.devices += FakeServerApi.Device("wb-app", a.user.id, "", "", "wb-phone") // another one meanwhile
+        assertEquals(CheckResult.WRITTEN, f.finish(fresh))
+        assertTrue(AccountCheck.opens(root, ServerCheck.Blob(a.check!!)))
+    }
+
+    /** The other side of finding 1: a device with keys may hold a root that never wrote the check, so it still blocks. */
+    @Test fun aKeyedDeviceWithoutACheckStillBlocksAFreshCode() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.devices += FakeServerApi.Device("wb-web", a.user.id, "", "", "wb-browser")
+        server.devices += FakeServerApi.Device("web", a.user.id, "B", "S", "browser")
+        val f = flows()
+        val s = f.signIn("a@b.c")
+        assertTrue(!f.isEmpty(s))
+        assertNull(f.freshForEmptyAccount(s))
+        assertTrue(secrets.values.isEmpty())
+    }
+
+    /** Review of #36: a device with only one key isn't keyless: it blocks a fresh code, at sign-in and at the claim. */
+    @Test fun aDeviceWithOnlyOneKeyStillBlocks() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.devices += FakeServerApi.Device("half", a.user.id, "B", "", "browser")
+        val f = flows()
+        assertNull(f.freshForEmptyAccount(f.signIn("a@b.c")))
+        server.devices.clear()
+        val fresh = f.freshForEmptyAccount(f.signIn("a@b.c"))!!
+        server.devices += FakeServerApi.Device("half2", a.user.id, "", "S", "browser2")
+        assertEquals(ACCOUNT_CHANGED, (runCatching { f.finish(fresh) }.exceptionOrNull() as FlowError).code)
+        assertNull(a.check)
+    }
+
+    /** ... and one with keys that registers while the fresh code is on screen refuses the claim, as before. */
+    @Test fun aKeyedDeviceAppearingNextToKeylessOnesStillRefusesTheClaim() = runTest {
+        val a = server.addAccount("a@b.c")
+        server.devices += FakeServerApi.Device("wb-web", a.user.id, "", "", "wb-browser")
+        val f = flows()
+        val fresh = f.freshForEmptyAccount(f.signIn("a@b.c"))!!
+        server.devices += FakeServerApi.Device("web", a.user.id, "B", "S", "browser")
+        assertEquals(ACCOUNT_CHANGED, (runCatching { f.finish(fresh) }.exceptionOrNull() as FlowError).code)
+        assertNull(a.check)
+    }
+
     /** Ruling 2 (phase 2c): an empty-account snapshot never lets a typed code in, stale or not. */
     @Test fun aCodeTypedOnAnEmptySnapshotIsRefusedEvenIfACheckAppearedMeanwhile() = runTest {
         val a = server.addAccount("a@b.c")

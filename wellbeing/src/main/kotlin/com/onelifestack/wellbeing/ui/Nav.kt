@@ -28,6 +28,8 @@ sealed interface Screen {
         val handoverSync: Boolean = true,
         val handoverBusy: Boolean = false,
         val handoverNote: String? = null,
+        /** Signed out (after an unlink): the card's sync offer is Sign in, not "Turn sync on". */
+        val handoverSignedOut: Boolean = false,
     ) : Screen
 
     /** Screen time: a day or a week; [device] filters to one. */

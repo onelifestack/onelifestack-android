@@ -51,6 +51,11 @@ class AppController(
      * ([com.onelifestack.wellbeing.sync.EverydayRunner.deleteLocal]). Null: no such button (tests of the rest).
      */
     private val deleteLocal: (suspend () -> Unit)? = null,
+    /**
+     * The app came to the front: with sync on, one round soon, throttled
+     * ([com.onelifestack.wellbeing.sync.ForegroundRound], device pass finding 7). Off the main thread.
+     */
+    private val cameToFront: (suspend () -> Unit)? = null,
 ) {
     /**
      * Signing in to the phone's OneLifeStack account. With the main app installed it holds the phone's sign-in, so it
@@ -140,6 +145,18 @@ class AppController(
 
         /** The person's yes on the card: kept, and the import starts in the background (never on Home's read). */
         suspend fun agreeHandover(mainSyncOn: Boolean) = Unit
+
+        /**
+         * Whether the phone's account is signed in for this app (the main app's sign-in, or this app's own). Signed out
+         * (after an unlink, say) the handover card offers Sign in rather than a turn-on that would only be refused.
+         */
+        suspend fun signedIn(): Boolean = true
+
+        /** [listener] runs (off the main thread) when a background import ends; the latest listener replaces the last. */
+        fun onImportDone(listener: () -> Unit) = Unit
+
+        /** Stops [listener] (only if it is still the one listening: a newer screen's stays). */
+        fun clearImportDone(listener: () -> Unit) = Unit
     }
 
     /**
@@ -183,7 +200,7 @@ class AppController(
     private fun home(): Screen {
         val s = step
         if (s != null && s != Onboarding.Step.DONE) return onboard(s)
-        return Screen.Home(today, usageOff, readFailed, summary, offer, offerSync, offerBusy, offerNote)
+        return Screen.Home(today, usageOff, readFailed, summary, offer, offerSync, offerBusy, offerNote, offerSignedOut)
     }
 
     // ---- the handover card (p2b Task 4, review #2) ----
@@ -193,16 +210,38 @@ class AppController(
     @Volatile private var offerBusy = false
     @Volatile private var offerNote: String? = null
 
+    /** Read with the card: signed out, its sync offer is Sign in (device pass finding 5). */
+    @Volatile private var offerSignedOut = false
+
+    /** The card offers sync here: after the import with sync off, or ahead of it. */
+    private fun offersSync(o: HandoverOffer?) = o == HandoverOffer.SyncGap || (o is HandoverOffer.Pending && o.syncOffAhead)
+
     /** Bumped by every read or change of the card: an older read that answers later is dropped. */
     private val offerReads = java.util.concurrent.atomic.AtomicLong()
+
+    /** Device pass finding 4: Home showed "Bringing your screen time over" until a tab change; now it reads again. */
+    private val importDone: () -> Unit = { (_screen.value as? Screen.Home)?.let { refreshHome() } }
+
+    init {
+        screenTime.onImportDone(importDone)
+    }
+
+    /** The view model is gone (review of #36, 4): the service no longer holds this controller. */
+    fun close() = screenTime.clearImportDone(importDone)
 
     /** Reads the card again (its own read: the main app may take up to 3 s, Home's numbers never wait for it). */
     private fun loadOffer() {
         val gen = offerReads.incrementAndGet()
         io({ log("handover card: $it", null) }) {
             val o = screenTime.handoverOffer()
+            // an account read that fails keeps "Turn sync on" (its own failure is said there)
+            val out = offersSync(o) && !runCatching { screenTime.signedIn() }.onFailure { e ->
+                if (e is CancellationException) throw e
+                log("account not read for the card", e)
+            }.getOrDefault(true)
             // a yes (or sync turned on) since this read began: its answer is from before, and would bring the card back
             if (gen != offerReads.get() || offerBusy) return@io
+            offerSignedOut = out
             if (o != offer) {
                 offer = o
                 offerSync = (o as? HandoverOffer.Ask)?.syncDefault ?: true
@@ -246,7 +285,7 @@ class AppController(
     /** "Turn sync on" under the sync gap, or while waiting with sync off here (the privacy copy above it). */
     fun handoverTurnOnSync() {
         val o = offer
-        if (offerBusy || !(o == HandoverOffer.SyncGap || (o is HandoverOffer.Pending && o.syncOffAhead))) return
+        if (offerBusy || offerSignedOut || !offersSync(o)) return
         offerBusy = true
         offerReads.incrementAndGet()
         offerNote = null
@@ -261,6 +300,23 @@ class AppController(
             offer = screenTime.handoverOffer()
             offerBusy = false
             (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+        }
+    }
+
+    /**
+     * "Sign in" on the card while signed out (device pass finding 5): as Settings' Sign in (the main app opens when it
+     * holds the phone's sign-in, else this app's browser sign-in); the redirect then lands on Settings.
+     */
+    fun handoverSignIn() {
+        val a = account ?: return
+        if (offerBusy || !offerSignedOut || exchanging.get()) return
+        offerNote = null
+        io({
+            offerNote = it
+            (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+        }) {
+            val intent = a.startSignIn()
+            if (intent == null) _launches.emit(Launch.MAIN_APP) else _browserLaunch.emit(intent)
         }
     }
 
@@ -650,6 +706,7 @@ class AppController(
      * while signed out is read again (the person may have signed in in the main app meanwhile).
      */
     fun onStart() {
+        cameToFront?.let { f -> io { f() } }
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
@@ -680,6 +737,9 @@ class AppController(
          * Turning on found the sign-in unlinked from the account, and this phone had never synced, so nothing was
          * erased (new wording, for the owner's review).
          */
+        /** The handover card's sync offer while signed out (device pass finding 5). */
+        const val HANDOVER_SIGN_IN = "You're signed out on this phone. Sign in again to turn sync on."
+
         const val SYNC_SIGN_IN_AGAIN = "Your sign-in on this phone has ended, so sync stays off. Your screen time and reminders are still on this phone. Sign in again to turn sync on."
         const val SIGNED_IN = "You're signed in. You can turn sync on below."
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."

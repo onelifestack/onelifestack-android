@@ -105,12 +105,12 @@ class AccountFlows(
     }
 
     /**
-     * A new account's fresh root may write the check only while the account is still empty: no check, and no device
-     * but possibly this phone's own. Both are read now, not from an earlier snapshot. A check another root wrote is
+     * A new account's fresh root may write the check only while the account is still empty: no check, and no keyed
+     * device but possibly this phone's own (keyless everyday devices can't hold a root). Both are read now, not from an earlier snapshot. A check another root wrote is
      * `bad_code`; another device without a check is `no_account_check`.
      */
     private suspend fun writeCheckAsFirst(token: String, root: ByteArray): CheckResult {
-        val others = api.listDevices(token).count { !it.current }
+        val others = api.listDevices(token).count { !it.current && it.keyed }
         return when (val check = api.getCheck(token)) {
             is ServerCheck.Blob -> if (AccountCheck.opens(root, check)) {
                 CheckResult.PRESENT
@@ -148,7 +148,8 @@ class AccountFlows(
      */
     suspend fun signedIn(token: String): PasswordSignIn {
         val user = api.me(token)
-        return PasswordSignIn(TokenReply(token, user), api.listDevices(token).size, api.getCheck(token))
+        // keyless everyday devices can't hold a root, so they never make an account "not empty" (device pass finding 1)
+        return PasswordSignIn(TokenReply(token, user), api.listDevices(token).count { it.keyed }, api.getCheck(token))
     }
 
     /**
@@ -174,7 +175,7 @@ class AccountFlows(
         }
     }
 
-    /** No devices and no check: there is nothing a code could be checked against or would lose. */
+    /** No device that could hold a root (keyed) and no check: nothing a code could be checked against or would lose. */
     fun isEmpty(s: PasswordSignIn) = s.otherDevices == 0 && s.check == ServerCheck.None
 
     /**
