@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -57,6 +58,23 @@ class TabBarFontScaleTest {
             for (line in 0 until r.lineCount) assertFalse("${t.label} line $line ellipsized", r.isLineEllipsized(line))
             assertTrue("${t.label} on at most two lines", r.lineCount <= 2)
             assertEquals("${t.label} whole", t.label.length, r.getLineEnd(r.lineCount - 1))
+        }
+        // the bar keeps its height: each label lies inside it, not cut off below (review of #36, 2)
+        val bar = compose.onNodeWithTag(TAB_BAR_TAG).fetchSemanticsNode().boundsInRoot
+        for (t in Tab.entries) {
+            val l = compose.onNodeWithText(t.label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("${t.label} top ${l.top} below the bar's ${bar.top}", l.top >= bar.top - 0.5f)
+            assertTrue("${t.label} bottom ${l.bottom} inside the bar's ${bar.bottom}", l.bottom <= bar.bottom + 0.5f)
+            val r = layout(t.label)
+            assertTrue("${t.label} text ${r.size.height} fits its box ${l.height}", r.size.height <= l.height + 0.5f)
+            with(compose.density) {
+                assertTrue("${t.label} at most $TAB_LABEL_MAX_HEIGHT tall (${l.height.toDp()})", l.height.toDp() <= TAB_LABEL_MAX_HEIGHT + 0.5.dp)
+            }
+            // a line ends only between words: "Reminders" is never cut as "Reminder" / "s"
+            for (line in 0 until r.lineCount - 1) {
+                val end = r.getLineEnd(line)
+                assertTrue("${t.label} broken inside a word at $end", t.label[end - 1].isWhitespace() || t.label[end].isWhitespace())
+            }
         }
         val tabs = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes()
         assertEquals(Tab.entries.size, tabs.size)
