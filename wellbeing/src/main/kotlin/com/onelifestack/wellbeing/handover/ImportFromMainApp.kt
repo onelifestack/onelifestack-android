@@ -114,7 +114,7 @@ class ImportFromMainApp(
         val me = self()
         val t = now()
         val n = db.tx {
-            val written = write(db, me, t, read)
+            val written = write(db, me, t, read, keepStamps = state.handedOver)
             if (!again) db.setKv(FIRST, t.toString())
             // the main app sent this phone's screen time to the account: with sync off here, Home says it no longer goes
             if (state.syncOn) db.setKv(MAIN_SYNC, "true")
@@ -149,7 +149,31 @@ class ImportFromMainApp(
         return out
     }
 
-    private fun write(db: LocalStore, me: String, t: Long, read: Map<Handover.Kind, List<Handover.Row>>): Int {
+    /**
+     * Keeps [theirs]' fields (with the main app's own stamps) where this store has none or an older one; nothing is
+     * restamped or queued. For a re-import after the handover: the main app's copy may be months old, and stamped now
+     * it would beat newer edits on the account (review of the PR #30 fixes, finding 1).
+     */
+    private fun keepOlder(db: LocalStore, me: String, table: com.onelifestack.core.sync.FieldTable, id: String, theirs: Map<String, com.onelifestack.core.sync.Field>, names: Collection<String>): Boolean {
+        val merged = LinkedHashMap(db.fields(table, id).orEmpty())
+        var any = false
+        for ((k, f) in theirs) {
+            if (k !in names) continue
+            val here = merged[k]
+            if (here != null && here.v == f.v) continue // the same value: left as it is (a run again changes nothing)
+            // this phone's own value here (a starter its onboarding wrote after a reinstall) or a guess loses, as on the
+            // first import; one from another device stays when it is newer
+            val ownOrGuess = here != null && (here.h.isEmpty() || here.h.startsWith(MADE_UP) || here.h.split('-', limit = 3).getOrNull(2) == me)
+            if (here == null || ownOrGuess || (f.h.isNotEmpty() && Hlc.compare(f.h, here.h) > 0)) {
+                merged[k] = f
+                any = true
+            }
+        }
+        if (any) db.putFields(table, id, merged)
+        return any
+    }
+
+    private fun write(db: LocalStore, me: String, t: Long, read: Map<Handover.Kind, List<Handover.Row>>, keepStamps: Boolean = false): Int {
         val before = Retention.cutoff(t, zone())
         var n = 0
         fun rows(k: Handover.Kind) = read[k].orEmpty()
@@ -189,6 +213,10 @@ class ImportFromMainApp(
             val cur = db.fields(com.onelifestack.core.sync.FieldTable.REMINDER, r.id)
             // deleted there: brought over only to delete the copy here (a starter this app's onboarding wrote too)
             if ((r.fields["deleted"]?.v as? JsonBool)?.value == true && cur == null) continue
+            if (keepStamps) {
+                if (keepOlder(db, me, com.onelifestack.core.sync.FieldTable.REMINDER, r.id, r.fields, RecordMerge.REMINDER_FIELDS)) n++
+                continue
+            }
             // the main app's value wins over this phone's own and over older ones; a newer one synced in from another
             // device stays (the main app may not have pulled it yet)
             val values = r.fields.filter { (k, f) -> k in RecordMerge.REMINDER_FIELDS && !newerFromElsewhere(cur?.get(k), f.h, me) }
@@ -199,6 +227,10 @@ class ImportFromMainApp(
         }
         for (s in rows(Handover.Kind.SETTINGS).filterIsInstance<Handover.Fields>()) {
             if (s.id != Own.SETTINGS_ID) continue
+            if (keepStamps) {
+                if (keepOlder(db, me, com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID, s.fields, RecordMerge.SETTINGS_FIELDS)) n++
+                continue
+            }
             // a stamp the main app made up (its zone guess) stays a guess here: it never beats a real value
             val (guesses, real) = s.fields.filterKeys { it in RecordMerge.SETTINGS_FIELDS }.entries.partition { it.value.h.startsWith(MADE_UP) || it.value.h.isEmpty() }
             val cur = db.fields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID).orEmpty()

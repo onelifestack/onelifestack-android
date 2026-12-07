@@ -231,6 +231,23 @@ class ImportFromMainAppTest {
         assertTrue(raw.kvs.containsKey(ImportFromMainApp.DONE) && raw.kvs.containsKey(ImportFromMainApp.TOLD))
     }
 
+    /**
+     * Review of the fixes, finding 1: a re-import after the handover (this app's data cleared) brings the main app's
+     * reminders and settings with the main app's own stamps, never stamped now, and queues none of them: the main app's
+     * copy may be months old, and a newer edit on the account must still win when sync pulls it.
+     */
+    @Test fun aReimportAfterTheHandoverKeepsTheMainAppsStampsAndQueuesNoReminder() {
+        mainHas()
+        main.told = 1
+        raw.setKv(Everyday.DEVICE, me) // on the account: anything stamped now would be queued
+        assertTrue(import.run() is ImportFromMainApp.Result.Imported)
+        assertTrue("the main app's own stamps", raw.reminders["starter-water"]!!.values.all { it.h == stamp(1) })
+        assertEquals(stamp(3), raw.settings[Own.SETTINGS_ID]!!["timezone"]!!.h)
+        assertTrue("no reminder or settings change queued", raw.outboxRows.values.none { it.t == "reminder" || it.t == "settings" })
+        // a newer edit from the account, pulled later, beats it field by field (stamps compared, not import time)
+        assertTrue(com.onelifestack.core.contract.Hlc.compare("1764590000000-0000-web", raw.reminders["starter-water"]!!["from"]!!.h) > 0)
+    }
+
     /** Review #2/#6: the first handover waits for the person's yes on Home; nothing is read before it. */
     @Test fun theFirstImportWaitsForTheYes() {
         mainHas()
