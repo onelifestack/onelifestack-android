@@ -267,7 +267,11 @@ class EverydayRunnerTest {
 
     private fun assertErased() {
         assertTrue("usage gone", db.hours.isEmpty() && db.sessions.isEmpty())
-        assertTrue("settings and reminders gone", db.allFields(com.onelifestack.core.sync.FieldTable.SETTINGS).isEmpty())
+        assertTrue(
+            "settings and reminders gone (the zone is the phone's and stays)",
+            db.allFields(com.onelifestack.core.sync.FieldTable.SETTINGS).all { it.second.keys == setOf("timezone") } &&
+                db.allFields(com.onelifestack.core.sync.FieldTable.REMINDER).isEmpty(),
+        )
         assertTrue("outbox gone", db.outboxRows.isEmpty())
         assertNull("no device id", db.kv(Everyday.DEVICE))
         assertNull(db.kv(Everyday.CURSOR))
@@ -431,6 +435,62 @@ class EverydayRunnerTest {
         assertTrue(db.hours.isNotEmpty())
         assertEquals(1, db.outboxRows.values.count { it.t == "usage_hour" })
         assertNull(Everyday.notice(db))
+    }
+
+    // ---- the reminder zone survives erases (device pass finding 2) ----
+
+    private fun zone(): String? =
+        (db.fields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID)?.get("timezone")?.v as? com.onelifestack.core.contract.JsonString)?.value
+
+    private fun setZone(id: String, z: String) =
+        store.tx { Own.settings(store, id, mapOf("timezone" to com.onelifestack.core.contract.JsonString(z)), now) }
+
+    @Test fun deleteEverythingKeepsThisPhonesZoneAndItSurvivesTheNextRound() = runTest {
+        val r = runner()
+        val id = syncedWithData(r)
+        setZone(id, "Asia/Kolkata")
+        r.round()
+        r.deleteEverything()
+        assertEquals("Asia/Kolkata", zone())
+        assertTrue("other settings went", db.fields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID)!!.keys == setOf("timezone"))
+        r.round() // the pull sees the wipe point: the kept zone is stamped after it
+        assertEquals("Asia/Kolkata", zone())
+        assertTrue("the zone went back up", server.log.any { it.change.t == "settings" && "timezone" in it.change.body.toString() && "Asia/Kolkata" in it.change.body.toString() })
+    }
+
+    @Test fun anUnlinkEraseKeepsThisPhonesZone() = runTest {
+        val r = runner()
+        val id = syncedWithData(r)
+        setZone(id, "Asia/Kolkata")
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        failsWith(401) { r.round() }
+        assertErased()
+        assertEquals("Asia/Kolkata", zone())
+    }
+
+    @Test fun theOnPhoneDeleteKeepsThisPhonesZone() = runTest {
+        history()
+        setZone(LocalDevice.id(store), "Asia/Kolkata")
+        runner().deleteLocal()
+        assertTrue(db.hours.isEmpty())
+        assertEquals("Asia/Kolkata", zone())
+    }
+
+    /** No zone stored before the erase: the phone's zone is guessed even signed in with sync on (#16/#20 rule). */
+    @Test fun anEraseWithNoZoneGuessesThePhonesZoneEvenWithSyncOn() = runTest {
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { tokyo })
+        syncedWithData(r)
+        assertNull(zone())
+        r.deleteEverything()
+        assertEquals("Asia/Tokyo", zone())
+        r.round()
+        assertEquals("Asia/Tokyo", zone())
+
+        server.refuse = { if (it == "pull") ApiError(401, ApiError.DEVICE_UNLINKED, "unlinked") else null }
+        store.tx { db.deleteFields(com.onelifestack.core.sync.FieldTable.SETTINGS, Own.SETTINGS_ID) }
+        failsWith(401) { r.round() }
+        assertEquals("Asia/Tokyo", zone())
     }
 
     // ---- a server that never answers ----

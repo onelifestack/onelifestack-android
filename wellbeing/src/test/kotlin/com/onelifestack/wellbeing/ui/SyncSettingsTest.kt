@@ -267,7 +267,10 @@ class SyncSettingsTest {
         assertEquals("the server got the DELETE", 1, server.callLog.count { it == "deleteAll" })
         assertTrue(server.log.isEmpty())
         assertTrue("local rows cleared", db.hours.isEmpty())
-        assertTrue("outbox cleared", db.outboxRows.isEmpty())
+        assertTrue(
+            "outbox cleared, but for this phone's zone going up again (device pass finding 2)",
+            db.outboxRows.values.all { it.t == "settings" && it.body.toString().contains("timezone") },
+        )
         val s = c.settings
         assertFalse(s.deleteAsk)
         assertFalse(s.busy)

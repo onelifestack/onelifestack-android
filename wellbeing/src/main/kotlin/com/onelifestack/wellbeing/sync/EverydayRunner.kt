@@ -107,7 +107,7 @@ class EverydayRunner(
 
     /** This phone was unlinked elsewhere (401 `device_unlinked`): its everyday data goes, even if the caller left. */
     private suspend fun erase(db: LocalStore) = withContext(NonCancellable) {
-        val gone = Everyday.eraseUnlinked(db)
+        val gone = Everyday.eraseUnlinked(db, zoneName())
         forget()
         if (gone) {
             try {
@@ -117,6 +117,9 @@ class EverydayRunner(
             }
         }
     }
+
+    /** This phone's zone, for an erase that finds none stored; null if it can't be read. */
+    private fun zoneName(): String? = runCatching { phoneZone().id }.getOrNull()
 
     private suspend fun forget() {
         try {
@@ -143,7 +146,7 @@ class EverydayRunner(
     suspend fun deleteEverything() = withContext(NonCancellable) {
         mutex.withLock {
             val db = store()
-            unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api) } }
+            unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api, now(), zoneName()) } }
         }
     }
 
@@ -152,7 +155,7 @@ class EverydayRunner(
      * only ([Everyday.deleteLocal]); no call. Not cancellable, like [deleteEverything].
      */
     suspend fun deleteLocal() = withContext(NonCancellable) {
-        mutex.withLock { Everyday.deleteLocal(store()) }
+        mutex.withLock { Everyday.deleteLocal(store(), zoneName()) }
     }
 
     /**
