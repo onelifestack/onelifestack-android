@@ -129,4 +129,12 @@ class NavTest {
         assertEquals("Taken", Nav.message(ApiError(400, "validation", "x", fieldErrors = mapOf("email" to "Taken")), false))
         assertEquals("This build has no server set.", Nav.message(ApiError(0, "no_server", "x"), false))
     }
+
+    /** "More from OneLifeStack" is reached from Welcome or Settings; Back goes where it came from. */
+    @Test fun theFamilyListGoesBackToWhereItCameFrom() {
+        assertEquals(Screen.Welcome(), (Nav.back(Screen.Family(), "x") as Nav.Back.To).screen)
+        assertEquals(Screen.Settings(), (Nav.back(Screen.Family(Screen.Settings()), "x") as Nav.Back.To).screen)
+        assertEquals(Tab.SETTINGS, Screen.Family(Screen.Settings()).tab)
+        assertEquals(null, Screen.Family().tab)
+    }
 }

@@ -56,6 +56,14 @@ class AppControllerTest {
         f.finish(f.freshForEmptyAccount(f.signedIn(t))!!)
     }
 
+    @Test fun welcomeOffersTheFamilyListAndBackComesBack() = runTest {
+        val c = started()
+        c.goFamily()
+        assertEquals(Screen.Family(Screen.Welcome()), c.screen.value)
+        c.back()
+        assertEquals(Screen.Welcome(), c.screen.value)
+    }
+
     @Test fun startsOnWelcomeAndANewAccountFromTheBrowserGoesUpToItsRecoveryCode() = runTest {
         val c = started()
         assertEquals(Screen.Welcome(), c.screen.value)

@@ -30,6 +30,15 @@
         </intent>
         <!-- My Digital Well Being: is it installed (screen time and reminders handed over to it), and its launcher. -->
         <package android:name="com.onelifestack.wellbeing" />
+        <!-- More from OneLifeStack: which other family apps are installed (Open) or not (Get on Google Play). -->
+        <package android:name="com.onelifestack.mypeople" />
+        <package android:name="com.onelifestack.mydocuments" />
+        <package android:name="com.onelifestack.mycommute" />
+        <package android:name="com.onelifestack.mygarage" />
+        <package android:name="com.onelifestack.mycareer" />
+        <package android:name="com.onelifestack.routines" />
+        <package android:name="com.onelifestack.myfiles" />
+        <package android:name="com.onelifestack.myguides" />
     </queries>
     <application
         android:allowBackup="false"
