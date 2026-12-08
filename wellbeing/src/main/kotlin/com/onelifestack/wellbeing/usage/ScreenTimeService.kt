@@ -340,7 +340,15 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
      */
     suspend fun accountView(): AccountView {
         val holder = account.connect() == AccountClient.Source.Holder
-        return AccountView(unlinkedSignIn.signedIn(), holder)
+        val signedIn = try {
+            unlinkedSignIn.signedIn()
+        } catch (e: java.io.IOException) {
+            // the main app is there but didn't answer (slow start, auto-start block): Settings offers to open it, never
+            // this app's own sign-in (which would hold a second account next to the main app's)
+            if (!holder) throw e
+            false
+        }
+        return AccountView(signedIn, holder)
     }
 
     /**
