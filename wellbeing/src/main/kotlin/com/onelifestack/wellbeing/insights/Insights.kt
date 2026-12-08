@@ -208,19 +208,21 @@ object Insights {
         return Totals(by.values.sum(), by)
     }
 
-    /** Minutes of [date] so far minus the average of the previous 7 days up to the same local time. */
+    /**
+     * Minutes of [date] so far minus the usual ([usualSoFar]: the average, up to the same local time, of the previous
+     * 7 days that have time; none, the usual is 0).
+     */
     fun vsUsual(hours: List<Hour>, date: String, tz: String, now: Long): Long {
         val day = Ranges.dayRange(date, tz)
         val clock = Ranges.minuteOfDay(now, tz)
-        fun upTo(d: String): Double {
-            val r = Ranges.dayRange(d, tz)
-            val cutoff = if (now >= day.end) r.end else minOf(r.end, Ranges.localToUtc(d, clock, tz))
-            return sumByDevice(hours, Range(r.start, cutoff)) { true }.values.sum()
-        }
-        var prev = 0.0
-        for (k in 1..7) prev += upTo(Ranges.addDays(date, -k))
-        return Math.round(upTo(date) - prev / 7)
+        val cutoff = if (now >= day.end) day.end else minOf(day.end, Ranges.localToUtc(date, clock, tz))
+        val today = sumByDevice(hours, Range(day.start, cutoff)) { true }.values.sum()
+        return Math.round(today - (usualSoFar(hours, date, tz, now) ?: 0.0))
     }
+
+    /** How many of [ranges] have any time counted (any device, any app): what a "usual" averages over (at least 1). */
+    private fun daysWithTime(hours: List<Hour>, ranges: List<Range>): Int =
+        maxOf(1, ranges.count { r -> hours.any { it.hourStart >= r.start && it.hourStart < r.end } })
 
     /**
      * The average, up to the same local time, of those of the previous 7 days that have any time counted (a phone
@@ -275,7 +277,8 @@ object Insights {
                 before[key] = (before[key] ?: 0.0) + h.minutes
             }
         }
-        val div = if (prev == Prev.AVG7) 7 else 1
+        // the usual: the average of the earlier days that have time, as Home's "than usual" (PR #43 re-review)
+        val div = if (prev == Prev.AVG7) daysWithTime(hours, prevRanges) else 1
         return cur.map { (key, e) ->
             val appId = e.byId.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).first().key
             AppRow(appId, apps[appId]?.name?.trim()?.ifEmpty { null } ?: appId, categoryOf(appId, apps[appId]), e.minutes, e.devices.toList(), e.minutes - (before[key] ?: 0.0) / div)
