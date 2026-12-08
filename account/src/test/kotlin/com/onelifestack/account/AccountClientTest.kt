@@ -577,20 +577,53 @@ class AccountClientTest {
         assertEquals(holderToken, c.accessToken())
     }
 
-    /** A package replace (or remove and reinstall) of the main app: never "own sign-in" for good. */
-    @Test fun aReinstalledMainAppIsFoundAgain() = runTest {
+    /**
+     * A package replace (an update: removed, then put back) of a main app bound earlier: a miss (offline), never the
+     * own sign-in's SignedOut published (PR #45 re-review N2); found again once it is back.
+     */
+    @Test fun anUpdatedMainAppIsAMissNotOwnSignIn() = runTest {
         holderInstalled()
         val c = client()
         assertEquals(holderToken, c.accessToken())
-        val bound = sa.boundServiceConnections.single()
-        bound.onServiceDisconnected(component) // the package goes: its process ends
+        assertEquals(AccountState.SignedIn("user-1"), c.state.value)
+        sa.boundServiceConnections.single().onServiceDisconnected(component) // the package goes: its process ends
         holderRemoved()
-        assertEquals(AccountClient.Source.OwnSignIn, c.connect())
+        assertEquals("not own sign-in", AccountClient.Source.Holder, c.connect())
+        assertUnreachable { c.accessToken() }
+        assertUnreachable { c.state() }
+        assertEquals("the state last heard stays", AccountState.SignedIn("user-1"), c.state.value)
         holderInstalled()
-        clock += AccountClient.ABSENT_RECHECK_MS
+        clock += AccountClient.RETRY_MAX_MS
         assertEquals(AccountClient.Source.Holder, c.connect())
         assertEquals(holderToken, c.accessToken())
         assertEquals(1, sa.boundServiceConnections.size)
+    }
+
+    // ---- the API 28+ key check (keyCheck: the decision over hasSigningCertificate, which Robolectric doesn't shadow) ----
+
+    private val k1 = byteArrayOf(1)
+    private val k2 = byteArrayOf(2)
+    private val stranger = byteArrayOf(9)
+
+    @Test fun aHolderThatRotatedFromOurKeyIsOurs() {
+        // the main app moved to k2 with k1 in its lineage; this app is still on k1
+        assertEquals(AccountClient.Check.OURS, AccountClient.keyCheck(listOf(k1), listOf(k2), holderHas = { it.contentEquals(k1) }, iHave = { false }))
+    }
+
+    @Test fun anAppThatRotatedFromTheHoldersKeyIsOurs() {
+        // this app moved to k2 with k1 in its lineage; the main app is still on k1
+        assertEquals(AccountClient.Check.OURS, AccountClient.keyCheck(listOf(k2), listOf(k1), holderHas = { false }, iHave = { it.contentEquals(k1) }))
+    }
+
+    @Test fun aForeignCertificateIsAnotherKey() {
+        assertEquals(AccountClient.Check.OTHER_KEY, AccountClient.keyCheck(listOf(k1), listOf(stranger), holderHas = { false }, iHave = { false }))
+        // more than one signer: all must match
+        assertEquals(AccountClient.Check.OTHER_KEY, AccountClient.keyCheck(listOf(k1, k2), listOf(stranger), holderHas = { it.contentEquals(k1) }, iHave = { false }))
+    }
+
+    @Test fun unreadableCertificatesFallBackOrAreAbsent() {
+        assertNull("this app's own unreadable: checkSignatures", AccountClient.keyCheck(null, listOf(k1), { true }, { true }))
+        assertEquals(AccountClient.Check.ABSENT, AccountClient.keyCheck(listOf(k1), null, { true }, { true }))
     }
 
     /** The holder's calls are synchronous binder calls: none on the caller's (main) thread. */

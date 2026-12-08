@@ -35,8 +35,12 @@ import kotlin.coroutines.resume
  * - Signed with another key (issue #44): [Source.OwnSignIn], remembered for the life of the process. On API 28+ the
  *   keys are compared with [PackageManager.hasSigningCertificate] both ways, so a rotated key (its lineage) still
  *   matches; before that, or when this app's own certificate can't be read, with [PackageManager.checkSignatures].
+ *   The certificate decision ([keyCheck]) is unit-tested; the platform call under it is untested until a device run
+ *   (Robolectric doesn't shadow `hasSigningCertificate`).
  * - Not installed, or too old (no service for [ACTION]): [Source.OwnSignIn], checked again after [ABSENT_RECHECK_MS],
- *   so a main app installed (or replaced) while this process lives is found.
+ *   so a main app installed while this process lives is found. Once a main app was bound in this process, though, one
+ *   that seems gone is taken as being updated: a miss as below (the state last heard stays), so an uninstall while
+ *   this app runs means "offline" until its process restarts.
  * - There but not answering (a slow cold start, an OEM auto-start block, a refused or null binding, a dead binder):
  *   still [Source.Holder]. Nothing is remembered; the next bind waits [RETRY_FIRST_MS], doubling with each miss in a
  *   row up to [RETRY_MAX_MS] (a success starts over). Until it answers, every call that needs it throws
@@ -87,6 +91,9 @@ class AccountClient(
     private var connection: Binding? = null
 
     private var misses = 0
+
+    /** A main app was bound in this process: one that seems gone is most likely being updated (see [bind]). */
+    @Volatile private var everBound = false
     private var retryAt = Long.MIN_VALUE
 
     private val _state = MutableStateFlow(own.state.value)
@@ -119,14 +126,16 @@ class AccountClient(
         data object Closed : Outcome // let go by this app (close(), a cancelled caller): not the main app's miss
     }
 
-    private enum class Check { ABSENT, OTHER_KEY, OURS }
+    internal enum class Check { ABSENT, OTHER_KEY, OURS }
 
     /** On [Dispatchers.IO], under [lock]. */
     private suspend fun bind(): Source {
         val intent = Intent(ACTION).setPackage(holderPackage)
         when (check(intent)) {
             // absent or older than this release: sign in here (spec 8), looked at again soon
-            Check.ABSENT -> return ownSource(until = now() + ABSENT_RECHECK_MS)
+            // ...unless it was bound earlier in this process: then it is most likely being updated (removed and put
+            // back), so a miss: offline, and the state last heard stays (no own SignedOut published)
+            Check.ABSENT -> return if (everBound) missed(null) else ownSource(until = now() + ABSENT_RECHECK_MS)
             // issue #44: a com.onelifestack.app signed with another key is never trusted with state or tokens
             Check.OTHER_KEY -> return ownSource(until = Long.MAX_VALUE)
             Check.OURS -> Unit
@@ -165,6 +174,7 @@ class AccountClient(
                 (connection === c && !c.released).also { if (it) { remote = r; source = Source.Holder } }
             }
             if (!held) return Source.Holder // let go meanwhile (closed, or the main app died): bound again on the next call
+            everBound = true
             _state.value = s
             misses = 0
             retryAt = Long.MIN_VALUE
@@ -178,8 +188,8 @@ class AccountClient(
     }
 
     /** The main app is there but didn't answer: nothing remembered, the next bind waits a little longer. */
-    private fun missed(c: Binding): Source {
-        release(c, Outcome.Missed)
+    private fun missed(c: Binding?): Source {
+        c?.let { release(it, Outcome.Missed) }
         misses++
         retryAt = now() + (RETRY_FIRST_MS shl (misses - 1).coerceAtMost(30)).coerceAtMost(RETRY_MAX_MS)
         return Source.Holder
@@ -203,15 +213,12 @@ class AccountClient(
      */
     @RequiresApi(28)
     private fun sameKeyByCertificates(pm: PackageManager): Check? = try {
-        val mine = signers(pm, app.packageName)
-        val theirs = signers(pm, holderPackage)
-        when {
-            mine == null -> null
-            theirs == null -> Check.ABSENT
-            mine.all { pm.hasSigningCertificate(holderPackage, sha256(it), PackageManager.CERT_INPUT_SHA256) } -> Check.OURS
-            theirs.all { pm.hasSigningCertificate(app.packageName, sha256(it), PackageManager.CERT_INPUT_SHA256) } -> Check.OURS
-            else -> Check.OTHER_KEY
-        }
+        keyCheck(
+            mine = signers(pm, app.packageName)?.map(::sha256),
+            theirs = signers(pm, holderPackage)?.map(::sha256),
+            holderHas = { pm.hasSigningCertificate(holderPackage, it, PackageManager.CERT_INPUT_SHA256) },
+            iHave = { pm.hasSigningCertificate(app.packageName, it, PackageManager.CERT_INPUT_SHA256) },
+        )
     } catch (e: PackageManager.NameNotFoundException) {
         Check.ABSENT
     } catch (e: RuntimeException) {
@@ -409,7 +416,8 @@ class AccountClient(
     /**
      * Lets go of the main app (unbinds), so its process isn't kept for this app: call it when a screen leaves, or
      * after a one-shot read. A bind under way ends at once (no wait, no backoff); the next call binds again. Never
-     * blocks; safe from any thread, and more than once.
+     * blocks; safe from any thread, and more than once. It doesn't leave the client unbound while calls are still in
+     * flight: such a call (or any later one) binds again, so call it once this app's own calls are done.
      */
     fun close() {
         val c = synchronized(bindings) { connection } ?: return
@@ -433,6 +441,26 @@ class AccountClient(
 
         /** How long "no main app installed" stands before it is looked at again (it may be installed meanwhile). */
         const val ABSENT_RECHECK_MS = 30_000L
+
+        /**
+         * The key check of API 28+ over SHA-256 certificate digests: the main app holds all of this app's current
+         * signers in its lineage ([holderHas]), or this app holds all of the main app's ([iHave]); either may have
+         * rotated its key. Null [mine]: can't tell (checkSignatures then); null [theirs]: not installed. Unit-tested
+         * here; the platform's `hasSigningCertificate` itself is not (Robolectric doesn't shadow it), so it is
+         * untested until a device run.
+         */
+        internal fun keyCheck(
+            mine: List<ByteArray>?,
+            theirs: List<ByteArray>?,
+            holderHas: (ByteArray) -> Boolean,
+            iHave: (ByteArray) -> Boolean,
+        ): Check? = when {
+            mine.isNullOrEmpty() -> null
+            theirs.isNullOrEmpty() -> Check.ABSENT
+            mine.all(holderHas) -> Check.OURS
+            theirs.all(iHave) -> Check.OURS
+            else -> Check.OTHER_KEY
+        }
 
         /** Created on demand, without lending this app's priority to the main app's process (see the class). */
         const val BIND_FLAGS = Context.BIND_AUTO_CREATE or Context.BIND_WAIVE_PRIORITY or Context.BIND_NOT_FOREGROUND
