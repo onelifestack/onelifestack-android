@@ -22,6 +22,20 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.
 - The recovery code sits only in the controller's scratchpad. Never commit it.
 
+## AccountClient binding fixes (fix/account-client-binding, from develop 3d83acf, 2026-12-08; closes #44)
+From the reviews of the app ports; onelifestack-native-ui's `:account` copies `account/` byte for byte.
+- Only a main app that isn't there (not installed, too old, or signed with another key: #44's `checkSignatures`) is
+  `OwnSignIn`, remembered. A timeout, null or refused binding is not remembered and is still `Holder`: the calls throw
+  `IOException("holder_unreachable")` (as offline), the next bind waits 2 s doubling to 60 s. So a slow cold start or an
+  OEM auto-start block never flips an app into its own sign-in.
+- Wellbeing: during a miss Settings offers "Open OneLifeStack" (which starts the main app), the sync round fails as
+  offline (no stale own token sent, nothing erased), and the unlinked mark stays (`HolderMissTest`).
+- Every binder call (bind, package checks, listen/state and the rest) runs on `Dispatchers.IO`.
+- Leaks: a disconnect or dead binding unbinds that connection; a cancelled or timed-out bind unbinds; public `close()`
+  (`unbind()` kept as an alias). Bound with `BIND_AUTO_CREATE | BIND_WAIVE_PRIORITY | BIND_NOT_FOREGROUND` (My
+  Routines review: a foreground-service client no longer pins the main app). One-shot readers should call `close()`.
+- No emulator or adb run.
+
 ## #40 small findings (fix/issue-40, from develop 8016079, 2026-12-08)
 One commit per item or small group, test first (red seen, then green). No emulator or adb; the controller re-runs the
 device check. Items 1 (handover sync switch default) and 15 (masking the recovery code) wait for the owner: untouched.
