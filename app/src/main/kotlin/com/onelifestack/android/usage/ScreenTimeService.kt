@@ -175,6 +175,7 @@ class ScreenTimeService private constructor(
             reset(app)
         },
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        unlinked = { refused -> account.signOutUnlinked(refused) },
     )
 
     val appInfo: AppInfo get() = info

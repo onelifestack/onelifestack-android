@@ -272,6 +272,31 @@ class SyncRunnerTest {
         assertTrue(phone.secrets.get(Secrets.ROOT) != null)
     }
 
+    /**
+     * PR #43 review, Important 2: the main app's own round answered 401 `device_unlinked` ends the sign-in through the
+     * token holder with the refused token, which keeps the reason, so the app's next start says the phone was removed.
+     */
+    @Test fun aRoundAnsweredUnlinkedKeepsTheReasonForSignInAgain() {
+        val phone = Phone(a)
+        Phone(b)
+        val holder = com.onelifestack.account.TokenHolder(phone.secrets, {
+            object : com.onelifestack.account.TokenEndpoint {
+                override suspend fun exchange(code: String, verifier: String, redirectUri: String) = throw java.io.IOException()
+                override suspend fun refresh(refreshToken: String) = throw java.io.IOException()
+            }
+        })
+        val refused = ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked", refusedBearer = "tok-$a")
+        val r = SyncRunner(
+            phone.secrets, server, { phone.db }, { now }, { "UTC" }, { "P" }, wipe = { phone.wiped++ },
+            transport = { object : Transport by relay.transportFor(a) { override suspend fun listDevices(): List<DeviceView> = throw refused } },
+            unlinked = { holder.signOutUnlinked(it) },
+        )
+        assertEquals(SyncRunner.Outcome.SignedOut, runBlocking { r.round() })
+        assertEquals(0, phone.wiped)
+        val again = com.onelifestack.android.account.Session.start(phone.secrets)
+        assertEquals(com.onelifestack.android.account.Session.Start.SignInAgain(null, unlinked = true), again)
+    }
+
     @Test fun aSignedOutPhoneKeepsEverything() {
         val phone = Phone(a)
         Phone(b)
