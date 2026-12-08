@@ -143,7 +143,7 @@ object Everyday {
      * data whenever signed in, sync on or off. New wording below, for the owner's review.
      */
     const val DELETE = "Delete everything"
-    const val DELETE_ASK = "Delete all your screen time and reminders? They are deleted from our server and from this phone, and your other devices delete them when they next sync. This can't be undone."
+    const val DELETE_ASK = "Delete all your screen time and reminders? This deletes the data of every device on your account, not only this phone's. They are deleted from our server and from this phone, and your other devices delete them when they next sync. This can't be undone."
     const val DELETE_CONFIRM = "Delete it all"
     const val DELETE_KEEP = "Keep it"
     const val DELETED = "Deleted. Your screen time and reminders are gone from our server and from this phone."

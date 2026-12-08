@@ -40,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -654,9 +655,22 @@ private fun DeleteButton(model: AppController, s: Screen.Settings, label: String
             Text(label, color = MaterialTheme.colorScheme.error)
         }
     } else {
-        Error(ask)
-        Secondary(Everyday.DELETE_CONFIRM, onClick = model::deleteConfirm)
-        TextButton(onClick = model::deleteCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
+        DeleteAsk(ask, onConfirm = model::deleteConfirm, onKeep = model::deleteCancel)
+    }
+}
+
+/**
+ * What a delete deletes, then "Keep it" and its confirm side by side (#40 item 14: "Keep it" under the confirm was past
+ * the bottom of the screen); at a large font they wrap.
+ */
+@Composable
+internal fun DeleteAsk(ask: String, onConfirm: () -> Unit, onKeep: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Error(ask)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onKeep, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
+        OutlinedButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(Everyday.DELETE_CONFIRM, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
