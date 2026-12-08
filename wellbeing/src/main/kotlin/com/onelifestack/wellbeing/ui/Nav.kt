@@ -87,7 +87,8 @@ sealed interface Screen {
         val localDelete: Boolean = false,
     ) : Screen {
         /** The delete offered here works on this phone only ([Everyday.DELETE_LOCAL]). */
-        val deletesLocally: Boolean get() = view?.signedIn == false || localDelete
+        /** Also while the account isn't known (null): a delete on the server can't run without the main app answering. */
+        val deletesLocally: Boolean get() = view?.signedIn != true || localDelete
         /**
          * What "Sync & data" says: the privacy copy while it is asked, else on or off. Signed out with sync chosen
          * (the sign-in ended, e.g. this phone was removed elsewhere): nothing is sent until the person signs in again.

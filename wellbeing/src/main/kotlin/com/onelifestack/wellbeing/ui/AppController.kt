@@ -657,13 +657,13 @@ class AppController(
     // ---- Settings → Sync & data: Sign in ----
 
     /**
-     * "Sign in" (signed out only): the main app opens when it holds the phone's sign-in; otherwise this app's own
-     * sign-in page opens in the browser.
+     * "Sign in" (signed out), or "Open OneLifeStack" (not known: the main app holds the sign-in but didn't answer): the
+     * main app opens when it holds the phone's sign-in; otherwise this app's own sign-in page opens in the browser.
      */
     fun signIn() {
         val s = _screen.value as? Screen.Settings ?: return
         val a = account ?: return
-        if (s.view?.signedIn != false || s.busy || exchanging.get()) return
+        if (s.view?.signedIn == true || s.view == null || s.busy || exchanging.get()) return
         _screen.value = s.copy(busy = true, note = null, error = null)
         io({ _screen.value = s.copy(busy = false, error = it) }) {
             val intent = a.startSignIn()
@@ -725,6 +725,17 @@ class AppController(
             is Screen.Settings -> if (s.view?.signedIn != true && !s.busy && !exchanging.get()) tabs?.goSettings()
             else -> Unit
         }
+    }
+
+    /**
+     * The activity resumed (back from a dialog, another window, or the main app): Settings whose account is signed out
+     * or not known is read again, so "back once it answers" holds without leaving the screen. One already loading
+     * (just read by [onStart]) isn't read twice.
+     */
+    fun onResume() {
+        val s = _screen.value as? Screen.Settings ?: return
+        val v = s.view ?: return
+        if (v.signedIn != true && !s.busy && !exchanging.get()) tabs?.goSettings()
     }
 
     /** Runs [block] off the main thread; a failure becomes a message for [onError]. */

@@ -514,7 +514,10 @@ class SyncSettingsTest {
 
     // ---- not known: the main app holds the sign-in but didn't answer (fix/account-client-binding, PR #45 review) ----
 
-    /** Neither signed out (no Sign in, no "signed out" copy) nor the switch; read again when the app comes to the front. */
+    /**
+     * Neither signed out (no own Sign in, no "signed out" copy) nor the switch: Open OneLifeStack (the main app) and the
+     * on-phone delete (PR #45 re-review N1); read again when the app comes to the front or resumes.
+     */
     @Test fun anUnansweringMainAppIsNeitherSignedInNorOut() = runTest {
         history()
         account = AccountView(signedIn = null, holder = true)
@@ -522,16 +525,20 @@ class SyncSettingsTest {
         val s = c.settings
         assertNull(s.view!!.signedIn)
         assertNotEquals(Everyday.SIGNED_OUT, s.syncText)
-        assertFalse("the delete stays the account's, not the on-phone one", s.deletesLocally)
+        assertTrue("the server's delete needs the main app: this phone's copy", s.deletesLocally)
         c.signIn()
         advanceUntilIdle()
-        assertTrue("no Sign in: neither the main app nor the browser", launched.isEmpty() && browser.isEmpty())
-        assertEquals(0, signIn.started)
+        assertEquals("Open OneLifeStack opens the main app", listOf(AppController.Launch.MAIN_APP), launched)
+        assertTrue("never this app's own browser sign-in", browser.isEmpty())
         c.syncSwitch(true)
         assertFalse("no switch either", c.settings.syncAsk)
+        c.deleteAsk()
+        assertTrue("the delete answers", c.settings.deleteAsk)
+        c.deleteCancel()
+        advanceUntilIdle()
 
-        account = AccountView(signedIn = true, holder = true) // it answers again
-        c.onStart()
+        account = AccountView(signedIn = true, holder = true) // it answers again: read on resume too
+        c.onResume()
         advanceUntilIdle()
         assertEquals(true, c.settings.view!!.signedIn)
         c.syncSwitch(true)

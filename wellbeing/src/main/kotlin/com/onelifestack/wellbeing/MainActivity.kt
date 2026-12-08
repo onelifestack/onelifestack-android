@@ -77,6 +77,12 @@ class MainActivity : ComponentActivity() {
         model.onStart()
     }
 
+    // Resumed without a stop (a dialog, another window): Settings reads a not-known account again (AppController.onResume).
+    override fun onResume() {
+        super.onResume()
+        model.onResume()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeRedirect(intent)

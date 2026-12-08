@@ -614,8 +614,11 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         v.syncNote?.let { Error(it) }
         if (v.signedIn == null) {
             // the main app holds the sign-in but didn't answer: neither signed out (no Sign in) nor the switch; read
-            // again when the app comes to the front
+            // again when the app comes to the front. Opening the main app starts it (and lifts an auto-start block)
             Body(Everyday.ACCOUNT_UNKNOWN)
+            if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)
+            // the delete is still offered: this phone's copy only (the server's needs the main app), and it says so
+            if (!s.busy) DeleteButton(model, s, Everyday.DELETE_LOCAL, Everyday.DELETE_LOCAL_ASK)
         } else if (!v.signedIn) {
             // sync needs the account: the main app's sign-in when it is installed, else this app's own
             Body(s.syncText)
