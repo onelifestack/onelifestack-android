@@ -239,6 +239,12 @@ class AppController(
     /** The start's read; a redirect from the browser waits for it (the activity may hand one over at once). */
     @Volatile private var starting: Job? = null
 
+    /**
+     * The sign-in ended because this phone was unlinked elsewhere (`Secrets.UNLINKED` when it ended): every "Sign in
+     * again" screen says so, through a cancel or another account's sign-in too (which may clear the stored reason).
+     */
+    @Volatile private var signInUnlinked = false
+
     /** Reads the stored sign-in; a failure that isn't a lost key wipes nothing and offers "Try again". */
     fun retryStart() {
         _screen.value = Screen.Loading
@@ -248,7 +254,10 @@ class AppController(
     private suspend fun start(): Screen = when (val s = Session.start(secrets)) {
         Session.Start.Welcome -> Screen.Welcome()
         Session.Start.Lost -> Screen.Lost
-        is Session.Start.SignInAgain -> Screen.SignIn(again = true, email = s.email.orEmpty().also { email = it }, unlinked = s.unlinked)
+        is Session.Start.SignInAgain -> {
+            signInUnlinked = s.unlinked
+            Screen.SignIn(again = true, email = s.email.orEmpty().also { email = it }, unlinked = s.unlinked)
+        }
         is Session.Start.SignedIn -> {
             email = s.account.email.orEmpty()
             val pending = flows.pendingAccount()
@@ -559,7 +568,7 @@ class AppController(
         val b = browser ?: return
         if ((_screen.value as? Screen.SignIn)?.busy == true) return // one sign-in at a time (an exchange may be under way)
         val again = (_screen.value as? Screen.SignIn)?.again == true
-        val here = Screen.SignIn(again, email, unlinked = (_screen.value as? Screen.SignIn)?.unlinked == true)
+        val here = Screen.SignIn(again, email, unlinked = again && signInUnlinked)
         _screen.value = here.copy(busy = true)
         io({ _screen.value = here.copy(error = it) }) {
             val launch = b.prepare()
@@ -592,7 +601,9 @@ class AppController(
         val claimed = (before as? Screen.SignIn)?.takeIf { !it.busy }?.copy(busy = true, waiting = false)
             ?.takeIf { _screen.compareAndSet(before, it) }
         io({ e ->
-            val s = _screen.value as? Screen.SignIn ?: Screen.SignIn(again = runCatching { flows.hasStoredRoot() }.getOrDefault(false), email)
+            val s = _screen.value as? Screen.SignIn ?: runCatching { flows.hasStoredRoot() }.getOrDefault(false).let { again ->
+                Screen.SignIn(again, email, unlinked = again && signInUnlinked)
+            }
             _screen.value = s.copy(busy = false, waiting = false, error = e)
         }) { try { finishBrowserSignIn(b, redirect, before, claimed) } finally { exchanging.set(false) } }
     }
@@ -611,7 +622,7 @@ class AppController(
                 return
             }
             val again = flows.hasStoredRoot()
-            _screen.value = Screen.SignIn(again, email, busy = true)
+            _screen.value = Screen.SignIn(again, email, busy = true, unlinked = again && signInUnlinked)
             val state = try {
                 b.complete(redirect)
             } catch (e: com.onelifestack.account.SignInFailed) {
@@ -626,7 +637,7 @@ class AppController(
                 throw ApiError(0, ApiError.NETWORK, "Can't reach OneLifeStack. Check your connection and try again.")
             }
             if (state !is com.onelifestack.account.AccountState.SignedIn) {
-                _screen.value = Screen.SignIn(again, email, error = SIGN_IN_CANCELLED)
+                _screen.value = Screen.SignIn(again, email, error = SIGN_IN_CANCELLED, unlinked = again && signInUnlinked)
                 return
             }
             val token = secrets.getString(Secrets.TOKEN) ?: throw FlowError("signed_out", SIGN_IN_REFUSED)
@@ -953,6 +964,8 @@ class AppController(
                 log("token not removed", e)
             }
         }
-        _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.")
+        // the token holder kept why when this phone was unlinked elsewhere (its own round, or another app's report)
+        signInUnlinked = runCatching { secrets.get(Secrets.UNLINKED) != null }.getOrDefault(false)
+        _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.", unlinked = signInUnlinked)
     }
 }

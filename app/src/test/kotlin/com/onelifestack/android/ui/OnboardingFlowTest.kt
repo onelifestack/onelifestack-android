@@ -154,6 +154,51 @@ class OnboardingFlowTest {
         assertTrue(secrets.values.isEmpty())
     }
 
+    /**
+     * PR #43 review, Important 1: a running app whose sync is answered signed out because this phone was unlinked
+     * (the token holder kept `Secrets.UNLINKED`) says so on "Sign in again", and keeps saying it through a cancelled
+     * sign-in and a sign-in with another account.
+     */
+    @Test fun signedOutByAnUnlinkTheSignInScreenKeepsSayingWhy() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        assertTrue("says the phone was removed", (c.screen.value as Screen.SignIn).unlinked)
+
+        browser.answer = com.onelifestack.android.FakeBrowser.declined
+        c.browserSignIn()
+        runCurrent()
+        val cancelled = c.screen.value as Screen.SignIn
+        assertEquals(AppController.SIGN_IN_CANCELLED, cancelled.error)
+        assertTrue("still unlinked after a cancel", cancelled.unlinked)
+
+        browser.answer = null
+        browser.email = "someone@else.org"
+        c.browserSignIn()
+        runCurrent()
+        val other = c.screen.value as Screen.SignIn
+        assertEquals("That's a different account from the one on this phone.", other.error)
+        assertTrue("still unlinked after another account", other.unlinked)
+    }
+
+    @Test fun aPlainSignedOutSyncDoesNotSayUnlinked() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.onSync = { SyncRunner.Outcome.SignedOut }
+        c.onStart()
+        runCurrent()
+        assertTrue(!(c.screen.value as Screen.SignIn).unlinked)
+    }
+
     @Test fun aSyncSignedOutAsksForThePasswordAndKeepsTheRoot() = runTest {
         st.access = true
         val c = controller()
