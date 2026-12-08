@@ -257,5 +257,6 @@ internal fun signInAgainText(email: String, unlinked: Boolean): String = if (unl
         "Signing in again starts this phone fresh: what's on it now is cleared, and you'll need your recovery code. " +
         "What you synced comes back once you're in."
 } else {
-    "Your sign-in ended${if (email.isNotBlank()) " for $email" else ""}. Sign in again in your browser; this phone keeps its data."
+    // no promise about the data: the phone may have been removed elsewhere without this app knowing
+    "Your sign-in${if (email.isNotBlank()) " for $email" else ""} ended. Sign in again in your browser."
 }

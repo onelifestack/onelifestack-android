@@ -648,6 +648,9 @@ class AppController(
                     if (e.code == com.onelifestack.android.account.OTHER_ACCOUNT) b.discard()
                     throw e
                 }
+                // back in, this phone still on the account: no longer removed
+                runCatching { Session.cleared(secrets) }.onFailure { log("removed mark not cleared", it) }
+                signInUnlinked = false
                 // a new account's code still unconfirmed: back to it, never Home (the confirm step claims the account)
                 val pending = flows.pendingAccount()
                 if (pending == null) beginOnboarding(Onboarding.Path.ACCOUNT) // an unfinished onboarding resumes
@@ -964,8 +967,9 @@ class AppController(
                 log("token not removed", e)
             }
         }
-        // the token holder kept why when this phone was unlinked elsewhere (its own round, or another app's report)
-        signInUnlinked = runCatching { secrets.get(Secrets.UNLINKED) != null }.getOrDefault(false)
+        // the token holder kept why when this phone was unlinked elsewhere (its own round, or another app's report);
+        // a reason already known stays (a late plain 401 after another account's discard cleared the holder's)
+        signInUnlinked = signInUnlinked || runCatching { Session.removed(secrets) }.getOrDefault(false)
         _screen.value = Screen.SignIn(again = true, email = email, error = "You were signed out. Sign in again.", unlinked = signInUnlinked)
     }
 }

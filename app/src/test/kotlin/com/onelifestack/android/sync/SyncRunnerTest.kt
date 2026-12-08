@@ -297,6 +297,38 @@ class SyncRunnerTest {
         assertEquals(com.onelifestack.android.account.Session.Start.SignInAgain(null, unlinked = true), again)
     }
 
+    private fun unlinkedRound(phone: Phone, refusedBearer: String?): SyncRunner.Outcome {
+        val holder = com.onelifestack.account.TokenHolder(phone.secrets, {
+            object : com.onelifestack.account.TokenEndpoint {
+                override suspend fun exchange(code: String, verifier: String, redirectUri: String) = throw java.io.IOException()
+                override suspend fun refresh(refreshToken: String) = throw java.io.IOException()
+            }
+        })
+        val refused = ApiError(401, ApiError.DEVICE_UNLINKED, "This device was unlinked", refusedBearer = refusedBearer)
+        val r = SyncRunner(
+            phone.secrets, server, { phone.db }, { now }, { "UTC" }, { "P" }, wipe = { phone.wiped++ },
+            transport = { object : Transport by relay.transportFor(a) { override suspend fun listDevices(): List<DeviceView> = throw refused } },
+            unlinked = { holder.signOutUnlinked(it) },
+        )
+        return runBlocking { r.round() }
+    }
+
+    /** PR #43 re-review: no refused token known, the round's own token is the one reported. */
+    @Test fun anUnlinkedAnswerWithoutTheRefusedTokenReportsTheRoundsToken() {
+        val phone = Phone(a)
+        assertEquals(SyncRunner.Outcome.SignedOut, unlinkedRound(phone, refusedBearer = null))
+        assertEquals(com.onelifestack.android.account.Session.Start.SignInAgain(null, unlinked = true), com.onelifestack.android.account.Session.start(phone.secrets))
+    }
+
+    /** PR #43 re-review: a refusal of an older token never ends the newer sign-in. */
+    @Test fun anUnlinkedAnswerForAStaleTokenLeavesTheNewerSignIn() {
+        val phone = Phone(a)
+        assertEquals(SyncRunner.Outcome.SignedOut, unlinkedRound(phone, refusedBearer = "an-older-token"))
+        assertEquals("tok-$a", phone.secrets.getString(Secrets.TOKEN))
+        assertNull(phone.secrets.get(Secrets.UNLINKED))
+        assertTrue(com.onelifestack.android.account.Session.start(phone.secrets) is com.onelifestack.android.account.Session.Start.SignedIn)
+    }
+
     @Test fun aSignedOutPhoneKeepsEverything() {
         val phone = Phone(a)
         Phone(b)

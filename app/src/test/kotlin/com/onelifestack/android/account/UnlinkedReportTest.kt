@@ -90,11 +90,14 @@ class UnlinkedReportTest {
             com.onelifestack.android.ui.signInAgainText(again.email.orEmpty(), again.unlinked),
         )
         assertEquals(
-            "Your sign-in ended for a@example.com. Sign in again in your browser; this phone keeps its data.",
+            "Your sign-in for a@example.com ended. Sign in again in your browser.",
             com.onelifestack.android.ui.signInAgainText("a@example.com", unlinked = false),
         )
         secrets.remove(Secrets.TOKEN)
         secrets.remove(com.onelifestack.account.Secrets.UNLINKED)
+        // the holder's reason gone (another sign-in's discard): the app's own mark keeps it (PR #43 re-review)
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = true), Session.start(secrets))
+        Session.cleared(secrets) // signed back in to the account
         assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = false), Session.start(secrets))
     }
 }

@@ -44,6 +44,7 @@ class FakeBrowser(private val server: FakeServerApi, private val secrets: Secret
         answer?.let { return it() }
         val r = server.mint(email)
         secrets.putAll(mapOf(Secrets.ACCESS to r.token.encodeToByteArray()))
+        secrets.remove(Secrets.UNLINKED) // as the real TokenHolder: a new sign-in clears the stored unlink reason
         return AccountState.SignedIn(r.user.id, email)
     }
 
@@ -52,7 +53,8 @@ class FakeBrowser(private val server: FakeServerApi, private val secrets: Secret
         val t = secrets.getString(Secrets.ACCESS)
         discarded += t
         t?.let { server.endSession(it) }
-        secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN)
+        // as the real TokenHolder's discard (not unlinked): the stored unlink reason goes too
+        secrets.remove(Secrets.ACCESS, Secrets.REFRESH, Secrets.ACCESS_UNTIL, Secrets.PENDING_SIGN_IN, Secrets.UNLINKED)
     }
 
     companion object {

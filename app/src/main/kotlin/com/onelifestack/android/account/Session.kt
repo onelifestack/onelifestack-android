@@ -44,6 +44,23 @@ object Session {
         data object Lost : Start
     }
 
+    /**
+     * This phone was removed from the account elsewhere and hasn't been signed back in since: kept by the app itself,
+     * because the token holder's own reason ([Secrets.UNLINKED]) goes with any other sign-in's discard. Cleared by a
+     * sign-in back to the account ([cleared]) or the wipe that follows signing in again.
+     */
+    const val REMOVED = "phone_removed"
+
+    /** Whether this phone is known to be removed; the holder's reason, when set, is kept as [REMOVED] too. */
+    fun removed(secrets: Secrets): Boolean {
+        val held = secrets.get(Secrets.UNLINKED) != null
+        if (held && secrets.get(REMOVED) == null) runCatching { secrets.putAll(mapOf(REMOVED to byteArrayOf(1))) }
+        return held || secrets.get(REMOVED) != null
+    }
+
+    /** Signed back in to the account with this phone still on it: the phone is no longer removed. */
+    fun cleared(secrets: Secrets) = secrets.remove(REMOVED)
+
     /** Where the app starts. Off the main thread: it reads the Keystore. */
     fun start(secrets: Secrets): Start =
         try {
@@ -51,7 +68,7 @@ object Session {
             when {
                 account == null -> Start.Welcome
                 // ended because this phone was unlinked elsewhere: said on the screen, nothing erased here (#40 item 12)
-                account.token == null -> Start.SignInAgain(account.email, unlinked = secrets.get(Secrets.UNLINKED) != null)
+                account.token == null -> Start.SignInAgain(account.email, unlinked = removed(secrets))
                 else -> Start.SignedIn(account)
             }
         } catch (e: SecretsLost) {
