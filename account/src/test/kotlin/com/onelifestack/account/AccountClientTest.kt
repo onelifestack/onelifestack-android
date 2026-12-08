@@ -599,6 +599,27 @@ class AccountClientTest {
         assertEquals(1, sa.boundServiceConnections.size)
     }
 
+    /** Uninstalled for good while the app runs: once the update grace is over, own sign-in (not offline for days). */
+    @Test fun anUninstalledMainAppIsOwnSignInAfterTheUpdateGrace() = runTest {
+        ownSecrets.putAll(mapOf(Secrets.ACCESS to "own-token".encodeToByteArray()))
+        holderInstalled()
+        val c = client()
+        assertEquals(holderToken, c.accessToken())
+        sa.boundServiceConnections.single().onServiceDisconnected(component)
+        holderRemoved()
+        clock += AccountClient.UPDATE_GRACE_MS - 1
+        assertEquals("still within the grace: offline", AccountClient.Source.Holder, c.connect())
+        assertUnreachable { c.accessToken() }
+        clock += 1
+        assertEquals("then uninstalled", AccountClient.Source.OwnSignIn, c.connect())
+        assertEquals("own-token", c.accessToken())
+        // and looked at again every 30 s as before: put back, found
+        holderInstalled()
+        clock += AccountClient.ABSENT_RECHECK_MS
+        assertEquals(AccountClient.Source.Holder, c.connect())
+        assertEquals(holderToken, c.accessToken())
+    }
+
     // ---- the API 28+ key check (keyCheck: the decision over hasSigningCertificate, which Robolectric doesn't shadow) ----
 
     private val k1 = byteArrayOf(1)

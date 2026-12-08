@@ -38,9 +38,9 @@ import kotlin.coroutines.resume
  *   The certificate decision ([keyCheck]) is unit-tested; the platform call under it is untested until a device run
  *   (Robolectric doesn't shadow `hasSigningCertificate`).
  * - Not installed, or too old (no service for [ACTION]): [Source.OwnSignIn], checked again after [ABSENT_RECHECK_MS],
- *   so a main app installed while this process lives is found. Once a main app was bound in this process, though, one
- *   that seems gone is taken as being updated: a miss as below (the state last heard stays), so an uninstall while
- *   this app runs means "offline" until its process restarts.
+ *   so a main app installed while this process lives is found. For [UPDATE_GRACE_MS] after a bound main app was let
+ *   go, though, one that seems gone is taken as being updated: a miss as below (the state last heard stays); after
+ *   that, as uninstalled.
  * - There but not answering (a slow cold start, an OEM auto-start block, a refused or null binding, a dead binder):
  *   still [Source.Holder]. Nothing is remembered; the next bind waits [RETRY_FIRST_MS], doubling with each miss in a
  *   row up to [RETRY_MAX_MS] (a success starts over). Until it answers, every call that needs it throws
@@ -92,8 +92,11 @@ class AccountClient(
 
     private var misses = 0
 
-    /** A main app was bound in this process: one that seems gone is most likely being updated (see [bind]). */
-    @Volatile private var everBound = false
+    /**
+     * When a bound main app was last let go (its process died, a dead binder, close()); null: never. For
+     * [UPDATE_GRACE_MS] after it, a main app that seems gone is most likely being updated (see [bind]).
+     */
+    @Volatile private var lostAt: Long? = null
     private var retryAt = Long.MIN_VALUE
 
     private val _state = MutableStateFlow(own.state.value)
@@ -133,9 +136,9 @@ class AccountClient(
         val intent = Intent(ACTION).setPackage(holderPackage)
         when (check(intent)) {
             // absent or older than this release: sign in here (spec 8), looked at again soon
-            // ...unless it was bound earlier in this process: then it is most likely being updated (removed and put
-            // back), so a miss: offline, and the state last heard stays (no own SignedOut published)
-            Check.ABSENT -> return if (everBound) missed(null) else ownSource(until = now() + ABSENT_RECHECK_MS)
+            // ...unless a bound one was let go less than UPDATE_GRACE_MS ago: then it is most likely being updated
+            // (removed and put back), so a miss: offline, and the state last heard stays (no own SignedOut published)
+            Check.ABSENT -> return if (updating()) missed(null) else ownSource(until = now() + ABSENT_RECHECK_MS)
             // issue #44: a com.onelifestack.app signed with another key is never trusted with state or tokens
             Check.OTHER_KEY -> return ownSource(until = Long.MAX_VALUE)
             Check.OURS -> Unit
@@ -174,7 +177,6 @@ class AccountClient(
                 (connection === c && !c.released).also { if (it) { remote = r; source = Source.Holder } }
             }
             if (!held) return Source.Holder // let go meanwhile (closed, or the main app died): bound again on the next call
-            everBound = true
             _state.value = s
             misses = 0
             retryAt = Long.MIN_VALUE
@@ -186,6 +188,8 @@ class AccountClient(
             missed(c)
         }
     }
+
+    private fun updating(): Boolean = lostAt?.let { now() - it < UPDATE_GRACE_MS } ?: false
 
     /** The main app is there but didn't answer: nothing remembered, the next bind waits a little longer. */
     private fun missed(c: Binding?): Source {
@@ -284,6 +288,7 @@ class AccountClient(
             unbindNow = c.markReleased()
             if (connection === c) {
                 connection = null
+                if (remote != null) lostAt = now()
                 remote = null
                 if (source == Source.Holder) source = null
             }
@@ -438,6 +443,12 @@ class AccountClient(
         /** The first wait after a miss before binding again; it doubles with each miss in a row, up to [RETRY_MAX_MS]. */
         const val RETRY_FIRST_MS = 2_000L
         const val RETRY_MAX_MS = 60_000L
+
+        /**
+         * How long after a bound main app was let go one that seems gone counts as being updated (a miss, offline),
+         * not as uninstalled (own sign-in): a Play update's remove-and-put-back fits well inside it.
+         */
+        const val UPDATE_GRACE_MS = 10 * 60_000L
 
         /** How long "no main app installed" stands before it is looked at again (it may be installed meanwhile). */
         const val ABSENT_RECHECK_MS = 30_000L
