@@ -230,6 +230,7 @@ class AppController(
         readFailed = false
         notCountedYet = false
         homeNote = null
+        signInUnlinked = false // the wipe ends "removed": a fresh account here was never removed (PR #43 re-review 3)
         runCatching(onAccountGone).onFailure { log("local data not deleted", it) }
     }
 

@@ -79,6 +79,18 @@ class UnlinkedReportTest {
      * #40 item 12: after an unlink the app said only "Your sign-in ended…". It now says why: the phone was removed from
      * the account. A sign-in that ended for another reason (a plain 401) says what it said before.
      */
+    /**
+     * PR #43 re-review 3, Important 2: a held token means this phone is on the account now, so a removed mark left by
+     * a sign-in that didn't get to clear it goes at the start; a later plain sign-out is not called a removal.
+     */
+    @Test fun aHeldTokenClearsAStaleRemovedMark() = runTest {
+        holder.load()
+        secrets.putAll(mapOf(Session.REMOVED to byteArrayOf(1)))
+        assertTrue(Session.start(secrets) is Session.Start.SignedIn)
+        secrets.remove(Secrets.TOKEN)
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = false), Session.start(secrets))
+    }
+
     @Test fun signInAgainSaysWhenThePhoneWasRemoved() = runTest {
         holder.load()
         assertTrue(holder.signOutUnlinked(token))

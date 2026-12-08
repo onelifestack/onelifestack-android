@@ -271,6 +271,39 @@ class OnboardingFlowTest {
         assertTrue(!(c2.screen.value as Screen.SignIn).unlinked)
     }
 
+    /**
+     * PR #43 re-review 3, Important 1: the wipe that follows signing in again on a removed phone ends the warning in
+     * the running app too; a fresh account then signed out plainly is not told it was removed.
+     */
+    @Test fun aFreshAccountAfterTheWipeIsNotToldItWasRemoved() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        val id = secrets.getString(Secrets.DEVICE_ID)!!
+        server.devices.removeAll { it.id == id } // removed from the account in the browser
+        server.sessions.remove(secrets.getString(Secrets.TOKEN))
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).unlinked)
+        st.onSync = { SyncRunner.Outcome.Done(RoundResult()) }
+        c.browserSignIn() // finds the device gone: everything here is wiped, back to Welcome
+        runCurrent()
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Welcome)
+
+        browser.email = "fresh@example.com"
+        onHomeAfterSkipping(c) // a new account, same process
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Home)
+        st.onSync = { SyncRunner.Outcome.SignedOut } // a plain 401 later
+        c.onStart()
+        runCurrent()
+        assertTrue("a fresh account is not told it was removed", !(c.screen.value as Screen.SignIn).unlinked)
+    }
+
     @Test fun aPlainSignedOutSyncDoesNotSayUnlinked() = runTest {
         st.access = true
         val c = controller()

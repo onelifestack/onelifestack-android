@@ -47,7 +47,8 @@ object Session {
     /**
      * This phone was removed from the account elsewhere and hasn't been signed back in since: kept by the app itself,
      * because the token holder's own reason ([Secrets.UNLINKED]) goes with any other sign-in's discard. Cleared by a
-     * sign-in back to the account ([cleared]) or the wipe that follows signing in again.
+     * sign-in back to the account ([cleared]), a start with a token held, or the wipe that follows signing in again.
+     * Written only when [removed] runs: another app that clears UNLINKED first (its own sign-in) loses the reason here.
      */
     const val REMOVED = "phone_removed"
 
@@ -69,7 +70,12 @@ object Session {
                 account == null -> Start.Welcome
                 // ended because this phone was unlinked elsewhere: said on the screen, nothing erased here (#40 item 12)
                 account.token == null -> Start.SignInAgain(account.email, unlinked = removed(secrets))
-                else -> Start.SignedIn(account)
+                // a held token: this phone is on the account now, so a removed mark left behind (a sign-in that
+                // didn't get to clear it) goes (PR #43 re-review 3)
+                else -> {
+                    runCatching { if (secrets.get(REMOVED) != null) cleared(secrets) }
+                    Start.SignedIn(account)
+                }
             }
         } catch (e: SecretsLost) {
             secrets.clear()
