@@ -406,6 +406,41 @@ class SyncSettingsTest {
         assertTrue("the copy says it is this phone only", Everyday.DELETE_LOCAL.contains("on this phone"))
     }
 
+    /**
+     * #40 item 13 (not reproduced; kept as a guard): onboarding's "Pick some reminders" was seen after the on-phone
+     * delete. Where onboarding is lives in the app's secrets, not in the data the delete empties: with every reminder
+     * gone, the app still opens on Home.
+     */
+    @Test fun afterTheOnPhoneDeleteTheAppStillOpensOnHome() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        history()
+        val secrets = MemorySecrets()
+        val ob = Onboarding(secrets, 34, MemoryReminders())
+        ob.usageDone(); ob.notificationsDone(); ob.startersChosen(setOf("starter-water"))
+        val c = AppController(
+            scope = this, dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = ob, screenTime = Phone(), tabsData = Data(), account = signIn,
+            deleteLocal = { runner.deleteLocal() },
+        )
+        c.start()
+        advanceUntilIdle()
+        c.goTab(Tab.SETTINGS)
+        advanceUntilIdle()
+        c.deleteAsk()
+        c.deleteConfirm()
+        advanceUntilIdle()
+        assertEquals(Everyday.DELETED_LOCAL, c.settings.note)
+
+        // the app opened again, every reminder gone
+        val again = AppController(
+            scope = this, dispatcher = StandardTestDispatcher(testScheduler),
+            onboarding = Onboarding(secrets, 34, MemoryReminders()), screenTime = Phone(), tabsData = Data(),
+        )
+        again.start()
+        advanceUntilIdle()
+        assertTrue("Home, not the starters: ${again.screen.value}", again.screen.value is Screen.Home)
+    }
+
     @Test fun signedOutKeepItDeletesNothing() = runTest {
         account = AccountView(signedIn = false, holder = false)
         history()
