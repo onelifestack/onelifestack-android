@@ -223,22 +223,23 @@ object Insights {
     }
 
     /**
-     * The average of the previous 7 days up to the same local time, as [vsUsual] reads it; null when none of them has
-     * any time counted (a fresh install: no usual to compare with, #40 item 9).
+     * The average, up to the same local time, of those of the previous 7 days that have any time counted (a phone
+     * with two days of history is compared with those two); null when none has (a fresh install: no usual, #40 item 9).
      */
     fun usualSoFar(hours: List<Hour>, date: String, tz: String, now: Long): Double? {
         val day = Ranges.dayRange(date, tz)
         val clock = Ranges.minuteOfDay(now, tz)
         var prev = 0.0
-        var any = false
+        var days = 0
         for (k in 1..7) {
             val d = Ranges.addDays(date, -k)
             val r = Ranges.dayRange(d, tz)
-            if (hours.any { it.hourStart >= r.start && it.hourStart < r.end }) any = true
+            if (hours.none { it.hourStart >= r.start && it.hourStart < r.end }) continue
+            days++
             val cutoff = if (now >= day.end) r.end else minOf(r.end, Ranges.localToUtc(d, clock, tz))
             prev += sumByDevice(hours, Range(r.start, cutoff)) { true }.values.sum()
         }
-        return if (any) prev / 7 else null
+        return if (days > 0) prev / days else null
     }
 
     data class AppRow(val appId: String, val name: String, val category: String, val minutes: Double, val devices: List<String>, val trend: Double)

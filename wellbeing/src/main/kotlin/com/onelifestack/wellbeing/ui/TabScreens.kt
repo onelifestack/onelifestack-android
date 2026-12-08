@@ -319,7 +319,7 @@ internal fun HomeSummaryView(model: AppController, s: HomeSummary, usageOff: Boo
             Body(HomeModel.noUsageText(usageOff))
         }
     } else {
-        val order = s.split.map { it.id }
+        val order = s.colorOrder // each device's colour as on Screen time
         Section("Screen time today") {
             Text(Insights.fmtMinutes(s.total), style = MaterialTheme.typography.displaySmall)
             s.vsUsual?.let { Small(it) }

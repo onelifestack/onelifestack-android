@@ -74,6 +74,8 @@ data class HomeSummary(
     val noUsage: Boolean,
     val pickups: Long?,
     val longest: Double,
+    /** Every device in the account's order, so each keeps the colour it has on Screen time. */
+    val colorOrder: List<String> = emptyList(),
 )
 
 object HomeModel {
@@ -104,8 +106,8 @@ object HomeModel {
     private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
 
     /**
-     * When the next reminder is, after "next": "at 15:30, in 90 minutes" up to 90 minutes, "at 17:20, in about 3 hours"
-     * later today, "tomorrow at 00:53", "on Thursday at 09:00" (#40 item 4: "in 1432 minutes").
+     * When the next reminder is, after "next": "at 15:30, in 90 minutes" up to 90 minutes (across midnight too), then
+     * "tomorrow at 00:53", "on Thursday at 09:00", or later today "at 17:20, in about 3 hours" (#40 item 4).
      */
     fun whenNext(now: Long, at: Long, tz: String): String {
         val zone = ZoneId.of(tz)
@@ -114,9 +116,10 @@ object HomeModel {
             Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), Instant.ofEpochMilli(at).atZone(zone).toLocalDate(),
         )
         return when {
+            // within 90 minutes it says minutes, even across midnight (00:10 at 23:50)
+            mins <= 90 -> "at ${clock(at, tz)}, in $mins ${if (mins == 1L) "minute" else "minutes"}"
             days == 1L -> "tomorrow at ${clock(at, tz)}"
             days > 1L -> "on ${Instant.ofEpochMilli(at).atZone(zone).format(WEEKDAY)} at ${clock(at, tz)}"
-            mins <= 90 -> "at ${clock(at, tz)}, in $mins ${if (mins == 1L) "minute" else "minutes"}"
             else -> "at ${clock(at, tz)}, in about ${Math.round(mins / 60.0)} hours"
         }
     }
@@ -150,7 +153,8 @@ object HomeModel {
         // this phone's part is its own count, as "Today on this phone" shows it (whole minutes): the synced hours lag it
         // (the app in front isn't in them until it closes) (#40 items 4, 8, 16)
         val byDevice = LinkedHashMap(t.byDevice)
-        if (self != null && here != null) byDevice[self] = (here.totalSeconds / 60).toDouble()
+        // only for Home's own day: a count read before midnight is yesterday's (PR #43 review)
+        if (self != null && here != null && here.day.toString() == today) byDevice[self] = (here.totalSeconds / 60).toDouble()
         val total = byDevice.values.sum()
         val usual = Insights.usualSoFar(hours, today, tz, now)
         val names = devices.associate { it.id to it } + rows.devices.filter { d -> devices.none { it.id == d.deviceId } }
@@ -191,6 +195,7 @@ object HomeModel {
             pickups = Insights.pickups(rows.devices, today),
             // a stretch spans short pauses: never shown longer than the day's total (#40 item 16)
             longest = minOf(Insights.longestStretch(rows.sessions, Range(day.start, minOf(day.end, now))), total),
+            colorOrder = names.keys.toList() + byDevice.keys.filter { it !in names },
         )
     }
 }

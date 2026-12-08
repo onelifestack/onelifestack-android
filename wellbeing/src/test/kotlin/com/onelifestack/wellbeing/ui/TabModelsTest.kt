@@ -204,7 +204,10 @@ class TabModelsTest {
         val today = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 8)))
         assertNull(HomeModel.build(now, AccountSettings(), today, emptyList(), emptyList(), emptyList(), null).vsUsual)
         val withHistory = UsageRows(hours = today.hours + h("pixel", "yt", "2026-03-09T07:00:00Z", 14))
-        assertEquals("6 min more than usual", HomeModel.build(now, AccountSettings(), withHistory, emptyList(), emptyList(), emptyList(), null).vsUsual)
+        // PR #43 review: the usual is the average of the earlier days that have time, not always of 7
+        assertEquals("6 min less than usual", HomeModel.build(now, AccountSettings(), withHistory, emptyList(), emptyList(), emptyList(), null).vsUsual)
+        val twoDays = UsageRows(hours = withHistory.hours + h("pixel", "yt", "2026-03-04T07:00:00Z", 2))
+        assertEquals("About the usual", HomeModel.build(now, AccountSettings(), twoDays, emptyList(), emptyList(), emptyList(), null).vsUsual)
     }
 
     /** #40 item 9: "1 pickups". */
@@ -262,5 +265,31 @@ class TabModelsTest {
         val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T10:00:00Z", 57)), sessions = sessions)
         assertEquals(57.0, HomeModel.build(now, AccountSettings(), rows, listOf(pixel), emptyList(), emptyList(), null).longest, 0.0)
         assertEquals(57.0, TimeModel.build(now, tz, "2026-03-10", false, Filter(), rows, listOf(pixel)).longest, 0.0)
+    }
+
+    /** PR #43 review: the 90-minute rule comes before "tomorrow"; 91 minutes is in hours; a DST day counts real minutes. */
+    @Test fun theNextReminderWithin90MinutesSaysMinutesEvenAcrossMidnight() {
+        val late = utc("2026-03-10T23:50:00Z")
+        assertEquals("Drink water next at 00:10, in 20 minutes", nextAt("2026-03-11T00:10:00Z", at0 = late))
+        assertEquals("Drink water next at 15:31, in about 2 hours", nextAt("2026-03-10T15:31:00Z"))
+        // London, 29 Mar 2026: 01:00 GMT jumps to 02:00 BST; 00:30 to 03:00 local is 90 real minutes
+        assertEquals("Drink water next at 03:00, in 90 minutes", nextAt("2026-03-29T02:00:00Z", "Europe/London", utc("2026-03-29T00:30:00Z")))
+    }
+
+    /** PR #43 review, Important 3: this phone's count is for its own day; one from another day (yesterday's, read before midnight) is not added. */
+    @Test fun thisPhonesCountFromAnotherDayIsNotAdded() {
+        val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 8)))
+        val yesterday = today(3 * 3600).copy(day = java.time.LocalDate.parse("2026-03-09"))
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel), emptyList(), emptyList(), null, self = "pixel", here = yesterday)
+        assertEquals(8.0, s.total, 0.0)
+    }
+
+    /** PR #43 review: Home's dots take the same colour per device as Screen time's, though 0m devices are left out. */
+    @Test fun homeKeepsEveryDevicesColourPlace() {
+        val rows = UsageRows(hours = listOf(h("lap", "ide", "2026-03-10T09:00:00Z", 30)))
+        val lap = DeviceStatus("lap", "Laptop", "desktop", DeviceState.SYNCING, now, now)
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel, lap), emptyList(), emptyList(), null)
+        assertEquals(listOf("lap"), s.split.map { it.id })
+        assertEquals(listOf("pixel", "lap"), s.colorOrder)
     }
 }
