@@ -26,6 +26,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -467,7 +468,7 @@ class SyncSettingsTest {
         assertFalse(s.busy)
 
         // still looks signed in (the main app's token not yet refused): the on-phone delete is what's offered now
-        assertTrue(s.view!!.signedIn)
+        assertEquals(true, s.view!!.signedIn)
         assertTrue(s.localDelete)
         val calls = server.calls
         c.deleteAsk()
@@ -511,13 +512,39 @@ class SyncSettingsTest {
         assertTrue(Everyday.DELETE.startsWith("Delete"))
     }
 
+    // ---- not known: the main app holds the sign-in but didn't answer (fix/account-client-binding, PR #45 review) ----
+
+    /** Neither signed out (no Sign in, no "signed out" copy) nor the switch; read again when the app comes to the front. */
+    @Test fun anUnansweringMainAppIsNeitherSignedInNorOut() = runTest {
+        history()
+        account = AccountView(signedIn = null, holder = true)
+        val c = settings()
+        val s = c.settings
+        assertNull(s.view!!.signedIn)
+        assertNotEquals(Everyday.SIGNED_OUT, s.syncText)
+        assertFalse("the delete stays the account's, not the on-phone one", s.deletesLocally)
+        c.signIn()
+        advanceUntilIdle()
+        assertTrue("no Sign in: neither the main app nor the browser", launched.isEmpty() && browser.isEmpty())
+        assertEquals(0, signIn.started)
+        c.syncSwitch(true)
+        assertFalse("no switch either", c.settings.syncAsk)
+
+        account = AccountView(signedIn = true, holder = true) // it answers again
+        c.onStart()
+        advanceUntilIdle()
+        assertEquals(true, c.settings.view!!.signedIn)
+        c.syncSwitch(true)
+        assertTrue(c.settings.syncAsk)
+    }
+
     // ---- signed out: Sign in first ----
 
     @Test fun signedOutSettingsOffersSignInNotTheSwitch() = runTest {
         account = AccountView(signedIn = false, holder = false)
         val c = settings()
         val v = c.settings.view!!
-        assertFalse(v.signedIn)
+        assertEquals(false, v.signedIn)
         c.syncSwitch(true)
         assertFalse("no privacy copy, no switch, while signed out", c.settings.syncAsk)
     }
@@ -575,7 +602,7 @@ class SyncSettingsTest {
         val s = c.screen.value
         assertTrue("Settings, not Home over it: $s", s is Screen.Settings)
         assertEquals(AppController.SIGNED_IN, (s as Screen.Settings).note)
-        assertTrue(s.view!!.signedIn)
+        assertEquals(true, s.view!!.signedIn)
     }
 
     @Test fun withTheMainAppSignInOpensIt() = runTest {
@@ -597,7 +624,7 @@ class SyncSettingsTest {
         c.browserReturned("com.onelifestack.app:/oauth2redirect?code=c&state=s")
         advanceUntilIdle()
         val s = c.settings
-        assertTrue(s.view!!.signedIn)
+        assertEquals(true, s.view!!.signedIn)
         assertEquals(AppController.SIGNED_IN, s.note)
     }
 

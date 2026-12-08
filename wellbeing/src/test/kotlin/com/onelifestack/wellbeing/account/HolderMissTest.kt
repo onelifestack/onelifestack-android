@@ -27,7 +27,6 @@ import com.onelifestack.wellbeing.sync.Own
 import com.onelifestack.wellbeing.usage.MemoryLocalStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -134,16 +133,21 @@ class HolderMissTest {
     }
 
     @Test fun aMissedBindKeepsTheUnlinkedMark() = runTest {
-        unlinkedSignIn.unlinked("A1") // a 401 device_unlinked earlier: signed out here until the account says more
+        // a 401 device_unlinked: marked here first; the main app can't be told now (it hears it on its next call)
+        try {
+            unlinkedSignIn.unlinked("A1")
+            fail("the main app was told without being reached")
+        } catch (e: IOException) {
+            assertEquals(AccountClient.UNREACHABLE, e.message)
+        }
         assertNotNull(secrets.getString(UnlinkedSignIn.MARK))
         try {
             unlinkedSignIn.signedIn()
             fail("the account answered without the main app")
         } catch (e: IOException) {
-            // ScreenTimeService.accountView: signed out, holder (Settings offers "Open OneLifeStack")
+            // ScreenTimeService.accountView: not known (null), holder; Settings shows neither Sign in nor signed out
         }
         assertNotNull("not cleared by a read that never reached the main app", secrets.getString(UnlinkedSignIn.MARK))
         assertEquals("the stale own sign-in untouched", "stale-own", secrets.getString(Secrets.ACCESS))
-        assertFalse(secrets.getString(UnlinkedSignIn.MARK).isNullOrEmpty())
     }
 }

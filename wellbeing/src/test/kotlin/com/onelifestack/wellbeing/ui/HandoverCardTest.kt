@@ -50,7 +50,12 @@ class HandoverCardTest {
             return before
         }
         var signedIn = true
-        override suspend fun signedIn() = signedIn
+        /** The main app holds the sign-in but didn't answer (ScreenTimeService.signedIn throws then). */
+        var unreachable = false
+        override suspend fun signedIn(): Boolean {
+            if (unreachable) throw java.io.IOException("holder_unreachable")
+            return signedIn
+        }
         var importListener: (() -> Unit)? = null
         override fun onImportDone(listener: () -> Unit) { importListener = listener }
         override fun clearImportDone(listener: () -> Unit) { if (importListener === listener) importListener = null }
@@ -161,6 +166,16 @@ class HandoverCardTest {
         c.handoverTurnOnSync()
         advanceUntilIdle()
         assertEquals(1, turnOns)
+    }
+
+    /** PR #45 review: the main app not answering is no sign-out: the card keeps "Turn sync on", never Sign in. */
+    @Test fun anUnansweringMainAppKeepsTurnSyncOn() = runTest {
+        phone.done = true
+        phone.mainSynced = true
+        phone.unreachable = true
+        val c = onHome()
+        assertEquals(HandoverOffer.SyncGap, c.home.handover)
+        assertFalse("not said signed out", c.home.handoverSignedOut)
     }
 
     /** Device pass finding 7: the app coming to the front asks for a sync round (throttled by [ForegroundRound]). */

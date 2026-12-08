@@ -22,18 +22,24 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.
 - The recovery code sits only in the controller's scratchpad. Never commit it.
 
-## AccountClient binding fixes (fix/account-client-binding, from develop 3d83acf, 2026-12-08; closes #44)
+## AccountClient binding fixes (fix/account-client-binding, PR #45, from develop 3d83acf, 2026-12-08; closes #44)
 From the reviews of the app ports; onelifestack-native-ui's `:account` copies `account/` byte for byte.
-- Only a main app that isn't there (not installed, too old, or signed with another key: #44's `checkSignatures`) is
-  `OwnSignIn`, remembered. A timeout, null or refused binding is not remembered and is still `Holder`: the calls throw
-  `IOException("holder_unreachable")` (as offline), the next bind waits 2 s doubling to 60 s. So a slow cold start or an
-  OEM auto-start block never flips an app into its own sign-in.
-- Wellbeing: during a miss Settings offers "Open OneLifeStack" (which starts the main app), the sync round fails as
-  offline (no stale own token sent, nothing erased), and the unlinked mark stays (`HolderMissTest`).
-- Every binder call (bind, package checks, listen/state and the rest) runs on `Dispatchers.IO`.
-- Leaks: a disconnect or dead binding unbinds that connection; a cancelled or timed-out bind unbinds; public `close()`
-  (`unbind()` kept as an alias). Bound with `BIND_AUTO_CREATE | BIND_WAIVE_PRIORITY | BIND_NOT_FOREGROUND` (My
-  Routines review: a foreground-service client no longer pins the main app). One-shot readers should call `close()`.
+- `OwnSignIn` for good only for a main app signed with another key (#44; API 28+ `hasSigningCertificate` both ways,
+  so a rotated key still matches; else `checkSignatures`). Not installed / too old: `OwnSignIn`, looked at again
+  after 30 s, so an install or a package replace while the app runs is found.
+- A timeout, null or refused binding, or a dead binder is still `Holder`: the calls throw
+  `IOException("holder_unreachable")` (as offline, never signed out or a null token); the next bind waits 2 s,
+  doubling to 60 s, and a success starts over. Never this app's own sign-in in its place.
+- Every binder call runs on `Dispatchers.IO`. Releases are atomic with the bind (one lock): a disconnect, a dead
+  binding, a timeout, a cancelled caller or `close()` unbinds (after bindService returns, if it was still running);
+  `close()` ends a pending bind at once, without a miss or backoff. Bound with `BIND_AUTO_CREATE |
+  BIND_WAIVE_PRIORITY | BIND_NOT_FOREGROUND` (My Routines review). One-shot readers call `close()`; screens watching
+  `state` call `state()` on resume (pushes made while the main app was dead aren't replayed).
+- Wellbeing: while the main app doesn't answer, Settings' account is "not known" (`AccountView.signedIn == null`):
+  neither Sign in nor signed out, only `Everyday.ACCOUNT_UNKNOWN`, read again on resume; Home's card keeps "Turn sync
+  on". A sync round fails as offline (no stale own token sent, nothing erased); the unlinked mark stays.
+- **Owner note (by design):** a main app that is installed and signed with our key but never answers (broken) leaves
+  every borrowing app "offline" (no sync, no sign-in offered) until it is updated or uninstalled. Never a second sign-in.
 - No emulator or adb run.
 
 ## #40 small findings (fix/issue-40, from develop 8016079, 2026-12-08)

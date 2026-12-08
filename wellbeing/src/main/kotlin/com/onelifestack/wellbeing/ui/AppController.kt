@@ -540,7 +540,7 @@ class AppController(
     fun syncSwitch(on: Boolean) {
         val s = _screen.value as? Screen.Settings ?: return
         val v = s.view ?: return
-        if (!v.signedIn || s.busy) return
+        if (v.signedIn != true || s.busy) return
         if (!on && v.syncOn) {
             val off = turnOffSync ?: return
             _screen.value = s.copy(busy = true, note = null, error = null)
@@ -714,14 +714,15 @@ class AppController(
 
     /**
      * The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile; Settings
-     * while signed out is read again (the person may have signed in in the main app meanwhile).
+     * while signed out or unknown is read again (the person may have signed in in the main app meanwhile, or it answers
+     * again).
      */
     fun onStart() {
         cameToFront?.let { f -> io { f() } }
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
-            is Screen.Settings -> if (s.view?.signedIn == false && !s.busy && !exchanging.get()) tabs?.goSettings()
+            is Screen.Settings -> if (s.view?.signedIn != true && !s.busy && !exchanging.get()) tabs?.goSettings()
             else -> Unit
         }
     }

@@ -141,6 +141,9 @@ object Everyday {
 
     const val SIGNED_OUT = "You're signed out, so nothing is sent to our server. Sign in again to keep syncing."
 
+    /** The main app holds the phone's sign-in but isn't answering now: neither signed in nor out (no Sign in offered). */
+    const val ACCOUNT_UNKNOWN = "OneLifeStack isn't answering right now, so your sync settings can't be shown. They'll be back once it answers."
+
     /**
      * The button [PRIVACY] promises ("delete all of it at any time in Settings, under Sync & data"): shown under Sync &
      * data whenever signed in, sync on or off. New wording below, for the owner's review.
@@ -173,7 +176,8 @@ object Everyday {
 
 /**
  * What Settings shows (read off the main thread). [signedIn]: the phone's account (the main app's sign-in, or this
- * app's own); signed out, "Sync & data" offers Sign in instead of the switch. [holder]: the main app holds the phone's
+ * app's own); signed out, "Sync & data" offers Sign in instead of the switch; null: not known now (the main app holds
+ * the sign-in but didn't answer), so neither the switch nor Sign in, only [Everyday.ACCOUNT_UNKNOWN]. [holder]: the main app holds the phone's
  * sign-in, so signing in happens there. [syncNote]: a notice kept for Settings
  * ([com.onelifestack.wellbeing.sync.EverydayRunner.REMOVED]).
  */
@@ -184,13 +188,16 @@ data class SettingsView(
     val quiet: QuietHours,
     val syncOn: Boolean,
     val version: String,
-    val signedIn: Boolean = true,
+    val signedIn: Boolean? = true,
     val holder: Boolean = false,
     val syncNote: String? = null,
 )
 
-/** The phone's account as Settings needs it: signed in or not, and whether the main app holds the sign-in. */
-data class AccountView(val signedIn: Boolean, val holder: Boolean)
+/**
+ * The phone's account as Settings needs it: signed in or not (null: not known, the main app holds the sign-in but
+ * didn't answer), and whether the main app holds the sign-in.
+ */
+data class AccountView(val signedIn: Boolean?, val holder: Boolean)
 
 /** Durations as Home writes them. */
 object TimeText {

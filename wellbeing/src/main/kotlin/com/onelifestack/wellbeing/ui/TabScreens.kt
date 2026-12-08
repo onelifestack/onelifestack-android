@@ -612,7 +612,11 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
     }
     Section("Sync & data") {
         v.syncNote?.let { Error(it) }
-        if (!v.signedIn) {
+        if (v.signedIn == null) {
+            // the main app holds the sign-in but didn't answer: neither signed out (no Sign in) nor the switch; read
+            // again when the app comes to the front
+            Body(Everyday.ACCOUNT_UNKNOWN)
+        } else if (!v.signedIn) {
             // sync needs the account: the main app's sign-in when it is installed, else this app's own
             Body(s.syncText)
             if (v.holder) {
