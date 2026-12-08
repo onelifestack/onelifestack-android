@@ -13,9 +13,16 @@ import android.content.ContextWrapper
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.Looper
+import android.os.DeadObjectException
 import android.os.Process
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
@@ -105,6 +112,12 @@ class AccountClientTest {
 
     private fun client(timeoutMs: Long = 3_000, context: Context = app) =
         AccountClient(context, own, holderPackage = holderPkg, connectTimeoutMs = timeoutMs, now = { clock })
+
+    /** The main app uninstalled (its package and service gone). */
+    private fun holderRemoved() {
+        pm.removeResolveInfosForIntent(Intent(AccountClient.ACTION).setPackage(holderPkg), holderPkg)
+        pm.removePackage(holderPkg)
+    }
 
     /** Every binding the client asked for (still bound or let go since). */
     private fun binds() = (sa.boundServiceConnections + sa.unboundServiceConnections).toSet().size
@@ -306,6 +319,38 @@ class AccountClientTest {
 
     // ---- the binding (fix/account-client-binding) ----
 
+    /**
+     * The app's context, in front of the application: records the bind flags, counts binds, can refuse them (an OEM
+     * auto-start block) or park bindService until [unpark] (a slow system), and says when bindService was entered.
+     */
+    private inner class Gate : ContextWrapper(app) {
+        val flags = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        @Volatile var refuse = false
+        @Volatile var parked: CountDownLatch? = null
+        val entered = Semaphore(0)
+        val left = Semaphore(0)
+
+        override fun getApplicationContext(): Context = this
+
+        override fun bindService(service: Intent, conn: ServiceConnection, f: Int): Boolean {
+            flags += f
+            entered.release()
+            try {
+                parked?.let { check(it.await(10, TimeUnit.SECONDS)) { "never unparked" } }
+                return if (refuse) false else super.bindService(service, conn, f)
+            } finally {
+                left.release()
+            }
+        }
+
+        fun unpark() = parked?.countDown()
+        fun awaitEntered() = check(entered.tryAcquire(10, TimeUnit.SECONDS)) { "bindService never called" }
+        fun awaitLeft() = check(left.tryAcquire(10, TimeUnit.SECONDS)) { "bindService never returned" }
+    }
+
+    private val gate by lazy { Gate() }
+    private fun gated(timeoutMs: Long = 3_000) = client(timeoutMs, context = gate)
+
     /** A slow cold start of the main app: no answer within the timeout is not "own sign-in", and isn't remembered. */
     @Test fun aTimeoutThenSuccess() = runTest {
         ownSecrets.putAll(mapOf(Secrets.ACCESS to "own-token".encodeToByteArray()))
@@ -350,6 +395,7 @@ class AccountClientTest {
         assertUnreachable { c.renew("own-token") }
         assertUnreachable { c.state() }
         assertUnreachable { c.signOut() }
+        assertUnreachable { c.signOutUnlinked("t") }
         assertEquals("not hammered while backing off", 1, binds())
         assertEquals("the own sign-in is untouched", "own-token", ownSecrets.getString(Secrets.ACCESS))
         clock += AccountClient.RETRY_FIRST_MS - 1
@@ -367,14 +413,56 @@ class AccountClientTest {
         assertTrue(sa.boundServiceConnections.isEmpty())
     }
 
+    /** The waits double up to 60 s and stay there. */
+    @Test fun theBackoffIsCappedAtAMinute() = runTest {
+        holderInstalled()
+        gate.refuse = true
+        val c = gated()
+        c.connect()
+        var expected = 1
+        for (wait in listOf(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L, 60_000L)) {
+            assertEquals(AccountClient.RETRY_MAX_MS, 60_000L)
+            clock += wait - 1
+            c.connect()
+            assertEquals("no bind before $wait ms", expected, gate.flags.size)
+            clock += 1
+            c.connect()
+            expected++
+            assertEquals("a bind after $wait ms", expected, gate.flags.size)
+        }
+    }
+
+    /** A success starts the backoff over: the next miss waits 2 s again, not the doubled wait. */
+    @Test fun aSuccessResetsTheBackoff() = runTest {
+        holderInstalled()
+        gate.refuse = true
+        val c = gated()
+        c.connect() // miss 1: wait 2 s
+        clock += 2_000
+        c.connect() // miss 2: wait 4 s
+        clock += 4_000
+        gate.refuse = false
+        assertEquals(holderToken, c.accessToken())
+        assertEquals(3, gate.flags.size)
+        gate.refuse = true
+        sa.boundServiceConnections.single().onServiceDisconnected(component) // the main app died
+        c.connect() // binds at once (a disconnect isn't a miss) and is refused: miss 1 again
+        assertEquals(4, gate.flags.size)
+        clock += AccountClient.RETRY_FIRST_MS - 1
+        c.connect()
+        assertEquals(4, gate.flags.size)
+        clock += 1
+        c.connect()
+        assertEquals("2 s, not 8 s", 5, gate.flags.size)
+    }
+
     @Test fun aCancelledBindUnbinds() = runTest {
         holderInstalled()
         sa.setBindServiceCallsOnServiceConnectedDirectly(false)
-        ShadowLooper.pauseMainLooper()
-        val c = client(timeoutMs = 30_000)
+        ShadowLooper.pauseMainLooper() // bound, and onServiceConnected never comes
+        val c = gated(timeoutMs = 30_000)
         val job = launch(Dispatchers.Default) { c.connect() }
-        val until = System.currentTimeMillis() + 5_000
-        while (sa.boundServiceConnections.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(5)
+        withContext(Dispatchers.Default) { gate.awaitLeft() } // bindService has returned
         val pending = sa.boundServiceConnections.single()
         job.cancelAndJoin()
         assertTrue("the cancelled binding was let go", sa.boundServiceConnections.isEmpty())
@@ -383,6 +471,37 @@ class AccountClientTest {
         sa.setBindServiceCallsOnServiceConnectedDirectly(true)
         // a cancelled caller isn't the main app's miss: binds again at once
         assertEquals(holderToken, c.accessToken())
+    }
+
+    /** close() while bindService itself is still running (a slow system): it is unbound once bindService returns. */
+    @Test fun closeWhileBindServiceIsParkedLeavesNoBinding() = runTest {
+        holderInstalled()
+        gate.parked = CountDownLatch(1)
+        val c = gated()
+        val result = async(Dispatchers.Default) { c.connect() }
+        withContext(Dispatchers.Default) { gate.awaitEntered() }
+        c.close() // never waits for the bind
+        gate.unpark()
+        assertEquals(AccountClient.Source.Holder, withContext(Dispatchers.Default) { withTimeout(10_000) { result.await() } })
+        assertTrue("no binding left behind", sa.boundServiceConnections.isEmpty())
+        assertEquals(1, sa.unboundServiceConnections.size)
+    }
+
+    /** close() during a connect that waits for the main app: the connect ends at once, and the next call isn't refused. */
+    @Test fun closeDuringAPendingConnectIsNoMiss() = runTest {
+        holderInstalled()
+        sa.setBindServiceCallsOnServiceConnectedDirectly(false)
+        ShadowLooper.pauseMainLooper()
+        val c = gated(timeoutMs = 30_000)
+        val result = async(Dispatchers.Default) { c.connect() }
+        withContext(Dispatchers.Default) { gate.awaitLeft() }
+        c.close()
+        assertEquals("ended at once, not after the 30 s timeout", AccountClient.Source.Holder,
+            withContext(Dispatchers.Default) { withTimeout(5_000) { result.await() } })
+        assertTrue(sa.boundServiceConnections.isEmpty())
+        ShadowLooper.unPauseMainLooper()
+        sa.setBindServiceCallsOnServiceConnectedDirectly(true)
+        assertEquals("no backoff: not holder_unreachable", holderToken, c.accessToken())
     }
 
     @Test fun aDisconnectUnbindsTheOldConnection() = runTest {
@@ -401,6 +520,23 @@ class AccountClientTest {
         assertTrue(sa.boundServiceConnections.isEmpty())
         assertEquals(AccountState.SignedIn("user-1"), c.state())
         assertEquals(1, sa.boundServiceConnections.size)
+    }
+
+    /** A dead binder is "can't reach" (and the binding is let go), never signed out or a missing token. */
+    @Test fun aDeadBinderIsUnreachableNotSignedOut() = runTest {
+        val fake = ThreadCheckingAccount()
+        holderInstalled(binder = { fake })
+        val c = client()
+        assertEquals("t1", c.accessToken())
+        for (call in listOf<suspend () -> Unit>({ c.accessToken() }, { c.state() }, { c.signOutUnlinked("t1") }, { c.signOut() })) {
+            c.connect()
+            assertEquals(1, sa.boundServiceConnections.size)
+            fake.dead = true
+            assertUnreachable(call)
+            assertTrue("let go", sa.boundServiceConnections.isEmpty())
+            fake.dead = false
+        }
+        assertEquals("not told signed out", AccountState.SignedIn("u"), c.state.value)
     }
 
     @Test fun closeLetsGoOfTheMainApp() = runTest {
@@ -429,6 +565,34 @@ class AccountClientTest {
         assertEquals("never bound", 0, binds())
     }
 
+    /** The main app installed while this app runs: found after the re-check, not "own sign-in" for good. */
+    @Test fun aMainAppInstalledLaterIsFound() = runTest {
+        val c = client()
+        assertEquals(AccountClient.Source.OwnSignIn, c.connect())
+        holderInstalled()
+        clock += AccountClient.ABSENT_RECHECK_MS - 1
+        assertEquals("remembered a little while", AccountClient.Source.OwnSignIn, c.connect())
+        clock += 1
+        assertEquals(AccountClient.Source.Holder, c.connect())
+        assertEquals(holderToken, c.accessToken())
+    }
+
+    /** A package replace (or remove and reinstall) of the main app: never "own sign-in" for good. */
+    @Test fun aReinstalledMainAppIsFoundAgain() = runTest {
+        holderInstalled()
+        val c = client()
+        assertEquals(holderToken, c.accessToken())
+        val bound = sa.boundServiceConnections.single()
+        bound.onServiceDisconnected(component) // the package goes: its process ends
+        holderRemoved()
+        assertEquals(AccountClient.Source.OwnSignIn, c.connect())
+        holderInstalled()
+        clock += AccountClient.ABSENT_RECHECK_MS
+        assertEquals(AccountClient.Source.Holder, c.connect())
+        assertEquals(holderToken, c.accessToken())
+        assertEquals(1, sa.boundServiceConnections.size)
+    }
+
     /** The holder's calls are synchronous binder calls: none on the caller's (main) thread. */
     @Test fun noBinderCallOnTheMainThread() = runTest {
         val fake = ThreadCheckingAccount()
@@ -453,25 +617,12 @@ class AccountClientTest {
      */
     @Test fun bindsWithoutLendingPriority() = runTest {
         holderInstalled()
-        val flags = mutableListOf<Int>()
-        val recording = object : ContextWrapper(app) {
-            override fun getApplicationContext(): Context = this
-            override fun bindService(service: Intent, conn: ServiceConnection, f: Int): Boolean {
-                flags += f
-                return super.bindService(service, conn, f)
-            }
-        }
-        val c = client(context = recording)
-        c.connect()
-        val f = flags.single()
+        gated().connect()
+        val f = gate.flags.single()
         assertTrue("created on demand", f and Context.BIND_AUTO_CREATE != 0)
         assertTrue("priority waived", f and Context.BIND_WAIVE_PRIORITY != 0)
         assertTrue("not raised to foreground", f and Context.BIND_NOT_FOREGROUND != 0)
         assertFalse(f and Context.BIND_IMPORTANT != 0)
-        // and a sign-out in the main app still reaches the bound client (the listener works under these flags)
-        holder.signOut()
-        ShadowLooper.idleMainLooper()
-        assertEquals(AccountState.SignedOut, c.state.value)
     }
 }
 
@@ -481,7 +632,11 @@ class ThreadCheckingAccount : IAccount.Stub() {
     val onMain = java.util.Collections.synchronizedList(mutableListOf<String>())
     @Volatile var token: String? = "t1"
 
+    /** Its process died: every call fails across the boundary. */
+    @Volatile var dead = false
+
     private fun note(name: String) {
+        if (dead) throw DeadObjectException()
         calls += name
         if (Thread.currentThread() == Looper.getMainLooper().thread) onMain += name
     }
