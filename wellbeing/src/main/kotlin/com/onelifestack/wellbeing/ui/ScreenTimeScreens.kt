@@ -209,7 +209,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             Text(TimeText.duration(t.totalSeconds), style = MaterialTheme.typography.displaySmall)
             if (s.usageOff) Body("Counted until Usage Access went off; the time since is missing.")
             val facts = listOfNotNull(
-                t.pickups?.let { "$it pickups" },
+                t.pickups?.let { TimeText.pickups(it.toLong()) },
                 if (t.longestStretchMs > 0) "longest stretch ${TimeText.duration(t.longestStretchMs / 1000)}" else null,
             )
             if (facts.isNotEmpty()) Body(facts.joinToString(" · "))

@@ -136,6 +136,9 @@ object Everyday {
     const val FOOT = "Sync is off until you turn it on. With it on, we keep your screen time and reminders for 13 months."
 
     /** Signed out with sync chosen (new wording, for the owner's review). */
+    /** Signed out with the main app holding the phone's sign-in: sign in there. */
+    const val SIGN_IN_IN_MAIN_APP = "Sign in to OneLifeStack on this phone, then come back here to turn sync on."
+
     const val SIGNED_OUT = "You're signed out, so nothing is sent to our server. Sign in again to keep syncing."
 
     /**
@@ -191,6 +194,9 @@ data class AccountView(val signedIn: Boolean, val holder: Boolean)
 
 /** Durations as Home writes them. */
 object TimeText {
+    /** "1 pickup", "3 pickups". */
+    fun pickups(n: Long): String = "$n ${if (n == 1L) "pickup" else "pickups"}"
+
     /** "0 min", "45 min", "1 h", "2 h 05 min" (whole minutes, rounded down). */
     fun duration(seconds: Long): String {
         val m = seconds.coerceAtLeast(0) / 60

@@ -40,7 +40,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -323,7 +322,7 @@ internal fun HomeSummaryView(model: AppController, s: HomeSummary, usageOff: Boo
         val order = s.split.map { it.id }
         Section("Screen time today") {
             Text(Insights.fmtMinutes(s.total), style = MaterialTheme.typography.displaySmall)
-            Small(s.vsUsual)
+            s.vsUsual?.let { Small(it) }
             s.split.forEach { d ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(12.dp).background(deviceColor(order.indexOf(d.id)), CircleShape))
@@ -331,7 +330,7 @@ internal fun HomeSummaryView(model: AppController, s: HomeSummary, usageOff: Boo
                     Text(Insights.fmtMinutes(d.minutes), style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            val facts = listOfNotNull(s.pickups?.let { "$it pickups" }, if (s.longest >= 1) "longest stretch ${Insights.fmtMinutes(s.longest)}" else null)
+            val facts = listOfNotNull(s.pickups?.let { TimeText.pickups(it) }, if (s.longest >= 1) "longest stretch ${Insights.fmtMinutes(s.longest)}" else null)
             if (facts.isNotEmpty()) Small(facts.joinToString(" · "))
             Link("See the whole day") { model.goTab(Tab.TIME) }
         }
@@ -384,7 +383,7 @@ internal fun TimeScreen(model: AppController, s: Screen.Time) = Page {
     Text(Insights.fmtMinutes(v.total), style = MaterialTheme.typography.displaySmall)
     BarChart(v.bars, order)
     Legend(v.devices.map { it.id to it.name }, order, v.anyMissing)
-    val facts = listOfNotNull(v.pickups?.let { "$it pickups" }, if (v.longest >= 1) "longest stretch ${Insights.fmtMinutes(v.longest)}" else null)
+    val facts = listOfNotNull(v.pickups?.let { TimeText.pickups(it) }, if (v.longest >= 1) "longest stretch ${Insights.fmtMinutes(v.longest)}" else null)
     if (facts.isNotEmpty()) Body(facts.joinToString(" · "))
     s.devices.filter { it.status == DeviceState.MISSING || it.status == DeviceState.PAUSED }.forEach { d ->
         Small("${d.name} is ${if (d.status == DeviceState.PAUSED) "paused" else "missing"}: its time isn't here, so it's shown hatched rather than as none.")
@@ -617,7 +616,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
             // sync needs the account: the main app's sign-in when it is installed, else this app's own
             Body(s.syncText)
             if (v.holder) {
-                Body("Sign in in OneLifeStack on this phone, then come back here to turn sync on.")
+                Body(Everyday.SIGN_IN_IN_MAIN_APP)
                 if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)
             } else {
                 Body("Sign in with your OneLifeStack account to turn sync on.")

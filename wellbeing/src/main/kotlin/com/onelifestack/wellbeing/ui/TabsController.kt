@@ -53,16 +53,20 @@ class TabsController(
 ) {
     // ---- Home ----
 
-    /** Home's summary of the day; null when it can't be read (Home still shows this phone's own list). */
-    suspend fun homeSummary(): HomeSummary? = try {
+    /**
+     * Home's summary of the day; null when it can't be read (Home still shows this phone's own list). [here]: this
+     * phone's own count today, which this phone's part of the total follows.
+     */
+    suspend fun homeSummary(here: com.onelifestack.wellbeing.usage.Today? = null): HomeSummary? = try {
         val now = data.now()
         val snap = data.snapshot()
         val tz = snap.settings.timezone
         val day = Ranges.dayRange(Ranges.dateIn(now, tz), tz)
         val rows = data.usage(day.start - 8 * Ranges.DAY, day.end)
-        val devices = statuses(rows.devices, data.selfId())
+        val self = data.selfId()
+        val devices = statuses(rows.devices, self)
         val next = data.upcoming().minByOrNull { it.value }?.toPair()
-        HomeModel.build(now, snap.settings, rows, devices, snap.reminders, snap.events, next)
+        HomeModel.build(now, snap.settings, rows, devices, snap.reminders, snap.events, next, self, here)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

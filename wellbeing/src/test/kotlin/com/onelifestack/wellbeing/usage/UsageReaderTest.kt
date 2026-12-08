@@ -467,6 +467,19 @@ class UsageReaderTest {
         assertEquals(40 * m, Stretch.longest(listOf(0L to 10 * m, 14 * m to 30 * m, 30 * m + 1 to 40 * m, 46 * m to 50 * m)))
     }
 
+    /** #40 item 16: a stretch spans pauses under five minutes, so it could read longer than the day's total; it never does. */
+    @Test fun todaysLongestStretchIsNeverLongerThanTodaysTotal() {
+        boot = t("2026-12-01T00:00:00Z")
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.a")
+        ev("2026-12-01T10:30:00Z", PAUSED, "com.a")
+        ev("2026-12-01T10:33:00Z", RESUMED, "com.a")
+        ev("2026-12-01T11:00:00Z", PAUSED, "com.a")
+        readAt("2026-12-01T11:10:00Z")
+        val today = r.today()
+        assertEquals(57 * 60L, today.totalSeconds)
+        assertEquals(57 * 60_000L, today.longestStretchMs)
+    }
+
     @Test fun unknownAppsAreOther() {
         assertEquals("Video", Categories.of("com.google.android.youtube"))
         assertEquals("Social", Categories.of("com.whatsapp"))

@@ -56,6 +56,17 @@ class InsightsTest {
         assertEquals(11, early.size)
     }
 
+    /** #40 item 7: at 01:20 today's chart started at 6–8. Before 06:00 today's chart starts where the time is now. */
+    @Test fun todaysChartBefore6StartsAtTheHourNow() {
+        val early = Insights.dayBars(base(emptyList(), "2026-03-10T01:20:00Z", emptyList()))
+        assertEquals("0–2", early.first().label)
+        assertEquals("20–22", early.last().label)
+        assertEquals("4–6", Insights.dayBars(base(emptyList(), "2026-03-10T05:10:00Z", emptyList())).first().label)
+        // a past day, or later in the day, is as before
+        assertEquals("6–8", Insights.dayBars(base(emptyList(), "2026-03-11T01:20:00Z", emptyList())).first().label)
+        assertEquals("6–8", Insights.dayBars(base(emptyList(), "2026-03-10T09:00:00Z", emptyList())).first().label)
+    }
+
     @Test fun hatchesBucketsAfterAMissingDevicesLastUsageSizedByIts7DayAverage() {
         val history = (3..9).flatMap { d -> listOf(10, 12).map { h -> hr("pixel", "yt", "2026-03-0${d}T$h:00:00Z", 14.0) } }
         val by = Insights.dayBars(base(listOf(status("pixel", DeviceState.MISSING, utc("2026-03-10T09:40:00Z"))), "2026-03-10T14:00:00Z", sample + history))

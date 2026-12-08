@@ -416,7 +416,7 @@ class AppController(
 
     private suspend fun loadSummary() {
         val t = tabs ?: return
-        t.homeSummary()?.let { summary = it }
+        t.homeSummary(today)?.let { summary = it }
         (_screen.value as? Screen.Home)?.let { _screen.value = home() }
     }
 

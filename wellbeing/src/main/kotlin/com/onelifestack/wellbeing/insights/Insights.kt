@@ -180,11 +180,13 @@ object Insights {
         val labels = ranges.indices.map { b -> "${b * 2}–${b * 2 + 2}" }
         val bars = build(labels, ranges, shift, i, keep)
         val filled = { b: Bar -> b.segments.isNotEmpty() } // hatching alone does not widen the chart
+        // today before 06:00: the chart starts where the time is now, not at 6–8 (#40 item 7)
+        val nowBar = ranges.indexOfFirst { i.now >= it.start && i.now < it.end }.takeIf { it in 0 until 3 } ?: 3
         var lo = bars.indexOfFirst(filled)
-        if (lo < 0) return bars.subList(3, 11)
+        if (lo < 0) return bars.subList(nowBar, 11)
         var hi = bars.size - 1
         while (!filled(bars[hi])) hi--
-        lo = minOf(lo, 3)
+        lo = minOf(lo, nowBar)
         hi = maxOf(hi, 10)
         return bars.subList(lo, hi + 1)
     }
@@ -218,6 +220,25 @@ object Insights {
         var prev = 0.0
         for (k in 1..7) prev += upTo(Ranges.addDays(date, -k))
         return Math.round(upTo(date) - prev / 7)
+    }
+
+    /**
+     * The average of the previous 7 days up to the same local time, as [vsUsual] reads it; null when none of them has
+     * any time counted (a fresh install: no usual to compare with, #40 item 9).
+     */
+    fun usualSoFar(hours: List<Hour>, date: String, tz: String, now: Long): Double? {
+        val day = Ranges.dayRange(date, tz)
+        val clock = Ranges.minuteOfDay(now, tz)
+        var prev = 0.0
+        var any = false
+        for (k in 1..7) {
+            val d = Ranges.addDays(date, -k)
+            val r = Ranges.dayRange(d, tz)
+            if (hours.any { it.hourStart >= r.start && it.hourStart < r.end }) any = true
+            val cutoff = if (now >= day.end) r.end else minOf(r.end, Ranges.localToUtc(d, clock, tz))
+            prev += sumByDevice(hours, Range(r.start, cutoff)) { true }.values.sum()
+        }
+        return if (any) prev / 7 else null
     }
 
     data class AppRow(val appId: String, val name: String, val category: String, val minutes: Double, val devices: List<String>, val trend: Double)

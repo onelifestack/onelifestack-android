@@ -170,12 +170,14 @@ class UsageReader(
             val m = meta[app]
             AppToday(app, m?.name ?: appName(app) ?: app, m?.category ?: Categories.of(app), ms / 1000)
         }.filter { it.seconds > 0 }.sortedByDescending { it.seconds }
+        val total = apps.sumOf { it.seconds }
         return Today(
             day = day,
             apps = apps,
-            totalSeconds = apps.sumOf { it.seconds },
+            totalSeconds = total,
             pickups = if (source.screenEvents) store.pickups(day.toString()) ?: 0 else null,
-            longestStretchMs = Stretch.longest(inDay),
+            // a stretch spans pauses under five minutes: never shown longer than the day's total (#40 item 16)
+            longestStretchMs = minOf(Stretch.longest(inDay), total * 1000),
             tracking = st.tracking,
             usageUntil = st.readUntil,
         )
