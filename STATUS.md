@@ -1,6 +1,24 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
+Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
+
+| Step | Homelab emulator (Android 16 / API 36, IST) | OnePlus 7T (OxygenOS, Android 12, IST) |
+| --- | --- | --- |
+| Fresh install of both apps | PASS | PASS |
+| Onboarding, starters skipped | PASS | PASS (Usage Access granted with appops) |
+| Reminder at a clock slot: `dumpsys alarm` shows the right IST hour, and it fires | PASS (07:30 / 00:53) | PASS (01:20) |
+| Exactly one notification with both apps installed | PASS | PASS |
+| Main app sign-in (browser, then recovery code, then device name) | PASS | PASS (the owner did the browser step) |
+| Handover import into wellbeing | PASS | PASS |
+| Sync on; device and rows on the snapshot server | PASS | PASS (usage_hour, session, settings, device_meta, app_meta) |
+| Delete everything (server and phone) | PASS | PASS; the local-only delete passed too |
+| Unlink (server unlink, `end_reason=device_unlinked`) | PASS: erase, notice, card "Sign in" | PASS: erase, notice, card "Sign in" |
+| Main app after the unlink | PASS: "Sign in again", data kept | PASS: "Sign in again", data kept |
+
+Not run: 360 dp / font 2.0 / TalkBack on the 7T (it would mean changing the owner's display settings), and the web Settings → devices unlink button. The unlink ran as the server's own SQL (`DeviceService.remove` plus `SessionStore`), because the stored test credentials don't match the account. The findings, none blocking, are in #40 (handover sync switch on by default, contradictory card after an unlink, the chart starts at 06:00, the totals disagree, the greeting at night, notifications kept after an erase, the Delete everything dialog's cancel button, the recovery code shown unmasked) and in #39 (PR #38 review minors).
+
 ## Unlink device run findings (fix/unlink-signed-out, from develop 0939d61, 2026-12-07)
 Five findings of the latest device run, one commit each, test first. No emulator or adb here; the controller re-runs
 the device check.
