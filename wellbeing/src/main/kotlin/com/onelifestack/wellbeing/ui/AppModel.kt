@@ -63,22 +63,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
         resetNotice = screenTime.historyReset,
         unlinkedNotice = UnlinkedNotice(screenTime::store),
+        // a delete or erase that went through clears the reminder notifications and sets the alarm again itself
+        // (EverydayRunner's `erased`, wired in ScreenTimeService)
         deleteEverything = {
             try {
                 screenTime.everyday.deleteEverything()
             } finally {
-                ScreenTimeService.checkSoon(app) // the reminders may have gone (deleted, or erased): the alarm is set again
                 screenTime.syncChangedSoon() // unlinked elsewhere, the erase turned sync off: a handed-over main app hears it
             }
         },
         cameToFront = foreground::cameToFront,
-        deleteLocal = {
-            try {
-                screenTime.everyday.deleteLocal()
-            } finally {
-                ScreenTimeService.checkSoon(app) // the reminders went: the alarm is set again
-            }
-        },
+        deleteLocal = { screenTime.everyday.deleteLocal() },
     )
 
     init {
