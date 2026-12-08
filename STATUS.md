@@ -55,8 +55,15 @@ device check. Items 1 (handover sync switch default) and 15 (masking the recover
   averages only the earlier days with time; Home's dots keep Screen time's colour per device (`colorOrder`); no double
   `checkSoon` after a delete (`erased` does it); `CancelAllTest` (Robolectric) shows only tag `reminder` is cleared.
   Copy: the unlinked Sign in again now warns that signing in again clears this phone and needs the recovery code.
+- **PR #43 re-review fixes (95c9676, 230a21d):** "removed" is durable: the main app keeps `Session.REMOVED`, set
+  whenever the holder's `UNLINKED` is seen, cleared only by signing back in to the account (or the wipe), so another
+  account's discard, a restart or a late plain 401 no longer lose it; `signedOut()` keeps a reason already known.
+  The plain Sign in again line is now neutral ("Your sign-in for {email} ended. Sign in again in your browser.").
+  Every "usual" averages the earlier days with time: `vsUsual` uses `usualSoFar`, the apps list's 7-day trend divides
+  by the earlier days with time (two old InsightsTest expectations changed; this departs from the web's /7). Left at
+  /7: the missing-device hatch estimate; the main app's own Insights (not in scope).
 - **New copy for the owner:** see the PR body.
-- **Unit tests (after the review fixes, via olsgradle):** `:wellbeing` 423 (1 skipped), `:app` 493 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
+- **Unit tests (after the re-review fixes, via olsgradle):** `:wellbeing` 424 (1 skipped), `:app` 498 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
 
 ## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
 Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
