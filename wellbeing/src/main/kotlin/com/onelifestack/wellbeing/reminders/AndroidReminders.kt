@@ -76,6 +76,12 @@ object ReminderNotifier {
         NotificationManagerCompat.from(context).notify(TAG, id(d.reminderId, d.slot), b.build())
     }
 
+    /** Every reminder notification this app shows (an erase or delete took their reminders, #40 item 5). */
+    fun cancelAll(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.activeNotifications.filter { it.tag == TAG }.forEach { nm.cancel(TAG, it.id) }
+    }
+
     fun dismiss(context: Context, reminderId: String, slot: String) =
         NotificationManagerCompat.from(context).cancel(TAG, id(reminderId, slot))
 
