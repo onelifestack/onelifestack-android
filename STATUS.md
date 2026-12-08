@@ -1,6 +1,27 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Resume here (2026-12-08)
+**MVP state:** all My Digital Well Being and main-app code for the MVP is merged into `develop` (385a578). The device passes (#25) pass on the homelab emulator and the OnePlus 7T (table below). Phase 2b (#13, #15, #19, #23, #25) is closed. Nothing is on `main` or Play yet.
+
+**Waiting on the owner (decide or do):**
+1. The handover screen's "Sync with your account" switch starts ON. Should it start off (to keep sync optional)? (#40 item 1)
+2. Should the recovery-code field mask the code, with a show toggle? (#40 item 15)
+3. Approve the copy: "You're signed out on this phone. Sign in again to turn sync on." / "Nothing counted today yet. Time on this phone shows here as you use it."
+4. `~/keys/ols-snapshot-test-account.txt`: its email doesn't match the snapshot test user 24a14778. Fix the file, so later passes can unlink with the API instead of SQL.
+5. Launch: domains and DNS, the `main` and VPS deploy, developer-site PR #2 wording, Play promo text, the Play closed test, publishing the marketing site.
+
+**Next for Claude (no owner needed):** fix #40 (17 small findings; biggest: the contradictory "Turn sync on" card after an unlink, the Delete everything dialog's cancel button, the chart starting at 06:00, the totals disagreeing, the greeting at night, notifications kept after an erase). Then #39, #37, #35, #34. One PR per group, review, then merge into `develop`.
+
+**How to re-run a device pass:**
+- Homelab emulator: `~/bin/homeemu start` (emulator-5554, IST, tailnet DNS), and `homeemu stop` after.
+- Debug builds point at the snapshot through `~/.gradle/gradle.properties`.
+- The 7T is reached over USB on the Predator: `ssh ompra@100.121.141.89 "adb -s 9d0c4d0d ..."`.
+  - It reaches the snapshot only with Tailscale on: `am broadcast -a com.tailscale.ipn.CONNECT_VPN -n com.tailscale.ipn/.IPNReceiver` (DISCONNECT_VPN after).
+  - Sign-in opens the browser, so the owner does that step (we never read other apps' screens on owner phones).
+- Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.
+- The recovery code sits only in the controller's scratchpad. Never commit it.
+
 ## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
 Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
 
