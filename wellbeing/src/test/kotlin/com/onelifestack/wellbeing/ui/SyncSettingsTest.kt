@@ -545,6 +545,41 @@ class SyncSettingsTest {
         assertTrue(c.settings.syncAsk)
     }
 
+    /** PR #45 review: a re-read on resume (or start) never closes a delete ask the person has open. */
+    @Test fun aResumeKeepsAnOpenDeleteAsk() = runTest {
+        history()
+        account = AccountView(signedIn = false, holder = false)
+        val c = settings()
+        c.deleteAsk()
+        assertTrue(c.settings.deleteAsk)
+        c.onResume()
+        advanceUntilIdle()
+        assertTrue("still open after resume", c.settings.deleteAsk)
+        c.onStart()
+        advanceUntilIdle()
+        assertTrue("still open after start", c.settings.deleteAsk)
+    }
+
+    /**
+     * PR #45 review: "Open OneLifeStack" with the main app gone is no dead button: Settings says so, keeps saying it
+     * over a re-read, and once the main app is gone for good this app's own Sign in is offered.
+     */
+    @Test fun aMissingMainAppIsSaidAndKeptOverAResume() = runTest {
+        account = AccountView(signedIn = null, holder = true)
+        val c = settings()
+        c.mainAppMissing()
+        advanceUntilIdle()
+        assertEquals(AppController.MAIN_APP_MISSING, c.settings.error)
+        c.onResume()
+        advanceUntilIdle()
+        assertEquals("kept over the re-read", AppController.MAIN_APP_MISSING, c.settings.error)
+        account = AccountView(signedIn = false, holder = false) // uninstalled for good: this app's own sign-in
+        c.onResume()
+        advanceUntilIdle()
+        assertEquals(false, c.settings.view!!.signedIn)
+        assertFalse(c.settings.view!!.holder)
+    }
+
     // ---- signed out: Sign in first ----
 
     @Test fun signedOutSettingsOffersSignInNotTheSwitch() = runTest {

@@ -27,8 +27,8 @@ From the reviews of the app ports; onelifestack-native-ui's `:account` copies `a
 - `OwnSignIn` for good only for a main app signed with another key (#44; API 28+ `hasSigningCertificate` both ways,
   so a rotated key still matches; else `checkSignatures`; the decision is unit-tested, the platform call only on a
   device). Not installed / too old: `OwnSignIn`, looked at again after 30 s, so an install while the app runs is found.
-  But once a main app was bound in this process, "gone" is taken as an update: a miss (offline, the state last heard
-  kept), so an uninstall while the app runs is "offline" until its process restarts.
+  But for 10 min (`UPDATE_GRACE_MS`) after a bound main app was let go, "gone" is taken as an update: a miss
+  (offline, the state last heard kept); after that, as uninstalled (own sign-in, re-checked every 30 s).
 - A timeout, null or refused binding, or a dead binder is still `Holder`: the calls throw
   `IOException("holder_unreachable")` (as offline, never signed out or a null token); the next bind waits 2 s,
   doubling to 60 s, and a success starts over. Never this app's own sign-in in its place.
@@ -39,7 +39,9 @@ From the reviews of the app ports; onelifestack-native-ui's `:account` copies `a
   `state` call `state()` on resume (pushes made while the main app was dead aren't replayed).
 - Wellbeing: while the main app doesn't answer, Settings' account is "not known" (`AccountView.signedIn == null`):
   `Everyday.ACCOUNT_UNKNOWN`, "Open OneLifeStack" and the on-phone delete (no own Sign in, no switch, no signed-out
-  copy), read again on start and on resume; Home's card keeps "Turn sync on". A sync round fails as offline (no stale own token sent, nothing erased); the unlinked mark stays.
+  copy), read again on start and on resume (keeping its note/error, never while a delete or sync ask is open); Home's
+  card keeps "Turn sync on". "Open OneLifeStack" with the main app gone says so (`MAIN_APP_MISSING`), never a dead
+  button. A sync round fails as offline (no stale own token sent, nothing erased); the unlinked mark stays.
 - **Owner note (by design):** a main app that is installed and signed with our key but never answers (broken) leaves
   every borrowing app "offline" (no sync, no sign-in offered) until it is updated or uninstalled. Never a second sign-in.
 - No emulator or adb run.

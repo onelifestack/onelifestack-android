@@ -722,7 +722,7 @@ class AppController(
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
-            is Screen.Settings -> if (s.view?.signedIn != true && !s.busy && !exchanging.get()) tabs?.goSettings()
+            is Screen.Settings -> rereadAccount(s)
             else -> Unit
         }
     }
@@ -734,8 +734,25 @@ class AppController(
      */
     fun onResume() {
         val s = _screen.value as? Screen.Settings ?: return
-        val v = s.view ?: return
-        if (v.signedIn != true && !s.busy && !exchanging.get()) tabs?.goSettings()
+        if (s.view != null) rereadAccount(s)
+    }
+
+    /**
+     * Settings signed out or not known: read again, keeping what the screen says (its note, error, on-phone delete).
+     * Not while the person is in the middle of something there (a delete or sync-on ask open, busy, a sign-in).
+     */
+    private fun rereadAccount(s: Screen.Settings) {
+        if (s.view?.signedIn == true || s.busy || s.deleteAsk || s.syncAsk || exchanging.get()) return
+        tabs?.goSettings(note = s.note, error = s.error, localDelete = s.localDelete)
+    }
+
+    /**
+     * "Open OneLifeStack" found no main app to open (removed, or mid-update): said on Settings, and the account read
+     * again (once it is gone for good, this app's own Sign in is offered).
+     */
+    fun mainAppMissing() {
+        val s = _screen.value as? Screen.Settings ?: return
+        tabs?.goSettings(error = MAIN_APP_MISSING, localDelete = s.localDelete)
     }
 
     /** Runs [block] off the main thread; a failure becomes a message for [onError]. */
@@ -768,6 +785,7 @@ class AppController(
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         const val NO_BROWSER = "There's no browser on this phone to sign in with."
+        const val MAIN_APP_MISSING = "OneLifeStack isn't on this phone right now. If it's being updated, try again in a minute."
         // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
         const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
             "background, usually within 15 minutes; some phones delay that. Until then OneLifeStack keeps counting your " +

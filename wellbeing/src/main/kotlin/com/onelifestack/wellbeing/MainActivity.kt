@@ -99,13 +99,20 @@ class MainActivity : ComponentActivity() {
         model.browserReturned(data.toString())
     }
 
-    /** "Sign in" with the main app installed: it holds the phone's sign-in, so it opens. */
+    /**
+     * "Sign in" / "Open OneLifeStack" with the main app holding the sign-in: it opens. Gone meanwhile (removed, or
+     * mid-update): never a dead button; Settings says so and reads the account again ([AppController.mainAppMissing]).
+     */
     private fun openMainApp() {
-        val i = packageManager.getLaunchIntentForPackage(AccountClient.HOLDER_PACKAGE) ?: return
+        val i = packageManager.getLaunchIntentForPackage(AccountClient.HOLDER_PACKAGE)
+        if (i == null) {
+            model.mainAppMissing()
+            return
+        }
         try {
             startActivity(i)
         } catch (_: ActivityNotFoundException) {
-            // removed meanwhile: Settings, read again on return, offers this app's own sign-in
+            model.mainAppMissing()
         }
     }
 }
