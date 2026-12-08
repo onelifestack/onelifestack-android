@@ -628,7 +628,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         Small("This phone is called \"${v.deviceName.ifBlank { "this phone" }}\". Rename it in Devices.")
     }
     Section("Account and security") {
-        Body(v.email)
+        Body("$ACCOUNT_SIGNED_IN_AS ${v.email}")
         SwitchRow("App lock: ask for this phone's screen lock when OneLifeStack opens", v.appLock) { tabs.setAppLock(it) }
         Small("While it's on, recent apps show nothing of OneLifeStack and screenshots are off.")
         // asked once per Settings load (v), not on every recomposition
@@ -642,6 +642,11 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
             Secondary("Sign out and clear this phone", onClick = model::signOutHere)
             TextButton(onClick = { sure = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep it") }
         }
+    }
+    Section(LENDING_TITLE) {
+        Body(LENDING_BODY)
+        Small(LENDING_LIMITS)
+        Secondary(FAMILY_LINK, onClick = model::goFamily)
     }
     Section("Recovery code") {
         Body("Your recovery code is the only way back into your data if you lose all your devices. Keep it somewhere safe, away from this phone too.")
@@ -672,7 +677,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         Small("To erase this phone's data, sign out of this phone above. To erase a device that's lost, unlink it in Devices.")
     }
     Section("About") {
-        Body("OneLifeStack ${v.version}")
+        Body("OneLifeStack app ${v.version}")
         Small(if (BuildConfig.SERVER_URL.isBlank()) "No server set in this build." else "Server: ${BuildConfig.SERVER_URL}")
     }
     if (s.busy) Busy()
@@ -714,3 +719,13 @@ internal fun WithTabBar(screen: Screen, model: AppController, content: @Composab
         if (bar && tab != null) TabBar(tab, model::goTab, handed)
     }
 }
+
+// ---- Settings: the account this app holds for the other OneLifeStack apps ----
+internal const val ACCOUNT_SIGNED_IN_AS = "OneLifeStack account:"
+internal const val LENDING_TITLE = "Apps using your account"
+internal const val LENDING_BODY =
+    "Other OneLifeStack apps on this phone can ask this app for your sign-in, so you only sign in once. " +
+        "Only apps signed with the OneLifeStack key can ask, and they never see your password or recovery code."
+internal const val LENDING_LIMITS =
+    "Signing out of this phone takes the sign-in away from all of them. They still work without it."
+internal const val FAMILY_LINK = "More from OneLifeStack"

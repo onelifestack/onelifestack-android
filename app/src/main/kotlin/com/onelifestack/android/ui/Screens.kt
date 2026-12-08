@@ -90,12 +90,15 @@ private fun ScreenBody(model: AppController, screen: Screen) {
             Primary("OK", onClick = model::lostSeen)
         }
         is Screen.Welcome -> Page {
-            Title("OneLifeStack")
-            Body("Your screen time and reminders, kept private across your devices.")
+            Title(WELCOME_TITLE)
+            Body(WELCOME_BODY)
+            Body(WELCOME_OPTIONAL)
             screen.note?.let { Error(it) }
-            Primary("Sign in", onClick = model::signInWithBrowser)
-            Body("Sign in or create your OneLifeStack account in your browser. You sign in once on this phone.")
+            Primary(WELCOME_SIGN_IN, onClick = model::signInWithBrowser)
+            Body(WELCOME_BROWSER)
+            Secondary(WELCOME_FAMILY, onClick = model::goFamily)
         }
+        is Screen.Family -> FamilyScreen(model)
         is Screen.ShowRecovery -> ShowRecoveryCode(model, screen)
         is Screen.ConfirmRecovery -> ConfirmRecoveryForm(model, screen)
         is Screen.SignIn -> SignInForm(model, screen)
@@ -420,3 +423,12 @@ private fun Qr(payload: String) {
     }
     Image(bmp, "Pairing code as a QR code", Modifier.size(240.dp).background(Color.White))
 }
+
+// ---- Welcome (what this app is: where the one optional OneLifeStack account lives) ----
+internal const val WELCOME_TITLE = "OneLifeStack account"
+internal const val WELCOME_BODY =
+    "This is where your one OneLifeStack account lives. Sign in once here, and the other OneLifeStack apps on this phone can use it."
+internal const val WELCOME_OPTIONAL = "The account is optional. Your other OneLifeStack apps keep working without it."
+internal const val WELCOME_SIGN_IN = "Sign in or create account"
+internal const val WELCOME_BROWSER = "You sign in or create your account in your browser, once on this phone."
+internal const val WELCOME_FAMILY = "See OneLifeStack apps"

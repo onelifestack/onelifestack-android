@@ -109,6 +109,9 @@ sealed interface Screen {
         val start: ReminderForm? = null,
     ) : Screen
 
+    /** "More from OneLifeStack": the family list. [from] is where Back goes (Welcome or Settings). */
+    data class Family(val from: Screen = Welcome()) : Screen
+
     data class Settings(val view: SettingsView? = null, val note: String? = null, val error: String? = null, val busy: Boolean = false) : Screen
 
     /** The account's recovery code from Settings, after the phone's screen lock: Copy and Save recovery file. */
@@ -150,6 +153,7 @@ sealed interface Screen {
             is Reminders, is EditReminder -> Tab.REMINDERS
             is Devices, is TypeCode, is Scan, is Approve -> Tab.DEVICES
             is Settings, is RecoveryCodeShown -> Tab.SETTINGS
+            is Family -> if (from is Settings) Tab.SETTINGS else null
             else -> null
         }
 }
@@ -221,6 +225,7 @@ object Nav {
         is Screen.EditReminder -> if (s.busy) Back.Stay else Back.To(Screen.Reminders())
         is Screen.RecoveryCodeShown -> Back.To(Screen.Settings())
         is Screen.Lost -> Back.To(Screen.Welcome())
+        is Screen.Family -> Back.To(s.from)
         // every step after the first goes back one step, entries kept; the first (a QR or code join's name) leaves the app
         is Screen.Onboard -> when {
             s.busy -> Back.Stay

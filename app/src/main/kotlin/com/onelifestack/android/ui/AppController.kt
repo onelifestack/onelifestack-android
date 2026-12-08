@@ -545,6 +545,12 @@ class AppController(
     fun recoveryFile(s: Screen.ShowRecovery, today: java.time.LocalDate): Pair<String, String> =
         RecoveryFile.name(s.code) to RecoveryFile.text(s.code, s.acc.user.email, today)
 
+    /** "More from OneLifeStack", from Welcome or Settings; Back returns there. */
+    fun goFamily() {
+        val from = _screen.value
+        _screen.value = Screen.Family(if (from is Screen.Settings) Screen.Settings() else Screen.Welcome())
+    }
+
     fun goDevices() { _screen.value = Screen.Devices(); loadDevices() }
     fun goTypeCode() { cancelJobs(); _screen.value = Screen.TypeCode() }
     fun goScan() { _screen.value = Screen.Scan() }

@@ -1,0 +1,11 @@
+# id	name	oneLine	packageName	dataKind  (copy of onelifestack-ui OlsFamily, 2026-12-08)
+onelifestack	OneLifeStack	Your OneLifeStack account, and your apps in one place.	com.onelifestack.app	SENSITIVE
+wellbeing	My Digital Well Being	See your screen time and set gentle reminders.	com.onelifestack.wellbeing	EVERYDAY
+people	My People	Remember the people who matter: birthdays, family and notes.	com.onelifestack.mypeople	SENSITIVE
+documents	My Documents	Keep your papers safe and know when they run out.	com.onelifestack.mydocuments	SENSITIVE
+commute	My Commute	Track your trips to work and back.	com.onelifestack.mycommute	SENSITIVE
+garage	My Garage	Look after your vehicles: service, fuel and papers.	com.onelifestack.mygarage	SENSITIVE
+career	My Career	Your work history, skills and goals in one place.	com.onelifestack.mycareer	SENSITIVE
+routines	My Routines	Small routines that run your phone for you.	com.onelifestack.routines	LOCAL_ONLY
+files	My Files	Find, sort and lock away the files on your phone.	com.onelifestack.myfiles	SENSITIVE
+guides	My Guides	Step-by-step guides for the things you do.	com.onelifestack.myguides	LOCAL_ONLY
