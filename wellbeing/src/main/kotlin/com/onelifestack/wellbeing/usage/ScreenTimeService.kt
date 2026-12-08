@@ -116,6 +116,7 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         accountSignedIn = { account.state() is AccountState.SignedIn },
         token = account::accessToken,
         forget = account::signOutUnlinked,
+        io = kotlinx.coroutines.Dispatchers.IO,
     )
 
     /** Everyday sync: Settings turns it on or off, the job and "sync soon" run its rounds. */
