@@ -540,7 +540,7 @@ class AppController(
     fun syncSwitch(on: Boolean) {
         val s = _screen.value as? Screen.Settings ?: return
         val v = s.view ?: return
-        if (!v.signedIn || s.busy) return
+        if (v.signedIn != true || s.busy) return
         if (!on && v.syncOn) {
             val off = turnOffSync ?: return
             _screen.value = s.copy(busy = true, note = null, error = null)
@@ -657,13 +657,13 @@ class AppController(
     // ---- Settings → Sync & data: Sign in ----
 
     /**
-     * "Sign in" (signed out only): the main app opens when it holds the phone's sign-in; otherwise this app's own
-     * sign-in page opens in the browser.
+     * "Sign in" (signed out), or "Open OneLifeStack" (not known: the main app holds the sign-in but didn't answer): the
+     * main app opens when it holds the phone's sign-in; otherwise this app's own sign-in page opens in the browser.
      */
     fun signIn() {
         val s = _screen.value as? Screen.Settings ?: return
         val a = account ?: return
-        if (s.view?.signedIn != false || s.busy || exchanging.get()) return
+        if (s.view?.signedIn == true || s.view == null || s.busy || exchanging.get()) return
         _screen.value = s.copy(busy = true, note = null, error = null)
         io({ _screen.value = s.copy(busy = false, error = it) }) {
             val intent = a.startSignIn()
@@ -714,16 +714,45 @@ class AppController(
 
     /**
      * The app came to the front: read screen time, and notice Usage Access turned on in settings meanwhile; Settings
-     * while signed out is read again (the person may have signed in in the main app meanwhile).
+     * while signed out or unknown is read again (the person may have signed in in the main app meanwhile, or it answers
+     * again).
      */
     fun onStart() {
         cameToFront?.let { f -> io { f() } }
         when (val s = _screen.value) {
             is Screen.Home -> refreshHome()
             is Screen.Onboard -> if (s.step == Onboarding.Step.USAGE && !s.busy) usageCheck(quiet = true)
-            is Screen.Settings -> if (s.view?.signedIn == false && !s.busy && !exchanging.get()) tabs?.goSettings()
+            is Screen.Settings -> rereadAccount(s)
             else -> Unit
         }
+    }
+
+    /**
+     * The activity resumed (back from a dialog, another window, or the main app): Settings whose account is signed out
+     * or not known is read again, so "back once it answers" holds without leaving the screen. One already loading
+     * (just read by [onStart]) isn't read twice.
+     */
+    fun onResume() {
+        val s = _screen.value as? Screen.Settings ?: return
+        if (s.view != null) rereadAccount(s)
+    }
+
+    /**
+     * Settings signed out or not known: read again, keeping what the screen says (its note, error, on-phone delete).
+     * Not while the person is in the middle of something there (a delete or sync-on ask open, busy, a sign-in).
+     */
+    private fun rereadAccount(s: Screen.Settings) {
+        if (s.view?.signedIn == true || s.busy || s.deleteAsk || s.syncAsk || exchanging.get()) return
+        tabs?.goSettings(note = s.note, error = s.error, localDelete = s.localDelete)
+    }
+
+    /**
+     * "Open OneLifeStack" found no main app to open (removed, or mid-update): said on Settings, and the account read
+     * again (once it is gone for good, this app's own Sign in is offered).
+     */
+    fun mainAppMissing() {
+        val s = _screen.value as? Screen.Settings ?: return
+        tabs?.goSettings(error = MAIN_APP_MISSING, localDelete = s.localDelete)
     }
 
     /** Runs [block] off the main thread; a failure becomes a message for [onError]. */
@@ -756,6 +785,7 @@ class AppController(
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         const val NO_BROWSER = "There's no browser on this phone to sign in with."
+        const val MAIN_APP_MISSING = "OneLifeStack isn't on this phone right now. If it's being updated, try again in a minute."
         // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
         const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
             "background, usually within 15 minutes; some phones delay that. Until then OneLifeStack keeps counting your " +

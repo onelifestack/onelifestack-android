@@ -306,7 +306,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         return HandoverOffer.of(agreed, done, mainSynced, sync, ready, lookup)
     }
 
-    override suspend fun signedIn(): Boolean = accountView().signedIn
+    /** Not known (the main app didn't answer): an `IOException`, so Home's card keeps what it offered ("Turn sync on"). */
+    override suspend fun signedIn(): Boolean = accountView().signedIn ?: throw java.io.IOException(AccountClient.UNREACHABLE)
 
     /** The open screen's listener for a finished import (Home reads its card again); the latest replaces the last. */
     private val importListener = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
@@ -340,7 +341,15 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
      */
     suspend fun accountView(): AccountView {
         val holder = account.connect() == AccountClient.Source.Holder
-        return AccountView(unlinkedSignIn.signedIn(), holder)
+        val signedIn = try {
+            unlinkedSignIn.signedIn()
+        } catch (e: java.io.IOException) {
+            // the main app is there but didn't answer (slow start, auto-start block): not known, so Settings shows neither
+            // Sign in (this app's own would hold a second account next to the main app's) nor signed out
+            if (!holder || e.message != AccountClient.UNREACHABLE) throw e
+            null
+        }
+        return AccountView(signedIn, holder)
     }
 
     /**
