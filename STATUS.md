@@ -11,7 +11,7 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 4. `~/keys/ols-snapshot-test-account.txt`: its email doesn't match the snapshot test user 24a14778. Fix the file, so later passes can unlink with the API instead of SQL.
 5. Launch: domains and DNS, the `main` and VPS deploy, developer-site PR #2 wording, Play promo text, the Play closed test, publishing the marketing site.
 
-**Next for Claude (no owner needed):** fix #40 (17 small findings; biggest: the contradictory "Turn sync on" card after an unlink, the Delete everything dialog's cancel button, the chart starting at 06:00, the totals disagreeing, the greeting at night, notifications kept after an erase). Then #39, #37, #35, #34. One PR per group, review, then merge into `develop`.
+**Next for Claude (no owner needed):** #40 fixed on fix/issue-40 (PR open, items 1 and 15 wait for the owner; section below). Then #39, #37, #35, #34. One PR per group, review, then merge into `develop`.
 
 **How to re-run a device pass:**
 - Homelab emulator: `~/bin/homeemu start` (emulator-5554, IST, tailnet DNS), and `homeemu stop` after.
@@ -21,6 +21,35 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
   - Sign-in opens the browser, so the owner does that step (we never read other apps' screens on owner phones).
 - Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.
 - The recovery code sits only in the controller's scratchpad. Never commit it.
+
+## #40 small findings (fix/issue-40, from develop 8016079, 2026-12-08)
+One commit per item or small group, test first (red seen, then green). No emulator or adb; the controller re-runs the
+device check. Items 1 (handover sync switch default) and 15 (masking the recovery code) wait for the owner: untouched.
+- **3** (952061e): at the join, the pre-join `device_meta` takes the account's name before anything is queued.
+- **5** (085002f): Delete everything and the on-phone delete call `erased` too (as the unlinked erase did); the app
+  clears this app's reminder notifications (`ReminderNotifier.cancelAll`, tag `reminder`) and re-arms.
+- **12** (718d796): `Session.Start.SignInAgain.unlinked` (the stored `device_unlinked` reason, only told); the main
+  app's Sign in again says the phone was removed (no "keeps its data": signing in again adds it back as new).
+- **13** (e15d08a): not reproduced. The onboarding step is in the secrets, which no delete touches; the 7T's
+  "Pick some reminders" (w40, 08:35 IST) came 7 h after the on-phone delete, right after the main-app fresh-install
+  run, with Usage Access pre-granted and Back shown: most likely a reinstall. Guard test kept.
+- **14, 17** (90e2a41): "Keep it" was there, below "Delete it all" and past the screen's bottom (7T dump w49); the two
+  now sit side by side (FlowRow). The Delete everything ask names every device on the account.
+- **6, 11** (e40497c): signed out, the handover card leaves out the sync-gap, "until you turn sync on" and privacy
+  copy; title, sign-in line and Sign in stay (`AppController.syncOfferText`).
+- **2, 4, 7, 8, 9, 16** (120bf24): Home's total uses this phone's own count (`Today`, whole minutes) for its part, so
+  it agrees with "Today on this phone"; 0m devices left out; next reminder "in about N hours" / "tomorrow at" / "on
+  Thursday at"; "Good evening" until 05:00; no "than usual" without an earlier counted day (`Insights.usualSoFar`);
+  "1 pickup"; "Sign in to OneLifeStack…"; longest stretch capped at the total (Home, Screen time, Today); today's chart
+  before 06:00 starts at the bar of now.
+- **10**: checked, no change. With no account there is no Home card by design: onboarding has no sync step, sync is
+  off until turned on in Settings → Sync & data after its privacy copy (`Onboarding` doc, `Everyday.PRIVACY`, #15); the
+  Home card is only the main-app handover card.
+- **Left (for the owner):** the synced `usage_hour` rows start on UTC hours, so in a half-hour zone (IST) the hour
+  that straddles midnight counts on the earlier day in Screen time (web parity rule, untouched); and the app in front
+  reaches the hours only once its session closes. Home no longer shows it; Screen time's chart still can.
+- **New copy for the owner:** see the PR body.
+- **Unit tests:** `:wellbeing` 419 (1 skipped), `:app` 490 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
 
 ## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
 Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
