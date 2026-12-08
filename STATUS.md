@@ -48,8 +48,15 @@ device check. Items 1 (handover sync switch default) and 15 (masking the recover
 - **Left (for the owner):** the synced `usage_hour` rows start on UTC hours, so in a half-hour zone (IST) the hour
   that straddles midnight counts on the earlier day in Screen time (web parity rule, untouched); and the app in front
   reaches the hours only once its session closes. Home no longer shows it; Screen time's chart still can.
+- **PR #43 review fixes:** (I1) the main app carries "unlinked" through every Sign in again rebuild (cancel, another
+  account, busy) and `signedOut()` reads `Secrets.UNLINKED`; (I2) the main app's own round answered 401
+  `device_unlinked` calls `TokenHolder.signOutUnlinked(refusedBearer)`, so the reason is kept; (I3) Home adds this
+  phone's count only when its day is Home's date. Minors: the 90-minute rule comes before "tomorrow"; the usual
+  averages only the earlier days with time; Home's dots keep Screen time's colour per device (`colorOrder`); no double
+  `checkSoon` after a delete (`erased` does it); `CancelAllTest` (Robolectric) shows only tag `reminder` is cleared.
+  Copy: the unlinked Sign in again now warns that signing in again clears this phone and needs the recovery code.
 - **New copy for the owner:** see the PR body.
-- **Unit tests:** `:wellbeing` 419 (1 skipped), `:app` 490 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
+- **Unit tests (after the review fixes, via olsgradle):** `:wellbeing` 423 (1 skipped), `:app` 493 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
 
 ## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
 Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
