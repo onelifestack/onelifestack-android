@@ -184,7 +184,7 @@ class AccountClient(
         } catch (e: CancellationException) {
             release(c)
             throw e
-        } catch (e: Exception) { // RemoteException, or SecurityException from the holder's own check
+        } catch (e: Exception) { // listen/state failed (RemoteException, the holder's own refusal or failure): a miss
             missed(c)
         }
     }
@@ -299,7 +299,11 @@ class AccountClient(
         k?.resume(pending)
     }
 
-    /** A call to the holder failed across the process boundary (a dead binder): let go, and "can't reach". */
+    /**
+     * A call to the holder failed: across the process boundary (a dead binder), or the main app answered with a
+     * failure of its own (a RuntimeException: its own refusal, a lost key). Either way: let go, and "can't reach". The
+     * state last heard stays; a failure is never published as a sign-out.
+     */
     private fun lost(r: IAccount): Nothing {
         val c = synchronized(bindings) { connection.takeIf { remote === r } }
         c?.let { release(it, Outcome.Missed) }
@@ -326,13 +330,13 @@ class AccountClient(
         throw IOException(UNREACHABLE)
     }
 
-    /** The holder's state; a dead binder is "can't reach", never signed out. On [Dispatchers.IO]. */
+    /** The holder's state; a dead binder or a failed answer is "can't reach", never signed out. On [Dispatchers.IO]. */
     private fun read(r: IAccount): AccountState = try {
         AccountState.fromJson(r.state())
     } catch (e: RemoteException) {
         lost(r)
-    } catch (e: RuntimeException) { // the holder's own refusal (another key) or failure
-        AccountState.SignedOut
+    } catch (e: RuntimeException) {
+        lost(r)
     }
 
     /**
@@ -346,9 +350,15 @@ class AccountClient(
             val t = try {
                 r.accessToken()
             } catch (e: IllegalStateException) {
-                if (e.message == AccountService.UNLINKED) throw DeviceUnlinked()
-                throw IOException(e.message ?: AccountService.NETWORK)
+                // the holder's own answers: unlinked, or it can't refresh now (the binding is fine)
+                when (e.message) {
+                    AccountService.UNLINKED -> throw DeviceUnlinked()
+                    AccountService.NETWORK -> throw IOException(AccountService.NETWORK)
+                    else -> lost(r) // its own failure (a lost key, ...)
+                }
             } catch (e: RemoteException) {
+                lost(r)
+            } catch (e: RuntimeException) {
                 lost(r)
             }
             if (t == null) _state.value = read(r)
@@ -385,7 +395,7 @@ class AccountClient(
             } catch (e: RemoteException) {
                 lost(r)
             } catch (e: RuntimeException) {
-                // the holder's own failure: it hears the same answer on its next call
+                lost(r) // its own failure: "can't reach" (it hears the same answer on its next call)
             }
             _state.value = read(r)
         }
@@ -413,6 +423,8 @@ class AccountClient(
                 r.signOut()
             } catch (e: RemoteException) {
                 lost(r)
+            } catch (e: RuntimeException) {
+                lost(r) // not signed out: never said so
             }
         }
         _state.value = AccountState.SignedOut

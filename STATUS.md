@@ -22,6 +22,12 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 - Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.
 - The recovery code sits only in the controller's scratchpad. Never commit it.
 
+## AccountClient: a failed holder answer is "can't reach" (fix/account-client-holder-failure, from develop 9d07642, 2026-12-08)
+A RuntimeException from the main app (its own refusal or failure) on state, accessToken (other than its "network" and
+"unlinked" answers), signOut or unlinked now lets the binding go and throws `IOException("holder_unreachable")`, as a
+dead binder does; the state last heard stays (it was published as SignedOut). listen/state at bind were already a miss.
+Wellbeing handles it as it does unreachable (offline round; Settings "not known"; the runner's forget catches it).
+
 ## AccountClient binding fixes (fix/account-client-binding, PR #45, from develop 3d83acf, 2026-12-08; closes #44)
 From the reviews of the app ports; onelifestack-native-ui's `:account` copies `account/` byte for byte.
 - `OwnSignIn` for good only for a main app signed with another key (#44; API 28+ `hasSigningCertificate` both ways,
