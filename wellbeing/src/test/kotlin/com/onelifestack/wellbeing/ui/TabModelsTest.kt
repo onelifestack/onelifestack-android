@@ -13,7 +13,11 @@ import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.core.sync.DeviceRec
 import com.onelifestack.core.sync.EventRec
 import com.onelifestack.core.sync.UsageHourRec
+import com.onelifestack.core.sync.SessionRec
+import com.onelifestack.wellbeing.usage.Today
+import com.onelifestack.wellbeing.usage.Tracking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -165,5 +169,127 @@ class TabModelsTest {
         assertEquals(HomeModel.NO_USAGE_ACCESS_OFF, HomeModel.noUsageText(usageOff = true))
         assertTrue(HomeModel.NO_USAGE_ACCESS_OFF.contains("Usage Access"))
         assertTrue(!HomeModel.NO_USAGE_YET.contains("Usage Access"))
+    }
+
+    // ---- #40 device run findings ----
+
+    private val water = Starters.ALL.first()
+    private fun nextAt(at: String, tzName: String = "UTC", at0: Long = now) =
+        HomeModel.build(at0, AccountSettings(timezone = tzName), UsageRows(), emptyList(), Starters.ALL, emptyList(), water.id to utc(at)).next
+
+    /** #40 item 4: "in 1432 minutes" was hard to read. Up to 90 minutes in minutes; later today in hours; then the day. */
+    @Test fun theNextReminderSaysHoursPast90MinutesAndTomorrowForTheNextDay() {
+        assertEquals("Drink water next at 14:01, in 1 minute", nextAt("2026-03-10T14:01:00Z"))
+        assertEquals("Drink water next at 15:30, in 90 minutes", nextAt("2026-03-10T15:30:00Z"))
+        assertEquals("Drink water next at 17:20, in about 3 hours", nextAt("2026-03-10T17:20:00Z"))
+        assertEquals("Drink water next tomorrow at 00:53", nextAt("2026-03-11T00:53:00Z"))
+        assertEquals("Drink water next on Thursday at 09:00", nextAt("2026-03-12T09:00:00Z"))
+        // the local day, not UTC's: 00:47 in Kolkata, the next at 00:53 the day after
+        assertEquals("Drink water next tomorrow at 00:53", nextAt("2026-03-10T19:23:00Z", "Asia/Kolkata", utc("2026-03-09T19:17:00Z")))
+    }
+
+    /** #40 item 4: "Good morning" at 00:47. After midnight it is still night: the evening greeting until 05:00. */
+    @Test fun theGreetingAfterMidnightIsStillEvening() {
+        assertEquals("Good evening", HomeModel.greeting(0, ""))
+        assertEquals("Good evening", HomeModel.greeting(4, ""))
+        assertEquals("Good morning", HomeModel.greeting(5, ""))
+        assertEquals("Good afternoon", HomeModel.greeting(12, ""))
+        assertEquals("Good evening, Om", HomeModel.greeting(23, "Om"))
+        val s = HomeModel.build(utc("2026-03-09T19:17:00Z"), AccountSettings(timezone = "Asia/Kolkata"), UsageRows(), emptyList(), emptyList(), emptyList(), null)
+        assertEquals("Good evening", s.greeting)
+    }
+
+    /** #40 item 9: "8 min more than usual" on a fresh install. With no earlier day counted there is no usual. */
+    @Test fun noEarlierDaysMeansNoComparisonWithUsual() {
+        val today = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 8)))
+        assertNull(HomeModel.build(now, AccountSettings(), today, emptyList(), emptyList(), emptyList(), null).vsUsual)
+        val withHistory = UsageRows(hours = today.hours + h("pixel", "yt", "2026-03-09T07:00:00Z", 14))
+        // PR #43 review: the usual is the average of the earlier days that have time, not always of 7
+        assertEquals("6 min less than usual", HomeModel.build(now, AccountSettings(), withHistory, emptyList(), emptyList(), emptyList(), null).vsUsual)
+        val twoDays = UsageRows(hours = withHistory.hours + h("pixel", "yt", "2026-03-04T07:00:00Z", 2))
+        assertEquals("About the usual", HomeModel.build(now, AccountSettings(), twoDays, emptyList(), emptyList(), emptyList(), null).vsUsual)
+    }
+
+    /** #40 item 9: "1 pickups". */
+    @Test fun onePickupIsSingular() {
+        assertEquals("1 pickup", TimeText.pickups(1))
+        assertEquals("0 pickups", TimeText.pickups(0))
+        assertEquals("12 pickups", TimeText.pickups(12))
+    }
+
+    /** #40 item 9: "Sign in in OneLifeStack". */
+    @Test fun theSignInLineSaysSignInToOneLifeStack() {
+        assertEquals("Sign in to OneLifeStack on this phone, then come back here to turn sync on.", Everyday.SIGN_IN_IN_MAIN_APP)
+    }
+
+    private fun today(seconds: Long) = Today(java.time.LocalDate.parse("2026-03-10"), emptyList(), seconds, 3, 0, Tracking.OK, now)
+    private val pixel = DeviceStatus("pixel", "Pixel", "android", DeviceState.HERE, now, now)
+
+    /**
+     * #40 items 4, 8 and 16: Home's "Screen time today" said "8m" (or "Nothing counted today yet") while "Today on this
+     * phone" said 7 min (or 3 min). The synced hours lag this phone's own count (the app in front isn't in them yet), so
+     * this phone's part of the total is its own count, in whole minutes as "Today on this phone" shows it.
+     */
+    @Test fun homeCountsThisPhoneAsTodayOnThisPhoneDoes() {
+        val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 8), h("lap", "ide", "2026-03-10T09:00:00Z", 30)))
+        val lap = DeviceStatus("lap", "Laptop", "desktop", DeviceState.SYNCING, now, now)
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel, lap), emptyList(), emptyList(), null, self = "pixel", here = today(7 * 60 + 40))
+        assertEquals(37.0, s.total, 0.0)
+        assertEquals(listOf(DeviceShare("pixel", "Pixel", "android", 7.0), DeviceShare("lap", "Laptop", "desktop", 30.0)), s.split)
+        assertFalse(s.noUsage)
+    }
+
+    @Test fun timeOnThisPhoneIsNeverNothingCountedOnHome() {
+        val s = HomeModel.build(now, AccountSettings(), UsageRows(), emptyList(), emptyList(), emptyList(), null, self = "pixel", here = today(180))
+        assertFalse(s.noUsage)
+        assertEquals(3.0, s.total, 0.0)
+        assertEquals(listOf(DeviceShare("pixel", "This phone", "android", 3.0)), s.split)
+        // and nothing on this phone or anywhere: nothing counted
+        assertTrue(HomeModel.build(now, AccountSettings(), UsageRows(), listOf(pixel), emptyList(), emptyList(), null, self = "pixel", here = today(20)).noUsage)
+    }
+
+    /** #40 item 2: three old emulators listed at 0m. A device with nothing counted today is left out. */
+    @Test fun devicesWithNothingCountedTodayAreLeftOut() {
+        val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 60), h("emu1", "yt", "2026-03-08T07:00:00Z", 60)))
+        val old = listOf("emu1", "emu2").map { DeviceStatus(it, "Google sdk_gphone64_x86_64", "android", DeviceState.SYNCING, now, now) }
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel) + old, emptyList(), emptyList(), null)
+        assertEquals(listOf("pixel"), s.split.map { it.id })
+    }
+
+    /** #40 item 16: "longest stretch 7h 15m" over a 7h 14m total. A stretch spans short pauses; it is never shown longer than the total. */
+    @Test fun theLongestStretchIsNeverLongerThanTheTotal() {
+        val sessions = listOf(
+            SessionRec("s1", "pixel", "yt", utc("2026-03-10T10:00:00Z"), utc("2026-03-10T10:30:00Z"), "h"),
+            SessionRec("s2", "pixel", "yt", utc("2026-03-10T10:33:00Z"), utc("2026-03-10T11:00:00Z"), "h"),
+        )
+        val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T10:00:00Z", 57)), sessions = sessions)
+        assertEquals(57.0, HomeModel.build(now, AccountSettings(), rows, listOf(pixel), emptyList(), emptyList(), null).longest, 0.0)
+        assertEquals(57.0, TimeModel.build(now, tz, "2026-03-10", false, Filter(), rows, listOf(pixel)).longest, 0.0)
+    }
+
+    /** PR #43 review: the 90-minute rule comes before "tomorrow"; 91 minutes is in hours; a DST day counts real minutes. */
+    @Test fun theNextReminderWithin90MinutesSaysMinutesEvenAcrossMidnight() {
+        val late = utc("2026-03-10T23:50:00Z")
+        assertEquals("Drink water next at 00:10, in 20 minutes", nextAt("2026-03-11T00:10:00Z", at0 = late))
+        assertEquals("Drink water next at 15:31, in about 2 hours", nextAt("2026-03-10T15:31:00Z"))
+        // London, 29 Mar 2026: 01:00 GMT jumps to 02:00 BST; 00:30 to 03:00 local is 90 real minutes
+        assertEquals("Drink water next at 03:00, in 90 minutes", nextAt("2026-03-29T02:00:00Z", "Europe/London", utc("2026-03-29T00:30:00Z")))
+    }
+
+    /** PR #43 review, Important 3: this phone's count is for its own day; one from another day (yesterday's, read before midnight) is not added. */
+    @Test fun thisPhonesCountFromAnotherDayIsNotAdded() {
+        val rows = UsageRows(hours = listOf(h("pixel", "yt", "2026-03-10T07:00:00Z", 8)))
+        val yesterday = today(3 * 3600).copy(day = java.time.LocalDate.parse("2026-03-09"))
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel), emptyList(), emptyList(), null, self = "pixel", here = yesterday)
+        assertEquals(8.0, s.total, 0.0)
+    }
+
+    /** PR #43 review: Home's dots take the same colour per device as Screen time's, though 0m devices are left out. */
+    @Test fun homeKeepsEveryDevicesColourPlace() {
+        val rows = UsageRows(hours = listOf(h("lap", "ide", "2026-03-10T09:00:00Z", 30)))
+        val lap = DeviceStatus("lap", "Laptop", "desktop", DeviceState.SYNCING, now, now)
+        val s = HomeModel.build(now, AccountSettings(), rows, listOf(pixel, lap), emptyList(), emptyList(), null)
+        assertEquals(listOf("lap"), s.split.map { it.id })
+        assertEquals(listOf("pixel", "lap"), s.colorOrder)
     }
 }

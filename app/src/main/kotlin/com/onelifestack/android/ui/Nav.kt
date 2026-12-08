@@ -42,6 +42,8 @@ sealed interface Screen {
         val busy: Boolean = false,
         val error: String? = null,
         val waiting: Boolean = false,
+        /** "Sign in again" because this phone was unlinked elsewhere: said on the screen. */
+        val unlinked: Boolean = false,
     ) : Screen
 
     /** [empty]: the account has no keyed device and no check, so only "make a new code" is offered (ruling 2). */
@@ -246,4 +248,15 @@ object Nav {
         e.fieldErrors.isNotEmpty() -> e.fieldErrors.values.joinToString("\n")
         else -> e.message ?: "Something went wrong. Try again."
     }
+}
+
+/** The "Sign in again" screen's line: why the sign-in ended, for [email]. */
+internal fun signInAgainText(email: String, unlinked: Boolean): String = if (unlinked) {
+    // signing in again finds the device gone and wipes this phone (back to Welcome; the code is needed): said first
+    "This phone was removed from your account on another device, so your sign-in${if (email.isNotBlank()) " for $email" else ""} ended. " +
+        "Signing in again starts this phone fresh: what's on it now is cleared, and you'll need your recovery code. " +
+        "What you synced comes back once you're in."
+} else {
+    // no promise about the data: the phone may have been removed elsewhere without this app knowing
+    "Your sign-in${if (email.isNotBlank()) " for $email" else ""} ended. Sign in again in your browser."
 }

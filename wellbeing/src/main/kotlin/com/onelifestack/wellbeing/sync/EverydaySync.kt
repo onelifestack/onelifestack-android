@@ -462,18 +462,30 @@ object Everyday {
                         if (known == null || Hlc.compare(wipedAt, known) > 0) db.setKv(WIPED, wipedAt)
                         raiseClock(db, wipedAt)
                     }
+                    renameOwnMeta(db, id, now())
                     backfill(db, id, now(), Retention.zone(db, phoneZone), wipedAt)
                 }
             } else {
                 // registered again: the server holds the history under the former id; only the outbox goes on
                 db.tx {
                     ReKey.reKey(db, stored, id)
+                    renameOwnMeta(db, id, now())
                     val former = formerIds(db)
                     if (stored !in former) db.setKv(FORMER_IDS, (former + stored).joinToString("\n"))
                 }
             }
         }
         return device.id
+    }
+
+    /**
+     * This phone's `device_meta`, written by a read before the join under its model's name, takes the account's name
+     * ([NAME]) at once, so the first push and Home already show it (#40 item 3). In the join's transaction.
+     */
+    private fun renameOwnMeta(db: LocalStore, id: String, now: Long) {
+        val n = db.kv(NAME) ?: return
+        val d = db.device(id) ?: return
+        if (d.name != n) Own.deviceMeta(db, id, n, d.tracking, d.usageUntil, d.pickups, now)
     }
 
     /** Keeps the account's name for this phone's device ([NAME]), if it has one. */

@@ -55,4 +55,22 @@ class AccountDeviceNameTest {
         Everyday.eraseUnlinked(store, "UTC")
         assertEquals(model, LocalDevice.name(store, model))
     }
+
+    /**
+     * #40 item 3: the first push named the phone by its model, and Home showed the model until the next read (~14 s).
+     * The `device_meta` written before the join takes the account's name at the join, before anything is queued.
+     */
+    @Test fun theFirstPushAlreadyCarriesTheAccountsName() = runBlocking {
+        val local = LocalDevice.id(store)
+        db.putTracker(TrackerState(eventsFrom = 0, readUntil = now, tracking = Tracking.OK, zones = ZoneLog(listOf(0L to "UTC"))))
+        LocalDevice.meta(store, local, LocalDevice.name(store, model), "UTC", now) // a read before any account
+        server.addDevice("s1", name = "Om's phone")
+        db.setKv(Everyday.SYNC, "on")
+        val id = Everyday.ensureDevice(store, api, model, { now }, ZoneId.of("UTC"))
+
+        assertEquals(listOf("Om's phone"), statuses(db.allDevices(), id).map { it.name })
+        val queued = db.outbox(100).map { it.second }.filter { it.t == "device_meta" }
+        assertEquals(1, queued.size)
+        assertEquals(com.onelifestack.core.contract.JsonString("Om's phone"), (queued[0].body as com.onelifestack.core.contract.JsonObject)["name"])
+    }
 }

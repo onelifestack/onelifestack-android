@@ -437,6 +437,24 @@ class EverydayRunnerTest {
         assertNull(Everyday.notice(db))
     }
 
+    /**
+     * #40 item 5: a reminder notification that had fired stayed in the shade after Delete everything and after the
+     * on-phone delete. Both now tell the app the data went ([EverydayRunner] `erased`: it clears the reminder
+     * notifications and sets the alarm again), as the unlinked erase already did; a delete that failed doesn't.
+     */
+    @Test fun bothDeletesTellTheAppTheDataWentSoItsNotificationsGo() = runTest {
+        var erasedCalls = 0
+        val r = EverydayRunner({ store }, api, { "Pixel" }, { now }, { utc }, erased = { erasedCalls++ })
+        syncedWithData(r)
+        r.deleteEverything()
+        assertEquals(1, erasedCalls)
+        r.deleteLocal()
+        assertEquals(2, erasedCalls)
+        server.refuse = { if (it == "deleteAll") ApiError(500, "server", "no") else null }
+        failsWith(500) { r.deleteEverything() }
+        assertEquals("nothing deleted: the notifications stay", 2, erasedCalls)
+    }
+
     // ---- the reminder zone survives erases (device pass finding 2) ----
 
     private fun zone(): String? =

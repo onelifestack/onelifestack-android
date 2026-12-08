@@ -56,6 +56,34 @@ class InsightsTest {
         assertEquals(11, early.size)
     }
 
+    /** #40 item 7: at 01:20 today's chart started at 6–8. Before 06:00 today's chart starts where the time is now. */
+    @Test fun todaysChartBefore6StartsAtTheHourNow() {
+        val early = Insights.dayBars(base(emptyList(), "2026-03-10T01:20:00Z", emptyList()))
+        assertEquals("0–2", early.first().label)
+        assertEquals("20–22", early.last().label)
+        assertEquals("4–6", Insights.dayBars(base(emptyList(), "2026-03-10T05:10:00Z", emptyList())).first().label)
+        // a past day, or later in the day, is as before
+        assertEquals("6–8", Insights.dayBars(base(emptyList(), "2026-03-11T01:20:00Z", emptyList())).first().label)
+        assertEquals("6–8", Insights.dayBars(base(emptyList(), "2026-03-10T09:00:00Z", emptyList())).first().label)
+    }
+
+    /**
+     * PR #43 re-review: every "usual" averages the earlier days that have time, as Home's line does: two days of
+     * history are compared with those two, for the day's total and for each app.
+     */
+    @Test fun theUsualIsTheAverageOfTheEarlierDaysWithTime() {
+        val hours = listOf(
+            hr("pixel", "yt", "2026-03-10T07:00:00Z", 30.0),
+            hr("pixel", "yt", "2026-03-09T07:00:00Z", 20.0),
+            hr("pixel", "yt", "2026-03-08T07:00:00Z", 10.0),
+        )
+        val now = utc("2026-03-10T14:00:00Z")
+        assertEquals(15.0, Insights.usualSoFar(hours, "2026-03-10", "UTC", now)!!, 0.0)
+        assertEquals(15L, Insights.vsUsual(hours, "2026-03-10", "UTC", now))
+        val row = Insights.appRows(hours, apps, Ranges.dayRange("2026-03-10", "UTC"), Filter(), Insights.Prev.AVG7, "UTC").single()
+        assertEquals(15.0, row.trend, 0.0)
+    }
+
     @Test fun hatchesBucketsAfterAMissingDevicesLastUsageSizedByIts7DayAverage() {
         val history = (3..9).flatMap { d -> listOf(10, 12).map { h -> hr("pixel", "yt", "2026-03-0${d}T$h:00:00Z", 14.0) } }
         val by = Insights.dayBars(base(listOf(status("pixel", DeviceState.MISSING, utc("2026-03-10T09:40:00Z"))), "2026-03-10T14:00:00Z", sample + history))
@@ -125,7 +153,8 @@ class InsightsTest {
         assertEquals(20.0, Insights.appRows(edge, apps, week, Filter(), Insights.Prev.LAST_WEEK, lon)[0].trend, 0.0)
         val day = Ranges.dayRange("2026-03-30", lon)
         val e2 = listOf(Hour("d", "yt", day.start, 21.0), Hour("d", "yt", Ranges.dayRange("2026-03-29", lon).start, 70.0))
-        assertEquals(11.0, Insights.appRows(e2, apps, day, Filter(), Insights.Prev.AVG7, lon)[0].trend, 0.0)
+        // the usual averages the earlier days with time (one here), as Home's "than usual" (PR #43 re-review)
+        assertEquals(-49.0, Insights.appRows(e2, apps, day, Filter(), Insights.Prev.AVG7, lon)[0].trend, 0.0)
     }
 
     @Test fun vsUsualCutsAtTheSameLocalTimeOnADstDay() {
@@ -202,7 +231,7 @@ class InsightsTest {
         assertEquals("OneLifeStack", o.name)
         assertEquals("Work", o.category)
         assertEquals(listOf("pc", "pixel"), o.devices)
-        assertEquals(55.0 - 70.0 / 7, o.trend, 1e-9)
+        assertEquals(55.0 - 70.0 / 2, o.trend, 1e-9) // two earlier days have time
         assertEquals("no.meta", rows[2].name)
     }
 

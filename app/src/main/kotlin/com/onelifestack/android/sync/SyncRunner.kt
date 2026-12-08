@@ -48,6 +48,11 @@ class SyncRunner(
     private val wipe: suspend () -> Unit,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val transport: (String) -> Transport = { token -> ApiTransport(api, token) },
+    /**
+     * A call answered 401 `device_unlinked` (this phone was unlinked elsewhere): the token holder ends that sign-in by
+     * the refused token and keeps the reason, so "Sign in again" says why. Nothing is wiped for it here.
+     */
+    private val unlinked: suspend (refused: String) -> Unit = {},
 ) {
     sealed interface Outcome {
         data class Done(val result: RoundResult) : Outcome
@@ -93,7 +98,19 @@ class SyncRunner(
                 else -> Outcome.Done(r)
             }
         } catch (e: ApiError) {
-            if (e.status == 401) return Outcome.SignedOut
+            if (e.status == 401) {
+                // unlinked elsewhere: the holder ends this sign-in and keeps why (PR #43 review); errors leave a plain 401
+                if (e.code == ApiError.DEVICE_UNLINKED) {
+                    try {
+                        unlinked(e.refusedBearer ?: token)
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (x: Exception) {
+                        log("unlink reason not kept", x)
+                    }
+                }
+                return Outcome.SignedOut
+            }
             if (e.status == 404 && e.code == "not_found" && isGone(token, self)) {
                 wipe()
                 return Outcome.Unlinked

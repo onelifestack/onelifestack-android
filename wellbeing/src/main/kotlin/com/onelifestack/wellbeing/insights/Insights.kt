@@ -180,11 +180,13 @@ object Insights {
         val labels = ranges.indices.map { b -> "${b * 2}–${b * 2 + 2}" }
         val bars = build(labels, ranges, shift, i, keep)
         val filled = { b: Bar -> b.segments.isNotEmpty() } // hatching alone does not widen the chart
+        // today before 06:00: the chart starts where the time is now, not at 6–8 (#40 item 7)
+        val nowBar = ranges.indexOfFirst { i.now >= it.start && i.now < it.end }.takeIf { it in 0 until 3 } ?: 3
         var lo = bars.indexOfFirst(filled)
-        if (lo < 0) return bars.subList(3, 11)
+        if (lo < 0) return bars.subList(nowBar, 11)
         var hi = bars.size - 1
         while (!filled(bars[hi])) hi--
-        lo = minOf(lo, 3)
+        lo = minOf(lo, nowBar)
         hi = maxOf(hi, 10)
         return bars.subList(lo, hi + 1)
     }
@@ -206,18 +208,40 @@ object Insights {
         return Totals(by.values.sum(), by)
     }
 
-    /** Minutes of [date] so far minus the average of the previous 7 days up to the same local time. */
+    /**
+     * Minutes of [date] so far minus the usual ([usualSoFar]: the average, up to the same local time, of the previous
+     * 7 days that have time; none, the usual is 0).
+     */
     fun vsUsual(hours: List<Hour>, date: String, tz: String, now: Long): Long {
         val day = Ranges.dayRange(date, tz)
         val clock = Ranges.minuteOfDay(now, tz)
-        fun upTo(d: String): Double {
-            val r = Ranges.dayRange(d, tz)
-            val cutoff = if (now >= day.end) r.end else minOf(r.end, Ranges.localToUtc(d, clock, tz))
-            return sumByDevice(hours, Range(r.start, cutoff)) { true }.values.sum()
-        }
+        val cutoff = if (now >= day.end) day.end else minOf(day.end, Ranges.localToUtc(date, clock, tz))
+        val today = sumByDevice(hours, Range(day.start, cutoff)) { true }.values.sum()
+        return Math.round(today - (usualSoFar(hours, date, tz, now) ?: 0.0))
+    }
+
+    /** How many of [ranges] have any time counted (any device, any app): what a "usual" averages over (at least 1). */
+    private fun daysWithTime(hours: List<Hour>, ranges: List<Range>): Int =
+        maxOf(1, ranges.count { r -> hours.any { it.hourStart >= r.start && it.hourStart < r.end } })
+
+    /**
+     * The average, up to the same local time, of those of the previous 7 days that have any time counted (a phone
+     * with two days of history is compared with those two); null when none has (a fresh install: no usual, #40 item 9).
+     */
+    fun usualSoFar(hours: List<Hour>, date: String, tz: String, now: Long): Double? {
+        val day = Ranges.dayRange(date, tz)
+        val clock = Ranges.minuteOfDay(now, tz)
         var prev = 0.0
-        for (k in 1..7) prev += upTo(Ranges.addDays(date, -k))
-        return Math.round(upTo(date) - prev / 7)
+        var days = 0
+        for (k in 1..7) {
+            val d = Ranges.addDays(date, -k)
+            val r = Ranges.dayRange(d, tz)
+            if (hours.none { it.hourStart >= r.start && it.hourStart < r.end }) continue
+            days++
+            val cutoff = if (now >= day.end) r.end else minOf(r.end, Ranges.localToUtc(d, clock, tz))
+            prev += sumByDevice(hours, Range(r.start, cutoff)) { true }.values.sum()
+        }
+        return if (days > 0) prev / days else null
     }
 
     data class AppRow(val appId: String, val name: String, val category: String, val minutes: Double, val devices: List<String>, val trend: Double)
@@ -253,7 +277,8 @@ object Insights {
                 before[key] = (before[key] ?: 0.0) + h.minutes
             }
         }
-        val div = if (prev == Prev.AVG7) 7 else 1
+        // the usual: the average of the earlier days that have time, as Home's "than usual" (PR #43 re-review)
+        val div = if (prev == Prev.AVG7) daysWithTime(hours, prevRanges) else 1
         return cur.map { (key, e) ->
             val appId = e.byId.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).first().key
             AppRow(appId, apps[appId]?.name?.trim()?.ifEmpty { null } ?: appId, categoryOf(appId, apps[appId]), e.minutes, e.devices.toList(), e.minutes - (before[key] ?: 0.0) / div)

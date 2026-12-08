@@ -44,8 +44,9 @@ class EverydayRunner(
      */
     private val forgetSignIn: suspend (refused: String?) -> Unit = {},
     /**
-     * After an unlinked erase actually erased (the reminders went with it): the app sets the reminder alarm again, as
-     * after "Delete everything". Errors are ignored: the data is gone either way.
+     * After an erase or a delete that went through (an unlinked erase that erased, Delete everything, the on-phone
+     * delete): the reminders went with it, so the app clears their notifications and sets the reminder alarm again
+     * (#40 item 5). Errors are ignored: the data is gone either way.
      */
     private val erased: suspend () -> Unit = {},
 ) {
@@ -110,12 +111,14 @@ class EverydayRunner(
     private suspend fun erase(db: LocalStore, cause: Throwable) = withContext(NonCancellable) {
         val gone = Everyday.eraseUnlinked(db, zoneName())
         forget(cause)
-        if (gone) {
-            try {
-                erased()
-            } catch (e: Exception) {
-                // the reminder check runs again on the next job anyway
-            }
+        if (gone) tellErased()
+    }
+
+    private suspend fun tellErased() {
+        try {
+            erased()
+        } catch (e: Exception) {
+            // the reminder check runs again on the next job anyway
         }
     }
 
@@ -149,6 +152,7 @@ class EverydayRunner(
         mutex.withLock {
             val db = store()
             unlinkedErases(db) { Everyday.bounded(timeoutMs) { Everyday.deleteEverything(db, api, now(), zoneName()) } }
+            tellErased()
         }
     }
 
@@ -157,7 +161,10 @@ class EverydayRunner(
      * only ([Everyday.deleteLocal]); no call. Not cancellable, like [deleteEverything].
      */
     suspend fun deleteLocal() = withContext(NonCancellable) {
-        mutex.withLock { Everyday.deleteLocal(store(), zoneName()) }
+        mutex.withLock {
+            Everyday.deleteLocal(store(), zoneName())
+            tellErased()
+        }
     }
 
     /**

@@ -125,8 +125,12 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
         deviceName = ::deviceName,
         ping = { ping() },
         forgetSignIn = unlinkedSignIn::unlinked,
-        // the reminders went with the erase (the job's round, app closed too): the alarm is set again, as after Delete
-        erased = { checkSoon(app) },
+        // the reminders went with the erase or delete (the job's round, app closed too): their notifications go, and
+        // the alarm is set again
+        erased = {
+            ReminderNotifier.cancelAll(app)
+            checkSoon(app)
+        },
     )
 
     /**

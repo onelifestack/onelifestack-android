@@ -66,8 +66,12 @@ class OnboardingFlowTest {
 
         var syncs = 0
         var onSync: () -> SyncRunner.Outcome = { SyncRunner.Outcome.Done(RoundResult()) }
+
+        /** While set, the next round waits for it before answering (a late answer). */
+        var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         override suspend fun sync(): SyncRunner.Outcome {
             syncs++
+            gate?.let { g -> gate = null; val answer = onSync; g.await(); return answer() }
             return onSync()
         }
     }
@@ -152,6 +156,162 @@ class OnboardingFlowTest {
         assertEquals(Screen.Welcome("This phone was removed from your account. Sign in again to add it back."), c.screen.value)
         assertTrue(gone > 0)
         assertTrue(secrets.values.isEmpty())
+    }
+
+    /**
+     * PR #43 review, Important 1: a running app whose sync is answered signed out because this phone was unlinked
+     * (the token holder kept `Secrets.UNLINKED`) says so on "Sign in again", and keeps saying it through a cancelled
+     * sign-in and a sign-in with another account.
+     */
+    @Test fun signedOutByAnUnlinkTheSignInScreenKeepsSayingWhy() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).again)
+        assertTrue("says the phone was removed", (c.screen.value as Screen.SignIn).unlinked)
+
+        browser.answer = com.onelifestack.android.FakeBrowser.declined
+        c.browserSignIn()
+        runCurrent()
+        val cancelled = c.screen.value as Screen.SignIn
+        assertEquals(AppController.SIGN_IN_CANCELLED, cancelled.error)
+        assertTrue("still unlinked after a cancel", cancelled.unlinked)
+
+        browser.answer = null
+        browser.email = "someone@else.org"
+        c.browserSignIn()
+        runCurrent()
+        val other = c.screen.value as Screen.SignIn
+        assertEquals("That's a different account from the one on this phone.", other.error)
+        assertTrue("still unlinked after another account", other.unlinked)
+    }
+
+    /**
+     * PR #43 re-review, Important: the reason must outlive a sign-in with another account (whose discard clears the
+     * holder's `Secrets.UNLINKED`) and the app's restart, or "Sign in again" stops warning before the wipe.
+     */
+    @Test fun theRemovedReasonOutlivesAnotherAccountAndARestart() = runTest {
+        st.access = true
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val c = controller(scope = process1)
+        onHomeAfterSkipping(c)
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        browser.email = "someone@else.org"
+        c.browserSignIn()
+        runCurrent()
+        assertNull("the other account's discard cleared the holder's reason", secrets.get(Secrets.UNLINKED))
+        assertTrue((c.screen.value as Screen.SignIn).unlinked)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+
+        val c2 = controller() // the app opened again
+        val s = c2.screen.value as Screen.SignIn
+        assertTrue(s.again)
+        assertTrue("still says the phone was removed", s.unlinked)
+    }
+
+    /** PR #43 re-review: a late plain 401 after the other account's discard keeps the reason. */
+    @Test fun aLatePlain401KeepsTheRemovedReason() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        val late = kotlinx.coroutines.CompletableDeferred<Unit>()
+        st.gate = late
+        st.onSync = { SyncRunner.Outcome.SignedOut } // the late round: a plain 401
+        c.onStart()
+        runCurrent()
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).unlinked)
+        browser.email = "someone@else.org"
+        c.browserSignIn()
+        runCurrent()
+        late.complete(Unit)
+        runCurrent()
+        assertTrue("still says the phone was removed", (c.screen.value as Screen.SignIn).unlinked)
+    }
+
+    /** Signing in again to the same account (the phone still listed) ends the warning for good. */
+    @Test fun signingBackInClearsTheRemovedReason() = runTest {
+        st.access = true
+        val process1 = CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val c = controller(scope = process1)
+        onHomeAfterSkipping(c)
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        st.onSync = { SyncRunner.Outcome.Done(RoundResult()) }
+        c.browserSignIn() // the same account; the server still lists this phone here
+        runCurrent()
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Home)
+        process1.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        secrets.remove(Secrets.TOKEN) // a later plain sign-out
+        val c2 = controller()
+        assertTrue(!(c2.screen.value as Screen.SignIn).unlinked)
+    }
+
+    /**
+     * PR #43 re-review 3, Important 1: the wipe that follows signing in again on a removed phone ends the warning in
+     * the running app too; a fresh account then signed out plainly is not told it was removed.
+     */
+    @Test fun aFreshAccountAfterTheWipeIsNotToldItWasRemoved() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        val id = secrets.getString(Secrets.DEVICE_ID)!!
+        server.devices.removeAll { it.id == id } // removed from the account in the browser
+        server.sessions.remove(secrets.getString(Secrets.TOKEN))
+        st.onSync = {
+            secrets.remove(Secrets.TOKEN)
+            secrets.putAll(mapOf(Secrets.UNLINKED to byteArrayOf(1)))
+            SyncRunner.Outcome.SignedOut
+        }
+        c.onStart()
+        runCurrent()
+        assertTrue((c.screen.value as Screen.SignIn).unlinked)
+        st.onSync = { SyncRunner.Outcome.Done(RoundResult()) }
+        c.browserSignIn() // finds the device gone: everything here is wiped, back to Welcome
+        runCurrent()
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Welcome)
+
+        browser.email = "fresh@example.com"
+        onHomeAfterSkipping(c) // a new account, same process
+        assertTrue("was ${c.screen.value}", c.screen.value is Screen.Home)
+        st.onSync = { SyncRunner.Outcome.SignedOut } // a plain 401 later
+        c.onStart()
+        runCurrent()
+        assertTrue("a fresh account is not told it was removed", !(c.screen.value as Screen.SignIn).unlinked)
+    }
+
+    @Test fun aPlainSignedOutSyncDoesNotSayUnlinked() = runTest {
+        st.access = true
+        val c = controller()
+        onHomeAfterSkipping(c)
+        st.onSync = { SyncRunner.Outcome.SignedOut }
+        c.onStart()
+        runCurrent()
+        assertTrue(!(c.screen.value as Screen.SignIn).unlinked)
     }
 
     @Test fun aSyncSignedOutAsksForThePasswordAndKeepsTheRoot() = runTest {

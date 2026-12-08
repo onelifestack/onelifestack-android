@@ -163,8 +163,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
             Title("Bringing your screen time over")
             Body(if (offer.waitingForAccess) AppController.HANDOVER_WAITING else AppController.HANDOVER_UNDER_WAY)
             if (offer.syncOffAhead) {
-                Body(AppController.SYNC_OFF_AHEAD)
-                Body(Everyday.PRIVACY)
+                AppController.syncOfferText(offer, s.handoverSignedOut).forEach { Body(it) }
                 s.handoverNote?.let { Error(it) }
                 SyncOffer(model, s)
             } else {
@@ -173,8 +172,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
         }
         HandoverOffer.SyncGap -> {
             Title("Your screen time isn't reaching your account")
-            Body(AppController.SYNC_GAP)
-            Body(Everyday.PRIVACY)
+            AppController.syncOfferText(offer, s.handoverSignedOut).forEach { Body(it) }
             s.handoverNote?.let { Error(it) }
             SyncOffer(model, s)
         }
@@ -211,7 +209,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
             Text(TimeText.duration(t.totalSeconds), style = MaterialTheme.typography.displaySmall)
             if (s.usageOff) Body("Counted until Usage Access went off; the time since is missing.")
             val facts = listOfNotNull(
-                t.pickups?.let { "$it pickups" },
+                t.pickups?.let { TimeText.pickups(it.toLong()) },
                 if (t.longestStretchMs > 0) "longest stretch ${TimeText.duration(t.longestStretchMs / 1000)}" else null,
             )
             if (facts.isNotEmpty()) Body(facts.joinToString(" · "))

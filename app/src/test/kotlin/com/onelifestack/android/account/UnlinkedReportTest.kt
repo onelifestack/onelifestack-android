@@ -61,7 +61,7 @@ class UnlinkedReportTest {
 
         assertEquals(AccountState.SignedOut, holder.state.value)
         assertEquals("bound apps hear the sign-out", listOf<AccountState>(AccountState.SignedOut), heard)
-        assertEquals(Session.Start.SignInAgain("a@example.com"), Session.start(secrets))
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = true), Session.start(secrets))
         // no erase in the main app on a report: its root, device and keys are all still there
         assertArrayEquals(root, secrets.get(Secrets.ROOT))
         assertEquals("d1", secrets.getString(Secrets.DEVICE_ID))
@@ -73,5 +73,43 @@ class UnlinkedReportTest {
         assertFalse(holder.signOutUnlinked(jwt("u1", 1)))
         assertTrue(Session.start(secrets) is Session.Start.SignedIn)
         assertTrue(holder.state.value is AccountState.SignedIn)
+    }
+
+    /**
+     * #40 item 12: after an unlink the app said only "Your sign-in ended…". It now says why: the phone was removed from
+     * the account. A sign-in that ended for another reason (a plain 401) says what it said before.
+     */
+    /**
+     * PR #43 re-review 3, Important 2: a held token means this phone is on the account now, so a removed mark left by
+     * a sign-in that didn't get to clear it goes at the start; a later plain sign-out is not called a removal.
+     */
+    @Test fun aHeldTokenClearsAStaleRemovedMark() = runTest {
+        holder.load()
+        secrets.putAll(mapOf(Session.REMOVED to byteArrayOf(1)))
+        assertTrue(Session.start(secrets) is Session.Start.SignedIn)
+        secrets.remove(Secrets.TOKEN)
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = false), Session.start(secrets))
+    }
+
+    @Test fun signInAgainSaysWhenThePhoneWasRemoved() = runTest {
+        holder.load()
+        assertTrue(holder.signOutUnlinked(token))
+        val again = Session.start(secrets) as Session.Start.SignInAgain
+        assertEquals(
+            "This phone was removed from your account on another device, so your sign-in for a@example.com ended. " +
+                "Signing in again starts this phone fresh: what's on it now is cleared, and you'll need your recovery code. " +
+                "What you synced comes back once you're in.",
+            com.onelifestack.android.ui.signInAgainText(again.email.orEmpty(), again.unlinked),
+        )
+        assertEquals(
+            "Your sign-in for a@example.com ended. Sign in again in your browser.",
+            com.onelifestack.android.ui.signInAgainText("a@example.com", unlinked = false),
+        )
+        secrets.remove(Secrets.TOKEN)
+        secrets.remove(com.onelifestack.account.Secrets.UNLINKED)
+        // the holder's reason gone (another sign-in's discard): the app's own mark keeps it (PR #43 re-review)
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = true), Session.start(secrets))
+        Session.cleared(secrets) // signed back in to the account
+        assertEquals(Session.Start.SignInAgain("a@example.com", unlinked = false), Session.start(secrets))
     }
 }
