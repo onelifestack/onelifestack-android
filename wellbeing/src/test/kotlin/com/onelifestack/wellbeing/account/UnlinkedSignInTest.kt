@@ -233,5 +233,21 @@ class UnlinkedSignInTest {
         val c = onHome(t1)
         assertTrue("the card says Sign in", c.home.handoverSignedOut)
     }
-}
 
+    /** PR #38 review minor: a main-app refresh that hangs must not hold up the erase (markNow has a timeout). */
+    @Test fun noRefusedTokenAndAnAccountThatNeverAnswersStillMarksAndReturns() = runTest {
+        val hung = UnlinkedSignIn(secrets, { true }, { kotlinx.coroutines.awaitCancellation() })
+        hung.unlinked(null) // would never return without the timeout
+        assertEquals("falls back to ANY, the safe side", "any", secrets.getString(UnlinkedSignIn.MARK))
+        assertFalse("ANY answers without asking the account's token", hung.signedIn())
+    }
+
+    /** PR #38 review minor 1: a rotated token that is also dead is refused again and marked again; no stuck state. */
+    @Test fun aRotatedDeadTokenIsMarkedAgainWhenItsOwnCallIsRefused() = runTest {
+        signIn.unlinked("T1")
+        token = "T2" // the main app rotated before it heard of the unlink
+        assertTrue("one read can't tell a rotation from a new sign-in", signIn.signedIn())
+        signIn.unlinked("T2") // the next call is refused too
+        assertFalse(signIn.signedIn())
+    }
+}

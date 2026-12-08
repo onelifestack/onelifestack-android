@@ -3,6 +3,7 @@ package com.onelifestack.wellbeing.account
 import com.onelifestack.account.DeviceUnlinked
 import com.onelifestack.account.Secrets
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
 /**
@@ -46,7 +47,9 @@ class UnlinkedSignIn(
      * sign-in), at the cost that a sign-out and sign-in in the main app before the next read goes unnoticed until then.
      */
     private suspend fun markNow(): String? = try {
-        token()?.let(::hash)
+        // A main-app refresh that hangs must not hold up the erase this runs inside (NonCancellable): ANY then.
+        val answer = withTimeoutOrNull(MARK_TIMEOUT_MS) { listOf(token()?.let(::hash)) } // list: null token vs timeout
+        if (answer == null) ANY else answer.single()
     } catch (e: CancellationException) {
         throw e
     } catch (e: DeviceUnlinked) {
@@ -94,5 +97,6 @@ class UnlinkedSignIn(
         /** Kept in this app's secrets, apart from the account's own names. */
         const val MARK = "wellbeing_unlinked_sign_in"
         private const val ANY = "any"
+        private const val MARK_TIMEOUT_MS = 5_000L
     }
 }
