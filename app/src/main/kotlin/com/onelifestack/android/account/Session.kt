@@ -35,8 +35,11 @@ object Session {
     sealed interface Start {
         data object Welcome : Start
         class SignedIn(val account: StoredAccount) : Start
-        /** The root and device are kept; only the sign-in ended. Sign in with the password, then re-bind. */
-        data class SignInAgain(val email: String?) : Start
+        /**
+         * The root and device are kept; only the sign-in ended. Sign in with the password, then re-bind. [unlinked]: it
+         * ended because this phone was unlinked from the account elsewhere (the reason is only told, never acted on).
+         */
+        data class SignInAgain(val email: String?, val unlinked: Boolean = false) : Start
         /** The Keystore key was lost: everything stored was wiped. Show "sign in again", then Welcome. */
         data object Lost : Start
     }
@@ -47,7 +50,8 @@ object Session {
             val account = StoredAccount.load(secrets)
             when {
                 account == null -> Start.Welcome
-                account.token == null -> Start.SignInAgain(account.email)
+                // ended because this phone was unlinked elsewhere: said on the screen, nothing erased here (#40 item 12)
+                account.token == null -> Start.SignInAgain(account.email, unlinked = secrets.get(Secrets.UNLINKED) != null)
                 else -> Start.SignedIn(account)
             }
         } catch (e: SecretsLost) {

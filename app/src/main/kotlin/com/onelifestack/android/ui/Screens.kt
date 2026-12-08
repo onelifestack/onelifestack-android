@@ -208,7 +208,7 @@ private fun ConfirmRecoveryForm(model: AppController, s: Screen.ConfirmRecovery)
 private fun SignInForm(model: AppController, s: Screen.SignIn) = Page {
     Title(if (s.again) "Sign in again" else "Sign in")
     if (s.again) {
-        Body("Your sign-in ended${if (s.email.isNotBlank()) " for ${s.email}" else ""}. Sign in again in your browser; this phone keeps its data.")
+        Body(signInAgainText(s.email, s.unlinked))
     }
     if (s.waiting) Body("Finish signing in in your browser. You'll come back here when it's done.")
     s.error?.let { Error(it) }

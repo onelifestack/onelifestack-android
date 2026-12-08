@@ -248,7 +248,7 @@ class AppController(
     private suspend fun start(): Screen = when (val s = Session.start(secrets)) {
         Session.Start.Welcome -> Screen.Welcome()
         Session.Start.Lost -> Screen.Lost
-        is Session.Start.SignInAgain -> Screen.SignIn(again = true, email = s.email.orEmpty().also { email = it })
+        is Session.Start.SignInAgain -> Screen.SignIn(again = true, email = s.email.orEmpty().also { email = it }, unlinked = s.unlinked)
         is Session.Start.SignedIn -> {
             email = s.account.email.orEmpty()
             val pending = flows.pendingAccount()
@@ -559,7 +559,7 @@ class AppController(
         val b = browser ?: return
         if ((_screen.value as? Screen.SignIn)?.busy == true) return // one sign-in at a time (an exchange may be under way)
         val again = (_screen.value as? Screen.SignIn)?.again == true
-        val here = Screen.SignIn(again, email)
+        val here = Screen.SignIn(again, email, unlinked = (_screen.value as? Screen.SignIn)?.unlinked == true)
         _screen.value = here.copy(busy = true)
         io({ _screen.value = here.copy(error = it) }) {
             val launch = b.prepare()
