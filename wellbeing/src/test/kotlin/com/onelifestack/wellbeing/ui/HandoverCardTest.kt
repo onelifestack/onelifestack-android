@@ -247,4 +247,18 @@ class HandoverCardTest {
         advanceUntilIdle()
         assertEquals(after, c.home.handover)
     }
+
+    /**
+     * #40 items 6 and 11: after an unlink the card said "Sync is off… Turn sync on to send it again" next to "You're
+     * signed out on this phone". Signed out, the card shows only the sign-in prompt (its Sign in button), none of the
+     * turn-on copy.
+     */
+    @Test fun signedOutTheCardShowsOnlyTheSignInPrompt() {
+        assertEquals(listOf(AppController.SYNC_GAP, Everyday.PRIVACY), AppController.syncOfferText(HandoverOffer.SyncGap, signedOut = false))
+        assertEquals(emptyList<String>(), AppController.syncOfferText(HandoverOffer.SyncGap, signedOut = true))
+        val ahead = HandoverOffer.Pending(waitingForAccess = false, syncOffAhead = true)
+        assertEquals(listOf(AppController.SYNC_OFF_AHEAD, Everyday.PRIVACY), AppController.syncOfferText(ahead, signedOut = false))
+        assertEquals(emptyList<String>(), AppController.syncOfferText(ahead, signedOut = true))
+        assertEquals(emptyList<String>(), AppController.syncOfferText(HandoverOffer.Pending(false, false), signedOut = false))
+    }
 }

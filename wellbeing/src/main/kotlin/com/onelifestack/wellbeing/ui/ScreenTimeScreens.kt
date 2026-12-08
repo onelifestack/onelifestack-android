@@ -163,8 +163,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
             Title("Bringing your screen time over")
             Body(if (offer.waitingForAccess) AppController.HANDOVER_WAITING else AppController.HANDOVER_UNDER_WAY)
             if (offer.syncOffAhead) {
-                Body(AppController.SYNC_OFF_AHEAD)
-                Body(Everyday.PRIVACY)
+                AppController.syncOfferText(offer, s.handoverSignedOut).forEach { Body(it) }
                 s.handoverNote?.let { Error(it) }
                 SyncOffer(model, s)
             } else {
@@ -173,8 +172,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
         }
         HandoverOffer.SyncGap -> {
             Title("Your screen time isn't reaching your account")
-            Body(AppController.SYNC_GAP)
-            Body(Everyday.PRIVACY)
+            AppController.syncOfferText(offer, s.handoverSignedOut).forEach { Body(it) }
             s.handoverNote?.let { Error(it) }
             SyncOffer(model, s)
         }

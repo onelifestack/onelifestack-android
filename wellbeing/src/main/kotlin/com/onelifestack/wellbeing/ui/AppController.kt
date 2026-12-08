@@ -771,6 +771,18 @@ class AppController(
         const val HANDOVER_SYNC_NOTICE = "OneLifeStack sends this phone's screen time to your account. Once it moves here, " +
             "it only keeps reaching your account if sync is on in My Digital Well Being too, with the same account."
 
+        /**
+         * The card's copy above its sync offer: the gap (or what happens once moved) and what sync keeps on the server;
+         * nothing while signed out, where the offer is the sign-in prompt alone.
+         */
+        fun syncOfferText(offer: HandoverOffer, signedOut: Boolean): List<String> = when {
+            // signed out, only the sign-in prompt shows: "Turn sync on" can't work then (#40 items 6, 11)
+            signedOut -> emptyList()
+            offer == HandoverOffer.SyncGap -> listOf(SYNC_GAP, Everyday.PRIVACY)
+            offer is HandoverOffer.Pending && offer.syncOffAhead -> listOf(SYNC_OFF_AHEAD, Everyday.PRIVACY)
+            else -> emptyList()
+        }
+
         /** Said plainly while sync stays off after the handover (review #2). */
         const val SYNC_GAP = "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account. " +
             "Turn sync on to send it again."
