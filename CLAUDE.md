@@ -9,6 +9,8 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+2026-12-08: the #25 device passes are ALL PASS on the homelab emulator and the OnePlus 7T, on develop cf76557 (PR #38 merged: unlink → wellbeing signed out, the main app asks to sign in again). The results table is at the top of STATUS.md. Phase 2b (#13, #15, #19) is done. The follow-ups, none blocking the MVP, are #34, #35, #37, #39 and #40.
+
 feat/issue-24, issue #33: the owner's five rulings on PR #31's review (turn-on keeps never-synced history, the
 notices fit at font 2.0, paged prune, delete always offered and answers, notice kinds) plus their review fixes.
 JVM and Robolectric Compose tests pass; gate refused; device check is #25's. PR #31 body text is in STATUS.md. 2026-12-07: develop merged (#26, #27, #30); `everSynced` = accepted push or
