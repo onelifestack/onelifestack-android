@@ -62,8 +62,12 @@ device check. Items 1 (handover sync switch default) and 15 (masking the recover
   Every "usual" averages the earlier days with time: `vsUsual` uses `usualSoFar`, the apps list's 7-day trend divides
   by the earlier days with time (two old InsightsTest expectations changed; this departs from the web's /7). Left at
   /7: the missing-device hatch estimate; the main app's own Insights (not in scope).
+- **PR #43 re-review 3:** the wipe (`accountGone`) resets the in-memory "removed", so a fresh account in the same
+  process isn't told it was removed; `Session.start` with a token held drops a stale `REMOVED`. Known gap (rare):
+  `REMOVED` is written only when `Session.removed()` runs, so if another app's sign-in clears the holder's
+  `UNLINKED` before this app reads it, the reason is lost here (closing that needs a holder-side change).
 - **New copy for the owner:** see the PR body.
-- **Unit tests (after the re-review fixes, via olsgradle):** `:wellbeing` 424 (1 skipped), `:app` 498 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
+- **Unit tests (after the re-review fixes, via olsgradle):** `:wellbeing` 424 (1 skipped), `:app` 500 (1 skipped), `:account` 61, `:core` 84 (untouched), 0 failed. **Lint:** `:wellbeing:lintDebug :app:lintDebug` pass. Not run: `loop gate`, emulator/adb, assemble.
 
 ## Device passes, #25 (develop cf76557, 2026-12-08): ALL PASS
 Both apps were debug builds from develop cf76557, against the homelab snapshot (:8445 API, :8447 accounts), with the test account. The evidence is in the controller's session scratchpad (devpass4/e5554, devpass4/7t). Screens were read only while our apps were in front.
