@@ -539,6 +539,48 @@ class AccountClientTest {
         assertEquals("not told signed out", AccountState.SignedIn("u"), c.state.value)
     }
 
+    /** A main app that answers with a failure of its own is "can't reach", never a sign-out (the state last heard stays). */
+    @Test fun aFailedAnswerIsUnreachableNotSignedOut() = runTest {
+        val fake = ThreadCheckingAccount()
+        holderInstalled(binder = { fake })
+        val c = client()
+        assertEquals("t1", c.accessToken())
+        assertEquals(AccountState.SignedIn("u"), c.state.value)
+        val calls = listOf<suspend () -> Unit>(
+            { c.state() },
+            { c.accessToken() },
+            { c.signOutUnlinked("t1") },
+            { c.signOut() },
+        )
+        for (call in calls) {
+            fake.failing = null
+            fake.token = "t1"
+            c.connect()
+            assertEquals(1, sa.boundServiceConnections.size)
+            fake.failing = IllegalStateException(AccountService.UNAVAILABLE)
+            assertUnreachable(call)
+            assertTrue("let go", sa.boundServiceConnections.isEmpty())
+            assertEquals("never published as signed out", AccountState.SignedIn("u"), c.state.value)
+        }
+        // an accessToken failure of its own too (not "network", not "unlinked")
+        fake.failing = null
+        c.connect()
+        fake.failing = SecurityException("Not a OneLifeStack app")
+        assertUnreachable { c.accessToken() }
+        // the holder's own "network" answer stays offline without letting go
+        fake.failing = null
+        c.connect()
+        fake.failing = IllegalStateException(AccountService.NETWORK)
+        try {
+            c.accessToken()
+            fail()
+        } catch (e: IOException) {
+            assertEquals(AccountService.NETWORK, e.message)
+        }
+        assertEquals("still bound", 1, sa.boundServiceConnections.size)
+        assertEquals(AccountState.SignedIn("u"), c.state.value)
+    }
+
     @Test fun closeLetsGoOfTheMainApp() = runTest {
         holderInstalled()
         val c = client()
@@ -689,8 +731,12 @@ class ThreadCheckingAccount : IAccount.Stub() {
     /** Its process died: every call fails across the boundary. */
     @Volatile var dead = false
 
+    /** It answers every call with this failure of its own (as AccountService's IllegalStateException crosses back). */
+    @Volatile var failing: RuntimeException? = null
+
     private fun note(name: String) {
         if (dead) throw DeadObjectException()
+        failing?.let { throw it }
         calls += name
         if (Thread.currentThread() == Looper.getMainLooper().thread) onMain += name
     }
