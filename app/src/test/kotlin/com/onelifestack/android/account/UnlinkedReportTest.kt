@@ -84,7 +84,9 @@ class UnlinkedReportTest {
         assertTrue(holder.signOutUnlinked(token))
         val again = Session.start(secrets) as Session.Start.SignInAgain
         assertEquals(
-            "This phone was removed from your account on another device, so your sign-in for a@example.com ended. Sign in again in your browser to add it back.",
+            "This phone was removed from your account on another device, so your sign-in for a@example.com ended. " +
+                "Signing in again starts this phone fresh: what's on it now is cleared, and you'll need your recovery code. " +
+                "What you synced comes back once you're in.",
             com.onelifestack.android.ui.signInAgainText(again.email.orEmpty(), again.unlinked),
         )
         assertEquals(
