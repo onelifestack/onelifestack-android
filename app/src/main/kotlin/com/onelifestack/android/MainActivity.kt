@@ -9,10 +9,10 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -32,6 +32,7 @@ import com.onelifestack.android.ui.Primary
 import com.onelifestack.android.ui.Screen
 import com.onelifestack.android.ui.Title
 import com.onelifestack.android.ui.Theme
+import com.onelifestack.android.ui.ThemeChoice
 import com.onelifestack.android.ui.screenLockIntent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +72,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Edge to edge with transparent bars; icons dark on light, light on dark, so they stay readable. */
+    private fun applyBars(dark: Boolean) {
+        val clear = android.graphics.Color.TRANSPARENT
+        val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The sprout stays up until the stored sign-in has been read (Keystore, off the main thread).
         installSplashScreen().setKeepOnScreenCondition { model.screen.value == Screen.Loading }
@@ -82,7 +90,10 @@ class MainActivity : ComponentActivity() {
                 android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
             )
         }
-        enableEdgeToEdge()
+        // light unless dark was chosen; the bars follow the choice, not the phone's own night mode
+        ThemeChoice.load(this)
+        applyBars(ThemeChoice.dark.value)
+        lifecycleScope.launch { ThemeChoice.dark.collect(::applyBars) }
         // the last known setting at once (kept across rotation); the read in onStart and Settings keep it current
         vm.appLockOn.value?.let(::applySecure)
         lifecycleScope.launch {
@@ -102,7 +113,7 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (fresh) takeRedirect(intent)
         setContent {
-            MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
+            MaterialTheme(Theme.colors(ThemeChoice.dark.collectAsStateWithLifecycle().value)) {
                 Scaffold { inner ->
                     val screen by model.screen.collectAsStateWithLifecycle()
                     androidx.compose.foundation.layout.Box(Modifier.padding(inner)) {

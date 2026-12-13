@@ -5,9 +5,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -22,12 +22,20 @@ import com.onelifestack.wellbeing.ui.AppController
 import com.onelifestack.wellbeing.ui.AppModel
 import com.onelifestack.wellbeing.ui.AppScreens
 import com.onelifestack.wellbeing.ui.Theme
+import com.onelifestack.wellbeing.ui.ThemeChoice
 import com.onelifestack.wellbeing.ui.openUsageAccess
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: AppModel by viewModels()
     private val model get() = vm.controller
+
+    /** Edge to edge with transparent bars; icons dark on light, light on dark, so they stay readable. */
+    private fun applyBars(dark: Boolean) {
+        val clear = android.graphics.Color.TRANSPARENT
+        val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,7 +45,10 @@ class MainActivity : ComponentActivity() {
                 android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
             )
         }
-        enableEdgeToEdge()
+        // light unless dark was chosen; the bars follow the choice, not the phone's own night mode
+        ThemeChoice.load(this)
+        applyBars(ThemeChoice.dark.value)
+        lifecycleScope.launch { ThemeChoice.dark.collect(::applyBars) }
         // system pages the controller asks for, only after the screen that explains them
         lifecycleScope.launch {
             model.launches.collect { l ->
@@ -61,7 +72,7 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (fresh) takeRedirect(intent)
         setContent {
-            MaterialTheme(Theme.colors(isSystemInDarkTheme())) {
+            MaterialTheme(Theme.colors(ThemeChoice.dark.collectAsStateWithLifecycle().value)) {
                 Scaffold { inner ->
                     val screen by model.screen.collectAsStateWithLifecycle()
                     Box(Modifier.padding(inner)) { AppScreens(model, screen) }
