@@ -3,7 +3,7 @@
 # marketing page (https://wellbeing.onelifestack.com/about). Modelled on Pocketful's scripts/sign-beta.sh.
 #   ./gradlew :wellbeing:assembleBeta && scripts/sign-wellbeing-beta.sh <beta-number>
 # Key: ~/keys/wellbeing-beta.jks with its passphrase in ~/keys/wellbeing-beta.pass (both mode 600, outside the repo).
-# Phone-only beta: the release build has no server addresses yet, so sign-in and sync are unavailable.
+# Since beta 4 the release build signs in and syncs at https://accounts.onelifestack.com / wellbeing.onelifestack.com.
 # A beta install can't update to the Play build (different key): uninstall it first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
