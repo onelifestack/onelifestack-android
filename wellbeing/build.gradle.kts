@@ -61,6 +61,13 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // The phone-only beta APK on the marketing page (scripts/sign-wellbeing-beta.sh), signed with its own beta key.
+        // Same as release, but src/beta/AndroidManifest.xml drops the shared ACCOUNT permission: a second definition
+        // under another key would block installing it beside any suite-signed OneLifeStack app (and them beside it).
+        create("beta") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Beta APK only (see the beta build type): not signed with the shared OneLifeStack key, so it must not define the
+     suite's signature permission. Sign-in once per phone is unavailable in the beta anyway (no server addresses). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <permission android:name="com.onelifestack.permission.ACCOUNT" tools:node="remove" />
+</manifest>
