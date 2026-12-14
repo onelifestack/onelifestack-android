@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
@@ -102,7 +103,7 @@ private fun glyph(t: Tab) = when (t) {
 /** A device's colour on the charts: the same one everywhere on a screen, by its place in the account's list. */
 @Composable
 private fun deviceColor(index: Int): Color {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val light = listOf(Color(0xFF2E7D5B), Color(0xFF3B6FB6), Color(0xFFC2185B), Color(0xFFB26A00), Color(0xFF6A4FB3))
     val night = listOf(Color(0xFF7FD4A8), Color(0xFF8DB7F2), Color(0xFFF48FB1), Color(0xFFFFC66E), Color(0xFFB9A3F2))
     return (if (dark) night else light)[Math.floorMod(index, 5)]
