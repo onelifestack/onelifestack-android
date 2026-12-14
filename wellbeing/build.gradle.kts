@@ -48,15 +48,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
-        // The account's server (everyday sync) and accounts host (sign-in). Release has none until the owner names the
-        // production servers: there, Sign in and sync say they can't reach OneLifeStack.
+        // The account's server (everyday sync) and accounts host (sign-in). Release (and the beta built from it) use the
+        // production servers (owner, 14 Dec 2026): public product names, not a machine's; debug takes them from Gradle.
         debug {
             buildConfigField("String", "SERVER_URL", "\"$debugServerUrl\"")
             buildConfigField("String", "ACCOUNTS_URL", "\"$debugAccountsUrl\"")
         }
         release {
-            buildConfigField("String", "SERVER_URL", "\"\"")
-            buildConfigField("String", "ACCOUNTS_URL", "\"\"")
+            buildConfigField("String", "SERVER_URL", "\"https://wellbeing.onelifestack.com\"")
+            buildConfigField("String", "ACCOUNTS_URL", "\"https://accounts.onelifestack.com\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
