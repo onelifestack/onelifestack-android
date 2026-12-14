@@ -522,8 +522,8 @@ internal fun RemindersScreen(model: AppController, s: Screen.Reminders) {
             Small("Clock reminders show on this phone; screen-use reminders show while you're using it.")
             // the zone the times above and the alarms are in
             s.timezone?.let { Small(zoneLine(it, s.timezoneSet)) }
-            // room for the button over the last line
-            Box(Modifier.height(72.dp))
+            // room for the button over the last line (FAB 56 + 16 + 16)
+            Box(Modifier.height(88.dp))
         }
         ExtendedFloatingActionButton(
             onClick = { tabs.edit(null) },
