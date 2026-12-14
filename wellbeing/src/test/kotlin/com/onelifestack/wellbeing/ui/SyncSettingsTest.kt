@@ -96,8 +96,11 @@ class SyncSettingsTest {
     private val launched = ArrayList<AppController.Launch>()
     private val browser = ArrayList<Any>()
 
+    private var signInAvailable = true
+
     private suspend fun TestScope.settings(): AppController {
         val c = AppController(
+            signInAvailable = signInAvailable,
             scope = this,
             dispatcher = StandardTestDispatcher(testScheduler),
             onboarding = Onboarding(MemorySecrets(), 34, MemoryReminders()),
@@ -589,6 +592,19 @@ class SyncSettingsTest {
         assertEquals(false, v.signedIn)
         c.syncSwitch(true)
         assertFalse("no privacy copy, no switch, while signed out", c.settings.syncAsk)
+    }
+
+    @Test fun aBuildWithNoAccountsHostSaysSignInIsNotInTheBetaAndStartsNothing() = runTest {
+        account = AccountView(signedIn = false, holder = false)
+        signInAvailable = false
+        val c = settings()
+        c.signIn()
+        advanceUntilIdle()
+        assertEquals(AppController.SIGN_IN_NOT_IN_BUILD, c.settings.note)
+        assertEquals(null, c.settings.error)
+        assertFalse(c.settings.busy)
+        assertEquals(0, signIn.started)
+        assertTrue(browser.isEmpty() && launched.isEmpty())
     }
 
     @Test fun signedOutWithSyncChosenSaysNothingIsSent() = runTest {

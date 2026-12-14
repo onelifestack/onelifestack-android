@@ -1,5 +1,7 @@
 package com.onelifestack.wellbeing.ui
 
+import com.onelifestack.wellbeing.BuildConfig
+
 import android.app.Application
 import android.os.Build
 import android.util.Log
@@ -61,6 +63,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         turnOffSync = { try { screenTime.everyday.turnOff() } finally { screenTime.syncChangedSoon() } },
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
+        signInAvailable = BuildConfig.ACCOUNTS_URL.isNotBlank(),
         resetNotice = screenTime.historyReset,
         unlinkedNotice = UnlinkedNotice(screenTime::store),
         // a delete or erase that went through clears the reminder notifications and sets the alarm again itself

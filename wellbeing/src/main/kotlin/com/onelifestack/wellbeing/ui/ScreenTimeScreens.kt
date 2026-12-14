@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.onelifestack.wellbeing.handover.HandoverOffer
@@ -51,6 +52,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) = Page {
             Body("My Digital Well Being counts how long you spend in each app on this phone, so you can see your day.")
             Body("Android calls this Usage Access. It is asked for this app on its own: turning it on for another app doesn't turn it on here. What it counts is kept encrypted on this phone.")
             Body("On the next screen, find My Digital Well Being and turn on usage access. Then come back here.")
+            RestrictedSettingsHelp()
             s.note?.let { Error(it) }
             Primary("Open settings", onClick = model::openUsageAccess)
             Secondary("I turned it on", onClick = { model.usageCheck() })
@@ -199,6 +201,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     if (s.usageOff) {
         Error("Screen time is off: Usage Access isn't on for My Digital Well Being, so time on this phone isn't being counted. Missing time is shown as missing, not as zero.")
         Primary("Turn on Usage Access", onClick = model::openUsageAccess)
+        RestrictedSettingsHelp()
     }
     val t = s.today
     // nothing is lost: the next read (opening the app, or the 15-minute job) catches up from where the last stopped
@@ -239,4 +242,25 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
         }
     }
     Body("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the phone keeps when the app next runs.")
+}
+
+/**
+ * Installed from a downloaded APK (not a store), Android 13+ blocks Usage Access as a "restricted setting" until the
+ * person allows it in App info. Shown only for such installs, so a Play install never sees it.
+ */
+@Composable
+internal fun RestrictedSettingsHelp() {
+    val context = LocalContext.current
+    val sideloaded = remember { android.os.Build.VERSION.SDK_INT >= 33 && installer(context) !in STORES }
+    if (!sideloaded) return
+    Body("If Android says this setting is restricted: open Settings, then Apps, then My Digital Well Being. Tap the three dots at the top, choose \"Allow restricted settings\" and confirm. Then turn on Usage Access again.")
+}
+
+private val STORES = setOf("com.android.vending", "com.google.android.feedback")
+
+private fun installer(context: android.content.Context): String? = try {
+    if (android.os.Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+    else @Suppress("DEPRECATION") context.packageManager.getInstallerPackageName(context.packageName)
+} catch (e: Exception) {
+    null
 }
