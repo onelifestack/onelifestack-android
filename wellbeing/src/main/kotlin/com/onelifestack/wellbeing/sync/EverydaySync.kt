@@ -108,6 +108,10 @@ class EverydaySync(
                 cursor = next
             }
 
+            // copies of a starter reminder (one per device that onboarded before the fixed ids) fold into one, every
+            // round: a read when there are none ([MergeStarters])
+            if (db.tx { MergeStarters.run(db, deviceId, now()) }) res = res.copy(changed = true)
+
             db.tx { Retention.prune(db, now(), Retention.zone(db, phoneZone())) }
 
             // ---- push ----
