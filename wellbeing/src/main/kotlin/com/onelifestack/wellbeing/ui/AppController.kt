@@ -34,6 +34,11 @@ class AppController(
     /** Signing in from Settings; null: no Sign in (tests of the rest). */
     private val account: Account? = null,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /**
+     * False in a build with no accounts host (the phone-only beta APK): Sign in says so plainly instead of failing
+     * with "Something went wrong".
+     */
+    private val signInAvailable: Boolean = true,
     /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
     private val resetNotice: Notice? = null,
     /**
@@ -310,6 +315,11 @@ class AppController(
     fun handoverSignIn() {
         val a = account ?: return
         if (offerBusy || !offerSignedOut || exchanging.get()) return
+        if (!signInAvailable) {
+            offerNote = SIGN_IN_NOT_IN_BUILD
+            (_screen.value as? Screen.Home)?.let { _screen.value = home() }
+            return
+        }
         offerNote = null
         io({
             offerNote = it
@@ -664,6 +674,10 @@ class AppController(
         val s = _screen.value as? Screen.Settings ?: return
         val a = account ?: return
         if (s.view?.signedIn == true || s.view == null || s.busy || exchanging.get()) return
+        if (!signInAvailable) {
+            _screen.value = s.copy(note = SIGN_IN_NOT_IN_BUILD, error = null)
+            return
+        }
         _screen.value = s.copy(busy = true, note = null, error = null)
         io({ _screen.value = s.copy(busy = false, error = it) }) {
             val intent = a.startSignIn()
@@ -784,6 +798,8 @@ class AppController(
         const val SIGNED_IN = "You're signed in. You can turn sync on below."
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
+        /** The phone-only beta APK has no accounts host. */
+        const val SIGN_IN_NOT_IN_BUILD = "Signing in isn't in this beta yet, so your screen time and reminders stay on this phone. The Google Play version will have it."
         const val NO_BROWSER = "There's no browser on this phone to sign in with."
         const val MAIN_APP_MISSING = "OneLifeStack isn't on this phone right now. If it's being updated, try again in a minute."
         // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
