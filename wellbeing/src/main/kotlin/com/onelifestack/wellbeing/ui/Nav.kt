@@ -53,6 +53,10 @@ sealed interface Screen {
         /** The zone the times are in: the one the reminder engine schedules in (null until read). */
         val timezone: String? = null,
         val timezoneSet: Boolean = false,
+        /** "Next: Drink water at 19:00, in 26 minutes" (null: none read). */
+        val next: String? = null,
+        /** "Quiet from 22:00 to 07:00" (null: no quiet hours). */
+        val quiet: String? = null,
     ) : Screen
 
     /**

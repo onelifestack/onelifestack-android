@@ -76,6 +76,8 @@ data class HomeSummary(
     val longest: Double,
     /** Every device in the account's order, so each keeps the colour it has on Screen time. */
     val colorOrder: List<String> = emptyList(),
+    /** Minutes on each of the last 7 days, today last (Home's small columns); every device, today as [total]. */
+    val last7: List<Double> = emptyList(),
 )
 
 object HomeModel {
@@ -196,6 +198,9 @@ object HomeModel {
             // a stretch spans short pauses: never shown longer than the day's total (#40 item 16)
             longest = minOf(Insights.longestStretch(rows.sessions, Range(day.start, minOf(day.end, now))), total),
             colorOrder = names.keys.toList() + byDevice.keys.filter { it !in names },
+            last7 = (6 downTo 0).map { k ->
+                if (k == 0) total else Insights.totals(hours, Ranges.dayRange(Ranges.addDays(today, -k), tz), Filter(), rows.appMap).total
+            },
         )
     }
 }
@@ -211,6 +216,11 @@ data class TimeView(
     val pickups: Long?,
     val longest: Double,
     val anyMissing: Boolean,
+    /** Week only: the average per day (over the days so far) and its change on last week's average; null for a day. */
+    val perDay: Double? = null,
+    val perDayVsLastWeek: Double? = null,
+    /** The busiest 90 minutes of the day over the range (null: no sessions). */
+    val peak: Insights.Peak? = null,
 )
 
 object TimeModel {
@@ -243,11 +253,24 @@ object TimeModel {
         } else {
             java.time.LocalDate.parse(date).format(DAY)
         }
+        val perDay: Double?
+        val perDayVs: Double?
+        if (week) {
+            val today = Ranges.dateIn(now, tz)
+            val elapsed = Ranges.weekDates(date).count { it <= today }.let { if (it == 0) 7 else it }
+            val last = Insights.totals(hours, Ranges.weekRange(Ranges.addDays(date, -7), tz), filter, rows.appMap).total
+            perDay = t.total / elapsed
+            perDayVs = perDay - last / 7
+        } else {
+            perDay = null
+            perDayVs = null
+        }
         return TimeView(
             title, t.total, bars, shares,
             Insights.appRows(hours, rows.appMap, range, filter, if (week) Insights.Prev.LAST_WEEK else Insights.Prev.AVG7, tz),
             // a stretch spans short pauses: never shown longer than the total (#40 item 16)
             pick, minOf(Insights.longestStretch(sessions, Range(range.start, minOf(range.end, now))), t.total), bars.any { it.missing.isNotEmpty() },
+            perDay, perDayVs, Insights.peak(sessions, range, tz),
         )
     }
 
@@ -260,11 +283,20 @@ object TimeModel {
 
 // ---- Reminders ----
 
-data class ReminderRow(val reminder: Reminder, val trigger: String, val today: String)
+data class ReminderRow(val reminder: Reminder, val trigger: String, val today: String, val done: Int = 0)
 
 object RemindersModel {
     fun rows(reminders: List<Reminder>, events: List<EventRec>, upcoming: Map<String, Long>, now: Long, tz: String): List<ReminderRow> =
-        reminders.map { r -> ReminderRow(r, Labels.triggerLabel(r), Labels.todayLine(r, events, upcoming[r.id], now, tz)) }
+        Labels.doneToday(events, now, tz).let { done ->
+            reminders.map { r -> ReminderRow(r, Labels.triggerLabel(r), Labels.todayLine(r, events, upcoming[r.id], now, tz), if (r.markDone) done[r.id] ?: 0 else 0) }
+        }
+
+    /** The Reminders card: "Next: Drink water at 19:00, in 26 minutes", or that nothing is coming up. */
+    fun nextLine(reminders: List<Reminder>, upcoming: Map<String, Long>, now: Long, tz: String): String {
+        val n = upcoming.minByOrNull { it.value }
+        val r = n?.let { e -> reminders.firstOrNull { it.id == e.key } }
+        return if (n != null && r != null) "Next: ${r.title} ${HomeModel.whenNext(now, n.value, tz)}" else "Nothing coming up in the next day."
+    }
 
     /** Starters not on this account (never added, or deleted): offered under "Add a starter". */
     fun addable(reminders: List<Reminder>) = com.onelifestack.wellbeing.onboarding.Starters.ALL.filter { s -> reminders.none { it.id == s.id } }

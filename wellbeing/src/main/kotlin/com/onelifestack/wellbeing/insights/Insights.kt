@@ -325,14 +325,23 @@ object Insights {
         fun sum(r: Range) = sumByDevice(hours, r, keep).values.sum()
         val total = sum(week)
         val lastWeek = sum(Ranges.weekRange(Ranges.addDays(date, -7), tz))
-        // session minutes per half hour of the local day, then the best 3 in a row (90 minutes)
+        val peak = peak(sessions, week, tz, appIds)
+        return AppWeek(weekBars(input, appIds), total, total - lastWeek, total / 7, peak)
+    }
+
+
+    /**
+     * The busiest 90 minutes of the local day over [range]: session minutes per half hour of the day, then the best 3
+     * in a row. [appIds] null: every app. Null when no session falls in the range.
+     */
+    fun peak(sessions: List<SessionRec>, range: Range, tz: String, appIds: Set<String>? = null): Peak? {
         val bins = DoubleArray(48)
         val step = 30 * Ranges.MIN
         val zone = ZoneId.of(tz)
         for (s in sessions) {
-            if (s.appId !in appIds) continue
-            var t = maxOf(s.start, week.start)
-            val end = minOf(s.end, week.end)
+            if (appIds != null && s.appId !in appIds) continue
+            var t = maxOf(s.start, range.start)
+            val end = minOf(s.end, range.end)
             while (t < end) {
                 val off = zone.rules.getOffset(Instant.ofEpochMilli(t)).totalSeconds * 1000L
                 val local = t + off
@@ -351,7 +360,7 @@ object Insights {
                 peak = Peak(hhmm(i * 30), hhmm((i + 3) * 30))
             }
         }
-        return AppWeek(weekBars(input, appIds), total, total - lastWeek, total / 7, peak)
+        return peak
     }
 
     // ---- format ----
