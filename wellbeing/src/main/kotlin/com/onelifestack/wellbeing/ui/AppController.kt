@@ -38,7 +38,7 @@ class AppController(
      * False in a build with no accounts host (the phone-only beta APK): Sign in says so plainly instead of failing
      * with "Something went wrong".
      */
-    private val signInAvailable: Boolean = true,
+    val signInAvailable: Boolean = true,
     /** Set when this phone's history was reset (its Keystore key lost): told once, until the person dismisses it. */
     private val resetNotice: Notice? = null,
     /**

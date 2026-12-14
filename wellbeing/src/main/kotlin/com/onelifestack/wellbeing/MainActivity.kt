@@ -8,7 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -37,6 +42,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
+    /** The phone's own night mode (read only when Appearance is "Same as phone"). */
+    private fun systemDark() =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Debug builds log any disk read or write on the main thread, next to LocalDb.get's own check.
@@ -47,8 +56,8 @@ class MainActivity : ComponentActivity() {
         }
         // light unless dark was chosen; the bars follow the choice, not the phone's own night mode
         ThemeChoice.load(this)
-        applyBars(ThemeChoice.dark.value)
-        lifecycleScope.launch { ThemeChoice.dark.collect(::applyBars) }
+        applyBars(ThemeChoice.isDark(ThemeChoice.mode.value, systemDark()))
+        lifecycleScope.launch { ThemeChoice.mode.collect { applyBars(ThemeChoice.isDark(it, systemDark())) } }
         // system pages the controller asks for, only after the screen that explains them
         lifecycleScope.launch {
             model.launches.collect { l ->
@@ -72,8 +81,9 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         if (fresh) takeRedirect(intent)
         setContent {
-            MaterialTheme(Theme.colors(ThemeChoice.dark.collectAsStateWithLifecycle().value)) {
-                Scaffold { inner ->
+            val mode by ThemeChoice.mode.collectAsStateWithLifecycle()
+            MaterialTheme(Theme.colors(ThemeChoice.isDark(mode, isSystemInDarkTheme())), shapes = Theme.shapes) {
+                Scaffold(contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) { inner ->
                     val screen by model.screen.collectAsStateWithLifecycle()
                     Box(Modifier.padding(inner)) { AppScreens(model, screen) }
                 }

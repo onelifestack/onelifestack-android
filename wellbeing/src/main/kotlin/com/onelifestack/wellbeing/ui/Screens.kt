@@ -67,7 +67,7 @@ internal const val NOTICES_TAG = "notices"
  */
 @Composable
 private fun OneTimeNotice(text: String, onOk: () -> Unit) =
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = androidx.compose.foundation.shape.RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -107,8 +107,8 @@ internal fun BackButton(model: AppController) =
 
 @Composable
 internal fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
+    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
     content = content,
 )
 
@@ -119,6 +119,10 @@ internal fun Busy() = CircularProgressIndicator(Modifier.semantics { contentDesc
 @Composable internal fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
 
 @Composable internal fun Body(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
+
+/** Secondary text: body-medium in on-surface-variant (a card's supporting line). */
+@Composable internal fun Support(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 internal fun Error(text: String) = Text(
