@@ -1,3 +1,13 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#2E7D5B" android:pathData="M24,4a20,20 0,1 0,0.1 0z" />
+<!-- The OneLifeStack mark (owner, 14 Dec 2026: the platform icon is blue everywhere): three layers and a sprout in
+     white on the platform blue #0b57d0, as the web app's favicon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="32" android:viewportHeight="32">
+    <path android:fillColor="#0B57D0" android:pathData="M7,0 H25 A7,7 0 0 1 32,7 V25 A7,7 0 0 1 25,32 H7 A7,7 0 0 1 0,25 V7 A7,7 0 0 1 7,0 Z" />
+    <group android:pivotX="16" android:pivotY="16.6" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.45" android:pathData="M4.85,26 H27.15 A1.85,1.85 0 0 1 27.15,29.7 H4.85 A1.85,1.85 0 0 1 4.85,26 Z" />
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M4.85,21.4 H27.15 A1.85,1.85 0 0 1 27.15,25.1 H4.85 A1.85,1.85 0 0 1 4.85,21.4 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M4.85,16.8 H27.15 A1.85,1.85 0 0 1 27.15,20.5 H4.85 A1.85,1.85 0 0 1 4.85,16.8 Z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M16,17 V9.5" />
+        <path android:fillColor="#FFFFFF" android:pathData="M16,11.5c-4.2,0 -6.4,-2.2 -6.4,-5.6 4.2,0 6.4,2.2 6.4,5.6z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M16,9c0,-3.6 2,-5.6 5.6,-5.6 0,3.6 -2,5.6 -5.6,5.6z" />
+    </group>
 </vector>
