@@ -27,6 +27,7 @@ import com.onelifestack.wellbeing.ui.AppController
 import com.onelifestack.wellbeing.ui.AppModel
 import com.onelifestack.wellbeing.ui.AppScreens
 import com.onelifestack.wellbeing.ui.Theme
+import com.onelifestack.wellbeing.ui.Device
 import com.onelifestack.wellbeing.ui.ThemeChoice
 import com.onelifestack.wellbeing.ui.openUsageAccess
 import kotlinx.coroutines.launch
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
                 android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
             )
         }
+        Device.measure(resources.configuration.smallestScreenWidthDp)
         // light unless dark was chosen; the bars follow the choice, not the phone's own night mode
         ThemeChoice.load(this)
         applyBars(ThemeChoice.isDark(ThemeChoice.mode.value, systemDark()))

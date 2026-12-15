@@ -1,5 +1,6 @@
 package com.onelifestack.wellbeing.sync
 
+import com.onelifestack.wellbeing.ui.Device
 import com.onelifestack.core.net.ApiError
 import com.onelifestack.wellbeing.usage.LocalStore
 import kotlinx.coroutines.NonCancellable
@@ -202,12 +203,12 @@ class EverydayRunner(
     }
 
     companion object {
-        const val REMOVED = "This phone was removed from your account. Sync is off; turn it on again."
+        val REMOVED get() = "This ${Device.word} was removed from your account. Sync is off; turn it on again."
 
         /**
          * Told once after this phone was unlinked from the account on another device or browser (401
          * `device_unlinked`): its everyday data was erased here (new wording, for the owner's review).
          */
-        const val UNLINKED = "This phone was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
+        val UNLINKED get() = "This ${Device.word} was unlinked from your account on another device, so its screen time and reminders were erased here and sync is off. Sign in again to turn sync back on."
     }
 }

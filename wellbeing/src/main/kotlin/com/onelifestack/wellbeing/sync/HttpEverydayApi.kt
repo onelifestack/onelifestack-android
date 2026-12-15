@@ -1,5 +1,6 @@
 package com.onelifestack.wellbeing.sync
 
+import com.onelifestack.wellbeing.ui.Device
 import com.onelifestack.account.DeviceUnlinked
 import com.onelifestack.core.contract.Change
 import com.onelifestack.core.contract.Json
@@ -41,7 +42,7 @@ class HttpEverydayApi(private val http: Http, private val token: suspend () -> S
             http.send(method, path, body, bearer = t)
         } catch (e: DeviceUnlinked) {
             // the refresh (here or in the main app) said this device was unlinked elsewhere: as if the API had said it
-            throw ApiError(401, ApiError.DEVICE_UNLINKED, "This phone was unlinked from your account.").about(sent)
+            throw ApiError(401, ApiError.DEVICE_UNLINKED, "This ${Device.word} was unlinked from your account.").about(sent)
         }
     }
 

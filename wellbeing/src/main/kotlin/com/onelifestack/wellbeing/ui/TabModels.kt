@@ -82,10 +82,10 @@ data class HomeSummary(
 
 object HomeModel {
     /** Home's "Screen time today" with nothing counted and Usage Access off. */
-    const val NO_USAGE_ACCESS_OFF = "No screen time yet. Time on this phone is counted once Usage Access is on."
+    val NO_USAGE_ACCESS_OFF get() = "No screen time yet. Time on this ${Device.word} is counted once Usage Access is on."
 
     /** The same with Usage Access on (a new day, or after Delete everything): nothing counted yet, nothing to fix. */
-    const val NO_USAGE_YET = "Nothing counted today yet. Time on this phone shows here as you use it."
+    val NO_USAGE_YET get() = "Nothing counted today yet. Time on this ${Device.word} shows here as you use it."
 
     /** What Home says for an empty day: Usage Access is named only when it is off. */
     fun noUsageText(usageOff: Boolean): String = if (usageOff) NO_USAGE_ACCESS_OFF else NO_USAGE_YET
@@ -103,7 +103,7 @@ object HomeModel {
     }
 
     /** Home's name for this phone before it has a `device_meta` of its own. */
-    const val THIS_PHONE = "This phone"
+    val THIS_PHONE get() = "This ${Device.word}"
 
     private val WEEKDAY = DateTimeFormatter.ofPattern("EEEE", Locale.UK)
 

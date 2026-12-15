@@ -142,7 +142,7 @@ object Everyday {
 
     /** Signed out with sync chosen (new wording, for the owner's review). */
     /** Signed out with the main app holding the phone's sign-in: sign in there. */
-    const val SIGN_IN_IN_MAIN_APP = "Sign in to OneLifeStack on this phone, then come back here to turn sync on."
+    val SIGN_IN_IN_MAIN_APP get() = "Sign in to OneLifeStack on this ${Device.word}, then come back here to turn sync on."
 
     const val SIGNED_OUT = "You're signed out, so nothing is sent to our server. Sign in again to keep syncing."
 
@@ -154,29 +154,29 @@ object Everyday {
      * data whenever signed in, sync on or off. New wording below, for the owner's review.
      */
     const val DELETE = "Delete everything"
-    const val DELETE_ASK = "Delete all your screen time and reminders? This deletes the data of every device on your account, not only this phone's. They are deleted from our server and from this phone, and your other devices delete them when they next sync. This can't be undone."
+    val DELETE_ASK get() = "Delete all your screen time and reminders? This deletes the data of every device on your account, not only this ${Device.word}'s. They are deleted from our server and from this ${Device.word}, and your other devices delete them when they next sync. This can't be undone."
     const val DELETE_CONFIRM = "Delete it all"
     const val DELETE_KEEP = "Keep it"
-    const val DELETED = "Deleted. Your screen time and reminders are gone from our server and from this phone."
+    val DELETED get() = "Deleted. Your screen time and reminders are gone from our server and from this ${Device.word}."
     /** No answer, or a refusal: the server may not have deleted, and this phone kept everything. */
-    const val DELETE_FAILED = "Your screen time and reminders couldn't be deleted, so they're still on this phone. Check your connection and try again."
+    val DELETE_FAILED get() = "Your screen time and reminders couldn't be deleted, so they're still on this ${Device.word}. Check your connection and try again."
     const val DELETE_SIGNED_OUT = "You're signed out, so nothing was deleted. Sign in again, then delete."
 
     /**
      * A delete answered "unlinked from the account" when this phone had nothing to erase (it never synced): nothing
      * was deleted anywhere, and the sign-in is gone (new wording, for the owner's review).
      */
-    const val DELETE_UNLINKED = "This phone is no longer linked to your account, so nothing was deleted from our server. Your screen time and reminders are still on this phone: delete them here below, or sign in again to delete them from our server too."
+    val DELETE_UNLINKED get() = "This ${Device.word} is no longer linked to your account, so nothing was deleted from our server. Your screen time and reminders are still on this ${Device.word}: delete them here below, or sign in again to delete them from our server too."
 
     /**
      * Signed out, the delete still offered (PR #31 review 4): this phone's copy only, and it says so (new wording, for
      * the owner's review).
      */
-    const val DELETE_LOCAL = "Delete all screen-time data on this phone"
-    const val DELETE_LOCAL_ASK = "Delete the screen time, reminders and reminder settings (quiet hours, time zone) kept on this phone? Only this phone's copy is deleted: nothing is deleted from our server. To delete it there too, sign in and use Delete everything. This can't be undone."
-    const val DELETED_LOCAL = "Deleted from this phone. Nothing was deleted from our server."
+    val DELETE_LOCAL get() = "Delete all screen-time data on this ${Device.word}"
+    val DELETE_LOCAL_ASK get() = "Delete the screen time, reminders and reminder settings (quiet hours, time zone) kept on this ${Device.word}? Only this ${Device.word}'s copy is deleted: nothing is deleted from our server. To delete it there too, sign in and use Delete everything. This can't be undone."
+    val DELETED_LOCAL get() = "Deleted from this ${Device.word}. Nothing was deleted from our server."
     /** The on-phone delete makes no call: only this phone's database can have failed. */
-    const val DELETE_LOCAL_FAILED = "Your screen time and reminders couldn't be deleted from this phone, so they're still here. Try again."
+    val DELETE_LOCAL_FAILED get() = "Your screen time and reminders couldn't be deleted from this ${Device.word}, so they're still here. Try again."
 }
 
 /**

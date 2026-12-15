@@ -11,9 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +32,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Home
@@ -53,6 +57,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -61,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +99,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -370,45 +378,48 @@ internal fun TimeScreen(model: AppController, s: Screen.Time) = Page {
             s.devices.filter { it.kind != "web" }.forEach { d -> Choice(d.name, s.device == d.id) { tabs.goTime(s.date, s.week, d.id) } }
         }
     }
-    Panel(Tone.LOW) {
-        val perDay = v.perDay
-        Text(if (perDay != null) "Daily average" else "Total", style = MaterialTheme.typography.titleSmall)
-        Text(Insights.fmtMinutes(perDay ?: v.total), style = MaterialTheme.typography.displaySmall)
-        v.perDayVsLastWeek?.let { d ->
-            val r = Math.round(d)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (r != 0L) Icon(if (r < 0) OlsIcons.TrendDown else OlsIcons.TrendUp, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    if (r == 0L) "About the same as last week" else "${Insights.fmtShort(Math.abs(r).toDouble())} ${if (r < 0) "less" else "more"} than last week",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+    TwoPane({
+        Panel(Tone.LOW) {
+            val perDay = v.perDay
+            Text(if (perDay != null) "Daily average" else "Total", style = MaterialTheme.typography.titleSmall)
+            Text(Insights.fmtMinutes(perDay ?: v.total), style = MaterialTheme.typography.displaySmall)
+            v.perDayVsLastWeek?.let { d ->
+                val r = Math.round(d)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (r != 0L) Icon(if (r < 0) OlsIcons.TrendDown else OlsIcons.TrendUp, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        if (r == 0L) "About the same as last week" else "${Insights.fmtShort(Math.abs(r).toDouble())} ${if (r < 0) "less" else "more"} than last week",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Box(Modifier.padding(top = 8.dp)) { BarChart(v.bars, order) }
+            Legend(v.devices.map { it.id to it.name }, order, v.anyMissing)
+            val facts = listOfNotNull(
+                if (perDay != null) "${Insights.fmtMinutes(v.total)} in all" else null,
+                v.pickups?.let { TimeText.pickups(it) },
+                if (v.longest >= 1) "longest stretch ${Insights.fmtMinutes(v.longest)}" else null,
+            )
+            if (facts.isNotEmpty()) Small(facts.joinToString(" · "))
+        }
+        v.peak?.let { p ->
+            Panel(Tone.LOW, padding = 8.dp) {
+                ListRow(
+                    "Busiest 90 minutes",
+                    support = (if (s.week) "Most days, " else "") + "${p.from} to ${p.to}",
+                    lead = { IconTile(OlsIcons.Bolt, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) },
                 )
             }
         }
-        Box(Modifier.padding(top = 8.dp)) { BarChart(v.bars, order) }
-        Legend(v.devices.map { it.id to it.name }, order, v.anyMissing)
-        val facts = listOfNotNull(
-            if (perDay != null) "${Insights.fmtMinutes(v.total)} in all" else null,
-            v.pickups?.let { TimeText.pickups(it) },
-            if (v.longest >= 1) "longest stretch ${Insights.fmtMinutes(v.longest)}" else null,
-        )
-        if (facts.isNotEmpty()) Small(facts.joinToString(" · "))
-    }
-    v.peak?.let { p ->
-        Panel(Tone.LOW, padding = 8.dp) {
-            ListRow(
-                "Busiest 90 minutes",
-                support = (if (s.week) "Most days, " else "") + "${p.from} to ${p.to}",
-                lead = { IconTile(OlsIcons.Bolt, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) },
-            )
+        s.devices.filter { it.status == DeviceState.MISSING || it.status == DeviceState.PAUSED }.forEach { d ->
+            Note("${d.name} is ${if (d.status == DeviceState.PAUSED) "paused" else "missing"}: its time isn't here, so it's shown hatched rather than as none.")
         }
-    }
-    s.devices.filter { it.status == DeviceState.MISSING || it.status == DeviceState.PAUSED }.forEach { d ->
-        Note("${d.name} is ${if (d.status == DeviceState.PAUSED) "paused" else "missing"}: its time isn't here, so it's shown hatched rather than as none.")
-    }
-    Panel(Tone.LOW) {
-        Text(if (s.week) "Apps this week" else "Apps", style = MaterialTheme.typography.titleSmall)
-        if (v.apps.isEmpty()) Body("No app time here.") else AppRows(v.apps) { tabs.openApp(it, s) }
-    }
+    }, {
+        Panel(Tone.LOW) {
+            Text(if (s.week) "Apps this week" else "Apps", style = MaterialTheme.typography.titleSmall)
+            if (v.apps.isEmpty()) Body("No app time here.") else AppRows(v.apps) { tabs.openApp(it, s) }
+        }
+    })
 }
 
 @Composable
@@ -429,26 +440,29 @@ internal fun AppDetailScreen(model: AppController, s: Screen.AppDetail) = Page {
                 Small("this week")
             }
         }
-        Panel(Tone.LOW) {
-            Text("Through the week", style = MaterialTheme.typography.titleSmall)
-            BarChart(w.bars, w.bars.flatMap { b -> b.segments.map { it.deviceId } + b.missing.map { it.deviceId } }.distinct())
-        }
-        Panel(Tone.LOW, padding = 8.dp) {
-            ListRow(
-                "This week", support = "${Insights.fmtDelta(w.vsLastWeek)} on last week",
-                lead = { Icon(Icons.Rounded.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            )
-            ListRow(
-                "A day", support = "about ${Insights.fmtMinutes(w.perDay)} a day",
-                lead = { Icon(OlsIcons.TrendUp, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            )
-            w.peak?.let {
-                ListRow(
-                    "Busiest 90 minutes", support = "${it.from} to ${it.to}",
-                    lead = { Icon(OlsIcons.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                )
+        TwoPane({
+            Panel(Tone.LOW) {
+                Text("Through the week", style = MaterialTheme.typography.titleSmall)
+                BarChart(w.bars, w.bars.flatMap { b -> b.segments.map { it.deviceId } + b.missing.map { it.deviceId } }.distinct())
             }
-        }
+        }, {
+            Panel(Tone.LOW, padding = 8.dp) {
+                ListRow(
+                    "This week", support = "${Insights.fmtDelta(w.vsLastWeek)} on last week",
+                    lead = { Icon(Icons.Rounded.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
+                ListRow(
+                    "A day", support = "about ${Insights.fmtMinutes(w.perDay)} a day",
+                    lead = { Icon(OlsIcons.TrendUp, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
+                w.peak?.let {
+                    ListRow(
+                        "Busiest 90 minutes", support = "${it.from} to ${it.to}",
+                        lead = { Icon(OlsIcons.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    )
+                }
+            }
+        })
     }
 }
 
@@ -478,50 +492,53 @@ internal fun RemindersScreen(model: AppController, s: Screen.Reminders) {
                     }
                 }
             }
-            if (rows.isEmpty()) Body("No reminders yet. Add one, or start with one of the reminders below.")
-            else Panel(Tone.LOW, padding = 8.dp) {
-                rows.forEach { r ->
-                    androidx.compose.runtime.key(r.reminder.id) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { tabs.edit(r.reminder) }.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Tile(if (r.reminder.on) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest) {
-                                Text(r.reminder.icon, style = MaterialTheme.typography.titleMedium)
+            TwoPane({
+                if (rows.isEmpty()) Body("No reminders yet. Add one, or start with one of the reminders below.")
+                else Panel(Tone.LOW, padding = 8.dp) {
+                    rows.forEach { r ->
+                        androidx.compose.runtime.key(r.reminder.id) {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { tabs.edit(r.reminder) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Tile(if (r.reminder.on) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest) {
+                                    Text(r.reminder.icon, style = MaterialTheme.typography.titleMedium)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(r.reminder.title, style = MaterialTheme.typography.bodyLarge)
+                                    Small(r.trigger)
+                                    // "Done 3 times today" is the badge's; otherwise "Next at 15:00" / "Off"
+                                    if (r.done == 0) Small(r.today)
+                                }
+                                if (r.done > 0) Badge("Done ${r.done}")
+                                Switch(
+                                    checked = r.reminder.on,
+                                    onCheckedChange = { tabs.setOn(r.reminder, it) },
+                                    modifier = Modifier.semantics { contentDescription = "${r.reminder.title} on" },
+                                )
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text(r.reminder.title, style = MaterialTheme.typography.bodyLarge)
-                                Small(r.trigger)
-                                // "Done 3 times today" is the badge's; otherwise "Next at 15:00" / "Off"
-                                if (r.done == 0) Small(r.today)
-                            }
-                            if (r.done > 0) Badge("Done ${r.done}")
-                            Switch(
-                                checked = r.reminder.on,
-                                onCheckedChange = { tabs.setOn(r.reminder, it) },
-                                modifier = Modifier.semantics { contentDescription = "${r.reminder.title} on" },
+                        }
+                    }
+                }
+            }, {
+                if (s.addable.isNotEmpty()) {
+                    SubHead("Start with one of these")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        s.addable.forEach { r ->
+                            androidx.compose.material3.AssistChip(
+                                onClick = { tabs.edit(r, new = true) },
+                                label = { Text("${r.icon} ${r.title}") },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.heightIn(min = 48.dp),
                             )
                         }
                     }
                 }
-            }
-            if (s.addable.isNotEmpty()) {
-                SubHead("Start with one of these")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    s.addable.forEach { r ->
-                        androidx.compose.material3.AssistChip(
-                            onClick = { tabs.edit(r, new = true) },
-                            label = { Text("${r.icon} ${r.title}") },
-                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                }
-            }
-            Small("Clock reminders show on this phone; screen-use reminders show while you're using it.")
-            // the zone the times above and the alarms are in
-            s.timezone?.let { Small(zoneLine(it, s.timezoneSet)) }
+                Small("Clock reminders show on this ${Device.word}; screen-use reminders show while you're using it.")
+                // the zone the times above and the alarms are in
+                s.timezone?.let { Small(zoneLine(it, s.timezoneSet)) }
+            })
             // room for the button over the last line (FAB 56 + 16 + 16)
             Box(Modifier.height(88.dp))
         }
@@ -589,7 +606,7 @@ internal fun EditReminderScreen(model: AppController, s: Screen.EditReminder) = 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ReminderForm.withCurrent(ReminderForm.PAUSE, f.pause).forEach { n -> Choice("$n min", f.pause == n) { f = f.copy(pause = n) } }
         }
-        Small("Sync is off, so it counts this phone's time only.")
+        Small("Sync is off, so it counts this ${Device.word}'s time only.")
     } else if (f.every != null) {
         Small("Every")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -694,103 +711,106 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         if (s.error == null) Busy()
         return@Page
     }
-    SubHead("Appearance")
-    val mode by ThemeChoice.mode.collectAsStateWithLifecycle()
-    Segmented(ThemeMode.entries.map { it to it.label }, mode) { ThemeChoice.setMode(context, it) }
-    Support("Light unless you choose dark. \"Same as phone\" follows the phone's own dark setting.")
+    TwoPane({
+        SubHead("Appearance")
+        val mode by ThemeChoice.mode.collectAsStateWithLifecycle()
+        Segmented(ThemeMode.entries.map { it to it.label }, mode) { ThemeChoice.setMode(context, it) }
+        Support("Light unless you choose dark. \"Same as ${Device.word}\" follows the ${Device.word}'s own dark setting.")
 
-    SubHead("Notifications")
-    Panel(Tone.LOW, padding = 8.dp) {
-        val allowed = ReminderNotifier.canShow(context)
-        ListRow(
-            if (allowed) "Notification settings" else "Turn on notifications",
-            support = if (allowed) "Reminders can show on this phone." else "Notifications are off for My Digital Well Being, so reminders can't show on this phone.",
-            onClick = { openNotificationSettings(context) },
-            lead = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-        )
-        val quietOn = v.quiet.from != null && v.quiet.to != null
-        SwitchRow(
-            "Quiet hours", quietOn,
-            support = if (quietOn) "${v.quiet.from} to ${v.quiet.to}: no reminders between these times." else "Off",
-            lead = { Icon(OlsIcons.Moon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        ) { on -> if (!s.busy) { if (on) tabs.saveQuietHours("22:00", "07:00") else tabs.saveQuietHours("", "") } }
-        if (quietOn) {
-            var from by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.from ?: "") }
-            var to by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.to ?: "") }
-            Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(from, { from = it.take(5) }, Modifier.weight(1f), label = { Text("From") }, placeholder = { Text("22:00") }, singleLine = true)
-                OutlinedTextField(to, { to = it.take(5) }, Modifier.weight(1f), label = { Text("To") }, placeholder = { Text("07:00") }, singleLine = true)
+        SubHead("Notifications")
+        Panel(Tone.LOW, padding = 8.dp) {
+            val allowed = ReminderNotifier.canShow(context)
+            ListRow(
+                if (allowed) "Notification settings" else "Turn on notifications",
+                support = if (allowed) "Reminders can show on this ${Device.word}." else "Notifications are off for My Digital Well Being, so reminders can't show on this ${Device.word}.",
+                onClick = { openNotificationSettings(context) },
+                lead = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+            )
+            val quietOn = v.quiet.from != null && v.quiet.to != null
+            SwitchRow(
+                "Quiet hours", quietOn,
+                support = if (quietOn) "${v.quiet.from} to ${v.quiet.to}: no reminders between these times." else "Off",
+                lead = { Icon(OlsIcons.Moon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            ) { on -> if (!s.busy) { if (on) tabs.saveQuietHours("22:00", "07:00") else tabs.saveQuietHours("", "") } }
+            if (quietOn) {
+                var from by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.from ?: "") }
+                var to by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.to ?: "") }
+                Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(from, { from = it.take(5) }, Modifier.weight(1f), label = { Text("From") }, placeholder = { Text("22:00") }, singleLine = true)
+                    OutlinedTextField(to, { to = it.take(5) }, Modifier.weight(1f), label = { Text("To") }, placeholder = { Text("07:00") }, singleLine = true)
+                }
+                if (!s.busy) Secondary("Save quiet hours") { tabs.saveQuietHours(from, to) }
             }
-            if (!s.busy) Secondary("Save quiet hours") { tabs.saveQuietHours(from, to) }
-        }
-        ListRow(
-            "Time zone", support = zoneLine(v.timezone, v.timezoneSet),
-            lead = { Icon(OlsIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        )
-        if (v.timezone != v.phoneZone && !s.busy) {
-            FilledTonalButton(onClick = tabs::useThisZone, modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
-                Text("Use this phone's time zone (${v.phoneZone})")
+            ListRow(
+                "Time zone", support = zoneLine(v.timezone, v.timezoneSet),
+                lead = { Icon(OlsIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            )
+            if (v.timezone != v.phoneZone && !s.busy) {
+                FilledTonalButton(onClick = tabs::useThisZone, modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
+                    Text("Use this ${Device.word}'s time zone (${v.phoneZone})")
+                }
             }
         }
-    }
 
-    SubHead("Account & sync")
-    Panel(Tone.LOW) {
-        v.syncNote?.let { Error(it) }
-        if (v.signedIn == null) {
-            // the main app holds the sign-in but didn't answer: neither signed out (no Sign in) nor the switch; read
-            // again when the app comes to the front. Opening the main app starts it (and lifts an auto-start block)
-            Body(Everyday.ACCOUNT_UNKNOWN)
-            if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)
-        } else if (!v.signedIn) {
-            // sync needs the account: the main app's sign-in when it is installed, else this app's own
-            Body(s.syncText)
-            if (v.holder) {
-                Body(Everyday.SIGN_IN_IN_MAIN_APP)
+    }, {
+        SubHead("Account & sync")
+        Panel(Tone.LOW) {
+            v.syncNote?.let { Error(it) }
+            if (v.signedIn == null) {
+                // the main app holds the sign-in but didn't answer: neither signed out (no Sign in) nor the switch; read
+                // again when the app comes to the front. Opening the main app starts it (and lifts an auto-start block)
+                Body(Everyday.ACCOUNT_UNKNOWN)
                 if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)
-            } else if (!model.signInAvailable) {
-                // a beta with no accounts host: the design's disabled switch, saying so
-                ListRow(
-                    "Sync with your account", support = AppController.SIGN_IN_NOT_IN_BUILD,
-                    lead = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    trailing = { Switch(checked = false, onCheckedChange = null, enabled = false) },
-                )
+            } else if (!v.signedIn) {
+                // sync needs the account: the main app's sign-in when it is installed, else this app's own
+                Body(s.syncText)
+                if (v.holder) {
+                    Body(Everyday.SIGN_IN_IN_MAIN_APP)
+                    if (!s.busy) Primary("Open OneLifeStack", onClick = model::signIn)
+                } else if (!model.signInAvailable) {
+                    // a beta with no accounts host: the design's disabled switch, saying so
+                    ListRow(
+                        "Sync with your account", support = AppController.SIGN_IN_NOT_IN_BUILD,
+                        lead = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        trailing = { Switch(checked = false, onCheckedChange = null, enabled = false) },
+                    )
+                } else {
+                    Body("Sign in with your OneLifeStack account to turn sync on.")
+                    if (!s.busy) Primary("Sign in", onClick = model::signIn)
+                }
             } else {
-                Body("Sign in with your OneLifeStack account to turn sync on.")
-                if (!s.busy) Primary("Sign in", onClick = model::signIn)
-            }
-        } else {
-            // the switch never turns sync on by itself: it first shows what sync keeps on the server
-            SwitchRow("Sync", v.syncOn || s.syncAsk) { on -> if (!s.busy) model.syncSwitch(on) }
-            Body(s.syncText)
-            if (s.syncAsk && !s.busy) {
-                Primary("Turn sync on", onClick = model::syncConfirm)
-                TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                // the switch never turns sync on by itself: it first shows what sync keeps on the server
+                SwitchRow("Sync", v.syncOn || s.syncAsk) { on -> if (!s.busy) model.syncSwitch(on) }
+                Body(s.syncText)
+                if (s.syncAsk && !s.busy) {
+                    Primary("Turn sync on", onClick = model::syncConfirm)
+                    TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                }
             }
         }
-    }
 
-    SubHead("Data")
-    Panel(Tone.LOW, padding = 8.dp) {
-        var usageOn by remember { mutableStateOf(usageAccessOn(context)) }
-        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { usageOn = usageAccessOn(context) }
-        ListRow(
-            "Usage Access", support = if (usageOn) "On" else "Off: time on this phone isn't being counted",
-            onClick = { openUsageAccess(context) },
-            lead = { Icon(OlsIcons.Hourglass, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-        )
-        // what the privacy copy promises: delete all of it at any time, here, sync on or off. Signed out, unknown, or
-        // refused as unlinked with nothing erased: this phone's copy only, and it says so
-        if (!s.busy && !s.syncAsk) {
-            if (v.signedIn != true || s.localDelete) DeleteRow(model, s, Everyday.DELETE_LOCAL, Everyday.DELETE_LOCAL_ASK)
-            else DeleteRow(model, s, Everyday.DELETE, Everyday.DELETE_ASK)
+        SubHead("Data")
+        Panel(Tone.LOW, padding = 8.dp) {
+            var usageOn by remember { mutableStateOf(usageAccessOn(context)) }
+            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { usageOn = usageAccessOn(context) }
+            ListRow(
+                "Usage Access", support = if (usageOn) "On" else "Off: time on this ${Device.word} isn't being counted",
+                onClick = { openUsageAccess(context) },
+                lead = { Icon(OlsIcons.Hourglass, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+            )
+            // what the privacy copy promises: delete all of it at any time, here, sync on or off. Signed out, unknown, or
+            // refused as unlinked with nothing erased: this phone's copy only, and it says so
+            if (!s.busy && !s.syncAsk) {
+                if (v.signedIn != true || s.localDelete) DeleteRow(model, s, Everyday.DELETE_LOCAL, Everyday.DELETE_LOCAL_ASK)
+                else DeleteRow(model, s, Everyday.DELETE, Everyday.DELETE_ASK)
+            }
         }
-    }
 
-    SubHead("About")
-    Panel(Tone.LOW, padding = 8.dp) { ListRow("My Digital Well Being", support = "Version ${v.version}") }
+        SubHead("About")
+        Panel(Tone.LOW, padding = 8.dp) { ListRow("My Digital Well Being", support = "Version ${v.version}") }
+    })
     if (s.busy) Busy()
 }
 
@@ -822,18 +842,51 @@ internal fun DeleteAsk(ask: String, onConfirm: () -> Unit, onKeep: () -> Unit) =
     }
 }
 
-/** Centred column helper for the bar + page layout. */
+/** The side bar of a wide window: the same four tabs, the same icons. */
 @Composable
-internal fun WithTabBar(screen: Screen, model: AppController, content: @Composable () -> Unit) {
-    val tab = screen.tab?.takeIf { screen !is Screen.EditReminder && screen !is Screen.AppDetail }
-    // the tab bar draws under the gesture bar itself (its own insets); a screen without one keeps clear of it
-    Column {
-        Box(
-            Modifier.weight(1f).fillMaxWidth().let { if (tab == null) it.navigationBarsPadding() else it },
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(Modifier.widthIn(max = 640.dp)) { content() }
+internal fun TabRail(current: Tab, onPick: (Tab) -> Unit) = NavigationRail(Modifier.testTag(TAB_RAIL_TAG)) {
+    Column(
+        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        for (t in Tab.entries) {
+            NavigationRailItem(
+                selected = t == current,
+                onClick = { onPick(t) },
+                icon = { Icon(tabIcon(t, t == current), contentDescription = null) },
+                label = { TabLabel(t.label) },
+            )
         }
-        if (tab != null) TabBar(tab, model::goTab)
+    }
+}
+
+internal const val TAB_RAIL_TAG = "tab-rail"
+
+/** The tabs (a bar below, or a rail at the side where [Frame] has one) around a centred page. */
+@Composable
+internal fun WithTabBar(screen: Screen, model: AppController, content: @Composable () -> Unit) = BoxWithConstraints {
+    val frame = Frame.of(maxWidth.value, maxHeight.value)
+    // an app's own page hides the bar on a phone; the rail stays beside it, so the page doesn't jump sideways
+    val tab = screen.tab?.takeIf { screen !is Screen.EditReminder && (frame.rail || screen !is Screen.AppDetail) }
+    // a form and the first steps stay one column: their lines would only get too long to read
+    val twoPane = frame.twoPane && screen.tab != null && screen !is Screen.EditReminder
+    val bar = tab != null && !frame.rail
+    // the first steps keep their button near what it answers, not at the foot of a tall tablet
+    val steps = frame.rail && screen is Screen.Onboard
+    Row {
+        if (tab != null && frame.rail) TabRail(tab, model::goTab)
+        // the tab bar draws under the gesture bar itself (its own insets); a screen without one keeps clear of it
+        Column(Modifier.weight(1f)) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().let { if (!bar) it.navigationBarsPadding() else it },
+                contentAlignment = if (steps) Alignment.Center else Alignment.TopCenter,
+            ) {
+                CompositionLocalProvider(LocalTwoPane provides twoPane) {
+                    Box(Modifier.widthIn(max = if (twoPane) 1200.dp else 640.dp).heightIn(max = if (steps) 720.dp else Dp.Unspecified)) { content() }
+                }
+            }
+            if (bar) TabBar(tab!!, model::goTab)
+        }
     }
 }

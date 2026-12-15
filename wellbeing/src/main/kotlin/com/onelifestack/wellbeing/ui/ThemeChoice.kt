@@ -6,10 +6,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Settings' Appearance: Light, Dark, or Same as phone (the phone's own night mode decides). */
-enum class ThemeMode(val label: String, val key: String) {
+enum class ThemeMode(private val fixed: String?, val key: String) {
     LIGHT("Light", "light"),
     DARK("Dark", "dark"),
-    SYSTEM("Same as phone", "system");
+    SYSTEM(null, "system");
+
+    val label: String get() = fixed ?: "Same as ${Device.word}"
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key }
