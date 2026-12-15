@@ -51,6 +51,9 @@ data class TrackerState(
 object Sessionizer {
     const val MERGE_MS = 5_000L
 
+    /** The screensaver comes to the front as an app's activity (a TV left alone, a phone charging): nobody is using it. */
+    const val SCREENSAVER = "android.service.dreams.DreamActivity"
+
     class Out(val closed: List<Span>, val screenOns: List<Long>, val state: TrackerState)
 
     fun run(st: TrackerState, events: List<UsageEvent>, now: Long, bootAt: Long, ignored: Set<String> = emptySet()): Out {
@@ -100,7 +103,7 @@ object Sessionizer {
             val t = e.time
             when (e.type) {
                 UsageEvent.Type.RESUMED -> when {
-                    e.pkg in ignored -> clear(t)
+                    e.pkg in ignored || e.cls == SCREENSAVER -> clear(t)
                     e.pkg == front -> {
                         paused = null // back within the merge window: one session
                         frontClass = e.cls
@@ -133,6 +136,12 @@ object Sessionizer {
                 UsageEvent.Type.SHUTDOWN -> {
                     clear(t)
                     screenOn = false
+                }
+                // a start can come after "screen on" and the last run's shutdown, all at once: from here an app in
+                // front is in use, as after any restart ([rebooted])
+                UsageEvent.Type.STARTUP -> {
+                    clear(t)
+                    screenOn = true
                 }
             }
             alive = maxOf(alive, t)
