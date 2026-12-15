@@ -77,6 +77,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -122,7 +124,7 @@ private fun tabIcon(t: Tab, selected: Boolean): ImageVector = when (t) {
 /** The bottom bar (M3 navigation bar, pill indicator): filled icon when selected, outlined when not. */
 @Composable
 internal fun TabBar(current: Tab, onPick: (Tab) -> Unit) = NavigationBar(Modifier.testTag(TAB_BAR_TAG)) {
-    for (t in Tab.entries) {
+    for (t in Tab.shown) {
         NavigationBarItem(
             selected = t == current,
             onClick = { onPick(t) },
@@ -717,42 +719,43 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         Segmented(ThemeMode.entries.map { it to it.label }, mode) { ThemeChoice.setMode(context, it) }
         Support("Light unless you choose dark. \"Same as ${Device.word}\" follows the ${Device.word}'s own dark setting.")
 
-        SubHead("Notifications")
-        Panel(Tone.LOW, padding = 8.dp) {
-            val allowed = ReminderNotifier.canShow(context)
-            ListRow(
-                if (allowed) "Notification settings" else "Turn on notifications",
-                support = if (allowed) "Reminders can show on this ${Device.word}." else "Notifications are off for My Digital Well Being, so reminders can't show on this ${Device.word}.",
-                onClick = { openNotificationSettings(context) },
-                lead = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-            )
-            val quietOn = v.quiet.from != null && v.quiet.to != null
-            SwitchRow(
-                "Quiet hours", quietOn,
-                support = if (quietOn) "${v.quiet.from} to ${v.quiet.to}: no reminders between these times." else "Off",
-                lead = { Icon(OlsIcons.Moon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            ) { on -> if (!s.busy) { if (on) tabs.saveQuietHours("22:00", "07:00") else tabs.saveQuietHours("", "") } }
-            if (quietOn) {
-                var from by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.from ?: "") }
-                var to by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.to ?: "") }
-                Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(from, { from = it.take(5) }, Modifier.weight(1f), label = { Text("From") }, placeholder = { Text("22:00") }, singleLine = true)
-                    OutlinedTextField(to, { to = it.take(5) }, Modifier.weight(1f), label = { Text("To") }, placeholder = { Text("07:00") }, singleLine = true)
+        if (!Device.tv) {
+            SubHead("Notifications")
+            Panel(Tone.LOW, padding = 8.dp) {
+                val allowed = ReminderNotifier.canShow(context)
+                ListRow(
+                    if (allowed) "Notification settings" else "Turn on notifications",
+                    support = if (allowed) "Reminders can show on this ${Device.word}." else "Notifications are off for My Digital Well Being, so reminders can't show on this ${Device.word}.",
+                    onClick = { openNotificationSettings(context) },
+                    lead = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+                )
+                val quietOn = v.quiet.from != null && v.quiet.to != null
+                SwitchRow(
+                    "Quiet hours", quietOn,
+                    support = if (quietOn) "${v.quiet.from} to ${v.quiet.to}: no reminders between these times." else "Off",
+                    lead = { Icon(OlsIcons.Moon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                ) { on -> if (!s.busy) { if (on) tabs.saveQuietHours("22:00", "07:00") else tabs.saveQuietHours("", "") } }
+                if (quietOn) {
+                    var from by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.from ?: "") }
+                    var to by rememberSaveable(v.quiet) { mutableStateOf(v.quiet.to ?: "") }
+                    Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(from, { from = it.take(5) }, Modifier.weight(1f), label = { Text("From") }, placeholder = { Text("22:00") }, singleLine = true)
+                        OutlinedTextField(to, { to = it.take(5) }, Modifier.weight(1f), label = { Text("To") }, placeholder = { Text("07:00") }, singleLine = true)
+                    }
+                    if (!s.busy) Secondary("Save quiet hours") { tabs.saveQuietHours(from, to) }
                 }
-                if (!s.busy) Secondary("Save quiet hours") { tabs.saveQuietHours(from, to) }
-            }
-            ListRow(
-                "Time zone", support = zoneLine(v.timezone, v.timezoneSet),
-                lead = { Icon(OlsIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            )
-            if (v.timezone != v.phoneZone && !s.busy) {
-                FilledTonalButton(onClick = tabs::useThisZone, modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
-                    Text("Use this ${Device.word}'s time zone (${v.phoneZone})")
+                ListRow(
+                    "Time zone", support = zoneLine(v.timezone, v.timezoneSet),
+                    lead = { Icon(OlsIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
+                if (v.timezone != v.phoneZone && !s.busy) {
+                    FilledTonalButton(onClick = tabs::useThisZone, modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
+                        Text("Use this ${Device.word}'s time zone (${v.phoneZone})")
+                    }
                 }
             }
         }
-
     }, {
         SubHead("Account & sync")
         Panel(Tone.LOW) {
@@ -834,8 +837,10 @@ private fun DeleteRow(model: AppController, s: Screen.Settings, label: String, a
 @Composable
 internal fun DeleteAsk(ask: String, onConfirm: () -> Unit, onKeep: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
     Error(ask)
+    val keep = remember { FocusRequester() }
+    RemoteStartsAt(keep)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onKeep, modifier = Modifier.heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
+        OutlinedButton(onClick = onKeep, modifier = Modifier.focusRequester(keep).heightIn(min = 48.dp)) { Text(Everyday.DELETE_KEEP) }
         OutlinedButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(Everyday.DELETE_CONFIRM, color = MaterialTheme.colorScheme.error)
         }
@@ -845,15 +850,17 @@ internal fun DeleteAsk(ask: String, onConfirm: () -> Unit, onKeep: () -> Unit) =
 /** The side bar of a wide window: the same four tabs, the same icons. */
 @Composable
 internal fun TabRail(current: Tab, onPick: (Tab) -> Unit) = NavigationRail(Modifier.testTag(TAB_RAIL_TAG)) {
+    val here = remember { FocusRequester() }
     Column(
-        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+        Modifier.remoteEnters(here).fillMaxHeight().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        for (t in Tab.entries) {
+        for (t in Tab.shown) {
             NavigationRailItem(
                 selected = t == current,
                 onClick = { onPick(t) },
+                modifier = if (t == current) Modifier.focusRequester(here) else Modifier,
                 icon = { Icon(tabIcon(t, t == current), contentDescription = null) },
                 label = { TabLabel(t.label) },
             )

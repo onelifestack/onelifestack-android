@@ -106,11 +106,11 @@ internal fun BackButton(model: AppController) =
 // ---- pieces ----
 
 @Composable
-internal fun Page(content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+internal fun Page(content: @Composable ColumnScope.() -> Unit) = rememberScrollState().let { scroll -> Column(
+    Modifier.fillMaxSize().imePadding().remoteScroll(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
     content = content,
-)
+) }
 
 /** The progress indicator, named for TalkBack. */
 @Composable
@@ -134,7 +134,7 @@ internal fun Error(text: String) = Text(
 
 @Composable
 internal fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) { Text(text) }
+    Button(onClick, Modifier.fillMaxWidth().remoteRing().heightIn(min = 48.dp), enabled = enabled) { Text(text) }
 
 @Composable
 internal fun Secondary(text: String, onClick: () -> Unit) =

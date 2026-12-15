@@ -116,4 +116,11 @@ class OnboardingStepsTest {
         assertTrue(ReminderJson.write(Starters.ALL[0]).startsWith("{\"id\":\"starter-water\",\"title\":\"Drink water\""))
         assertTrue(ReminderJson.write(Starters.ALL[0]).contains("\"trigger\":{\"kind\":\"clock\",\"every\":60,\"at\":[]}"))
     }
+
+    /** A TV can't show a reminder: Usage Access, then Home. */
+    @Test fun withoutRemindersUsageAccessIsTheOnlyStep() {
+        val o = Onboarding(MemorySecrets(), 34, reminders, reminds = false)
+        assertEquals(Step.USAGE, o.step())
+        assertEquals(Step.DONE, o.usageDone())
+    }
 }

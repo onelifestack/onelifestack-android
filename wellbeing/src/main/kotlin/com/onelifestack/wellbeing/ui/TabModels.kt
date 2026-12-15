@@ -24,7 +24,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The four tabs (the main app's, without Devices in this version). */
-enum class Tab(val label: String) { HOME("Home"), TIME("Screen time"), REMINDERS("Reminders"), SETTINGS("Settings") }
+enum class Tab(val label: String) { HOME("Home"), TIME("Screen time"), REMINDERS("Reminders"), SETTINGS("Settings");
+
+    companion object {
+        /** The tabs there are here: no Reminders on a TV, which can't show one. */
+        val shown: List<Tab> get() = if (Device.tv) entries - REMINDERS else entries
+    }
+}
 
 /** Every synced row the screens read for a window of time. */
 data class UsageRows(

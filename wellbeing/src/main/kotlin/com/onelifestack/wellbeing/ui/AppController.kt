@@ -799,7 +799,7 @@ class AppController(
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         /** The phone-only beta APK has no accounts host. */
-        val SIGN_IN_NOT_IN_BUILD get() = "Signing in isn't in this beta yet, so your screen time and reminders stay on this ${Device.word}. The Google Play version will have it."
+        val SIGN_IN_NOT_IN_BUILD get() = if (Device.tv) "Signing in on a TV isn't ready yet, so your screen time stays on this TV." else "Signing in isn't in this beta yet, so your screen time and reminders stay on this ${Device.word}. The Google Play version will have it."
         val NO_BROWSER get() = "There's no browser on this ${Device.word} to sign in with."
         val MAIN_APP_MISSING get() = "OneLifeStack isn't on this ${Device.word} right now. If it's being updated, try again in a minute."
         // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
