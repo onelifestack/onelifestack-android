@@ -82,8 +82,8 @@ private fun OneTimeNotice(text: String, onOk: () -> Unit) =
         }
     }
 
-internal const val HISTORY_RESET =
-    "Your history on this phone was reset. This phone's secure key store lost the key that protected it, so the screen time and reminders kept here couldn't be read any more and were deleted."
+internal val HISTORY_RESET get() =
+    "Your history on this ${Device.word} was reset. This ${Device.word}'s secure key store lost the key that protected it, so the screen time and reminders kept here couldn't be read any more and were deleted."
 
 @Composable
 private fun ScreenBody(model: AppController, screen: Screen) {

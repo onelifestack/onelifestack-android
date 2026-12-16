@@ -221,7 +221,7 @@ class TabsController(
         saveSettings(mapOf("quietHours" to AccountSettings.quietJson(QuietHours(f.ifEmpty { null }, t.ifEmpty { null }))), "Quiet hours saved.")
     }
 
-    fun useThisZone() = saveSettings(mapOf("timezone" to JsonString(data.phoneZone())), "Reminders now follow this phone's time zone.")
+    fun useThisZone() = saveSettings(mapOf("timezone" to JsonString(data.phoneZone())), "Reminders now follow this ${Device.word}'s time zone.")
 
     companion object {
         /** When an edit reaches a reminder deleted meanwhile (the main app's words, without "on another device"). */

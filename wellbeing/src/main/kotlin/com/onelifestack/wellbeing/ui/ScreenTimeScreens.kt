@@ -102,8 +102,8 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
                 Onboarding.Step.USAGE -> {
                     IconTile(OlsIcons.Hourglass, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, size = 64.dp, corner = 20.dp)
                     StepHead(n, "See your screen time")
-                    Lead("My Digital Well Being counts how long you spend in each app on this phone, so you can see your day.")
-                    Lead("Android calls this Usage Access. It is asked for this app on its own: turning it on for another app doesn't turn it on here. What it counts is kept encrypted on this phone.")
+                    Lead("My Digital Well Being counts how long you spend in each app on this ${Device.word}, so you can see your day.")
+                    Lead("Android calls this Usage Access. It is asked for this app on its own: turning it on for another app doesn't turn it on here. What it counts is kept encrypted on this ${Device.word}.")
                     Lead("On the next screen, find My Digital Well Being and turn on usage access. Then come back here.")
                     RestrictedSettingsHelp()
                     s.note?.let { Error(it) }
@@ -116,7 +116,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
                 }
                 else -> {
                     StepHead(n, "Pick some reminders")
-                    Lead("You can change them or switch them off later in Reminders. They follow this phone's time zone.")
+                    Lead("You can change them or switch them off later in Reminders. They follow this ${Device.word}'s time zone.")
                     Panel(Tone.OUTLINED, padding = 8.dp) {
                         Starters.ALL.forEach { r ->
                             val on = r.id in picked
@@ -233,7 +233,7 @@ private fun HandoverCard(model: AppController, s: Screen.Home, offer: HandoverOf
     when (offer) {
         is HandoverOffer.Ask -> {
             CardTitle("Bring your screen time over from OneLifeStack")
-            Body("Your screen time history and reminders move here. OneLifeStack then stops counting time and showing reminders on this phone.")
+            Body("Your screen time history and reminders move here. OneLifeStack then stops counting time and showing reminders on this ${Device.word}.")
             if (offer.askSync) {
                 Body(AppController.HANDOVER_SYNC_NOTICE)
                 Row(
@@ -292,43 +292,46 @@ private fun SyncOffer(model: AppController, s: Screen.Home) = when {
 internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     val sum = s.summary
     // the summary's date and greeting head the page; without it (not read) this phone's own day is the heading
-    if (sum != null) Header(sum) else Title("Today on this phone")
+    if (sum != null) Header(sum) else Title("Today on this ${Device.word}")
     s.handover?.let { HandoverCard(model, s, it) }
     sum?.stale?.forEach { Panel(Tone.TERTIARY) { Text(it, style = MaterialTheme.typography.bodyMedium) } }
-    if (s.usageOff) NewUserCard(model)
-    else if (sum != null) {
-        DayCard(model, sum, s.usageOff, s.today)
-    }
-    sum?.let { NextCard(model, it) }
-    val t = s.today
-    // one device: this phone's list is the "Most used today" list; with more, that list is every device's and this
-    // phone's own comes under it
-    val multi = sum != null && sum.split.size > 1
-    if (sum != null && multi && !sum.noUsage && sum.top.isNotEmpty()) {
-        Panel(Tone.LOW) {
-            Text("Most used today", style = MaterialTheme.typography.titleSmall)
-            val max = sum.top.maxOf { it.minutes }.coerceAtLeast(1.0)
-            sum.top.forEach { r ->
-                androidx.compose.runtime.key(r.appId) {
-                    UsageRow(r.name, Insights.fmtMinutes(r.minutes), (r.minutes / max).toFloat(), lead = { AppTile(r.appId, r.name) })
+    TwoPane({
+        if (s.usageOff) NewUserCard(model)
+        else if (sum != null) {
+            DayCard(model, sum, s.usageOff, s.today)
+        }
+        sum?.let { NextCard(model, it) }
+    }, {
+        val t = s.today
+        // one device: this phone's list is the "Most used today" list; with more, that list is every device's and this
+        // phone's own comes under it
+        val multi = sum != null && sum.split.size > 1
+        if (sum != null && multi && !sum.noUsage && sum.top.isNotEmpty()) {
+            Panel(Tone.LOW) {
+                Text("Most used today", style = MaterialTheme.typography.titleSmall)
+                val max = sum.top.maxOf { it.minutes }.coerceAtLeast(1.0)
+                sum.top.forEach { r ->
+                    androidx.compose.runtime.key(r.appId) {
+                        UsageRow(r.name, Insights.fmtMinutes(r.minutes), (r.minutes / max).toFloat(), lead = { AppTile(r.appId, r.name) })
+                    }
                 }
             }
         }
-    }
-    if (s.usageOff) {
-        // the access went off after some time was counted: what there is, said as such
-        if (t != null && t.apps.isNotEmpty()) PhoneToday(t, "Today on this phone", showTotal = true, usageOff = true)
-    } else when {
-        // nothing counted with access off: missing, no number
-        t == null -> if (!s.readFailed) Busy()
-        else -> {
-            val own = multi || sum == null
-            PhoneToday(t, if (own) "Today on this phone" else "Most used today", showTotal = own, usageOff = false)
+        if (s.usageOff) {
+            // the access went off after some time was counted: what there is, said as such
+            if (t != null && t.apps.isNotEmpty()) PhoneToday(t, "Today on this ${Device.word}", showTotal = true, usageOff = true)
+        } else when {
+            // nothing counted with access off: missing, no number
+            t == null -> if (!s.readFailed) Busy()
+            else -> {
+                val own = multi || sum == null
+                PhoneToday(t, if (own) "Today on this ${Device.word}" else "Most used today", showTotal = own, usageOff = false)
+            }
         }
-    }
+    })
     // nothing is lost: the next read (opening the app, or the 15-minute job) catches up from where the last stopped
     if (s.readFailed) Error("Screen time couldn't be read just now. It tries again when you next open the app.")
-    Support("This phone's time is counted when you open the app and about every 15 minutes. Some phones (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the phone keeps when the app next runs.")
+    Support("This ${Device.word}'s time is counted when you open the app and about every 15 minutes. Some ${Device.word}s (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the ${Device.word} keeps when the app next runs.")
 }
 
 @Composable
@@ -344,7 +347,7 @@ private fun NewUserCard(model: AppController) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("See where your day goes", style = MaterialTheme.typography.headlineSmall)
-                Text("Screen time is off: Usage Access isn't on for My Digital Well Being, so time on this phone isn't being counted. Missing time is shown as missing, not as zero.", style = MaterialTheme.typography.bodyMedium)
+                Text("Screen time is off: Usage Access isn't on for My Digital Well Being, so time on this ${Device.word} isn't being counted. Missing time is shown as missing, not as zero.", style = MaterialTheme.typography.bodyMedium)
             }
             Ring(Modifier.size(84.dp))
         }
@@ -361,7 +364,7 @@ private fun NewUserCard(model: AppController) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
-                "Everything stays encrypted on this phone." +
+                "Everything stays encrypted on this ${Device.word}." +
                     if (model.signInAvailable) "" else " Signing in to see it on your other screens comes with the Google Play version.",
                 style = MaterialTheme.typography.bodyMedium,
             )

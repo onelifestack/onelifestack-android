@@ -785,26 +785,26 @@ class AppController(
         const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for My Digital Well Being, or skip this for now."
         const val USAGE_ON = "Usage Access is already on for My Digital Well Being. Tap \"I turned it on\" to go on."
         /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
-        const val SYNC_NOT_YET = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this phone."
+        val SYNC_NOT_YET get() = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this ${Device.word}."
         const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
         /**
          * Turning on found the sign-in unlinked from the account, and this phone had never synced, so nothing was
          * erased (new wording, for the owner's review).
          */
         /** The handover card's sync offer while signed out (device pass finding 5). */
-        const val HANDOVER_SIGN_IN = "You're signed out on this phone. Sign in again to turn sync on."
+        val HANDOVER_SIGN_IN get() = "You're signed out on this ${Device.word}. Sign in again to turn sync on."
 
-        const val SYNC_SIGN_IN_AGAIN = "Your sign-in on this phone has ended, so sync stays off. Your screen time and reminders are still on this phone. Sign in again to turn sync on."
+        val SYNC_SIGN_IN_AGAIN get() = "Your sign-in on this ${Device.word} has ended, so sync stays off. Your screen time and reminders are still on this ${Device.word}. Sign in again to turn sync on."
         const val SIGNED_IN = "You're signed in. You can turn sync on below."
         const val SIGN_IN_CANCELLED = "Sign-in was cancelled. Try again when you're ready."
         const val SIGN_IN_FAILED = "That sign-in didn't work. Try again."
         /** The phone-only beta APK has no accounts host. */
-        const val SIGN_IN_NOT_IN_BUILD = "Signing in isn't in this beta yet, so your screen time and reminders stay on this phone. The Google Play version will have it."
-        const val NO_BROWSER = "There's no browser on this phone to sign in with."
-        const val MAIN_APP_MISSING = "OneLifeStack isn't on this phone right now. If it's being updated, try again in a minute."
+        val SIGN_IN_NOT_IN_BUILD get() = "Signing in isn't in this beta yet, so your screen time and reminders stay on this ${Device.word}. The Google Play version will have it."
+        val NO_BROWSER get() = "There's no browser on this ${Device.word} to sign in with."
+        val MAIN_APP_MISSING get() = "OneLifeStack isn't on this ${Device.word} right now. If it's being updated, try again in a minute."
         // after the first try, only the 15-minute job carries it on (ruling 5): said, not promised sooner
-        const val HANDOVER_UNDER_WAY = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
-            "background, usually within 15 minutes; some phones delay that. Until then OneLifeStack keeps counting your " +
+        val HANDOVER_UNDER_WAY get() = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
+            "background, usually within 15 minutes; some ${Device.word}s delay that. Until then OneLifeStack keeps counting your " +
             "time and showing your reminders."
         const val HANDOVER_WAITING = "Waiting for Usage Access and notifications to be on for My Digital Well Being. " +
             "Until then OneLifeStack keeps counting your time and showing your reminders."
@@ -814,7 +814,7 @@ class AppController(
             "reaches your account until you turn sync on."
 
         /** The card before the yes, when OneLifeStack syncs this phone and this app doesn't (review #2). */
-        const val HANDOVER_SYNC_NOTICE = "OneLifeStack sends this phone's screen time to your account. Once it moves here, " +
+        val HANDOVER_SYNC_NOTICE get() = "OneLifeStack sends this ${Device.word}'s screen time to your account. Once it moves here, " +
             "it only keeps reaching your account if sync is on in My Digital Well Being too, with the same account."
 
         /**
@@ -830,7 +830,7 @@ class AppController(
         }
 
         /** Said plainly while sync stays off after the handover (review #2). */
-        const val SYNC_GAP = "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account. " +
+        val SYNC_GAP get() = "Sync is off in My Digital Well Being, so this ${Device.word}'s screen time no longer reaches your account. " +
             "Turn sync on to send it again."
     }
 }
