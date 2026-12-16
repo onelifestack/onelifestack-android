@@ -33,6 +33,7 @@ object ReminderNotifier {
     private const val TAG = "reminder"
 
     fun canShow(context: Context): Boolean {
+        if (com.onelifestack.wellbeing.ui.Device.isTv(context)) return false // a TV accepts notifications and shows none
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false

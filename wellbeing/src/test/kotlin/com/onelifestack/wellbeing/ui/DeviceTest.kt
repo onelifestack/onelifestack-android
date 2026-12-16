@@ -34,6 +34,16 @@ class DeviceTest {
         assertTrue(Everyday.DELETE_ASK.contains("from this tablet"))
     }
 
+    @Test fun aTvIsCalledOneAndOffersNoReminders() {
+        assertEquals(Tab.entries.toList(), Tab.shown)
+        Device.measure(540, tv = true)
+        assertEquals("This TV", HomeModel.THIS_PHONE)
+        assertEquals(listOf(Tab.HOME, Tab.TIME, Tab.SETTINGS), Tab.shown)
+        assertFalse(AppController.SIGN_IN_NOT_IN_BUILD.contains("phone"))
+        // 1080p at a TV's density is 960x540 dp; less the edges it still has the rail and both columns
+        assertEquals(Frame(rail = true, twoPane = true), Frame.of(960f - 72, 540f - 48))
+    }
+
     /** No screen text says "this phone" by hand (it would be wrong on a tablet); the frozen legacy notices may. */
     @Test fun noTextSaysThisPhoneByHand() {
         val quoted = Regex("\"(?:[^\"\\\\]|\\\\.)*\"")

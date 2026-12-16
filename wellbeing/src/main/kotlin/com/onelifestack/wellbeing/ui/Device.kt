@@ -1,5 +1,7 @@
 package com.onelifestack.wellbeing.ui
 
+import android.content.Context
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -10,7 +12,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** What the app calls the device it runs on: "phone", or "tablet" from Android's own 600 dp line. */
+/** What the app runs on, and what it calls it: "phone", "tablet" (from Android's own 600 dp line) or "TV". */
 object Device {
     const val TABLET_DP = 600
 
@@ -19,11 +21,20 @@ object Device {
     var word: String = "phone"
         private set
 
-    fun measure(smallestWidthDp: Int) {
-        word = wordFor(smallestWidthDp)
+    /**
+     * A TV: driven with a remote, shows no notifications (so no reminders here) and has no browser to sign in with.
+     */
+    val tv: Boolean get() = word == TV
+
+    fun measure(smallestWidthDp: Int, tv: Boolean = false) {
+        word = wordFor(smallestWidthDp, tv)
     }
 
-    fun wordFor(smallestWidthDp: Int) = if (smallestWidthDp >= TABLET_DP) "tablet" else "phone"
+    fun wordFor(smallestWidthDp: Int, tv: Boolean = false) = if (tv) TV else if (smallestWidthDp >= TABLET_DP) "tablet" else "phone"
+
+    fun isTv(context: Context) = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
+    private const val TV = "TV"
 }
 
 /**

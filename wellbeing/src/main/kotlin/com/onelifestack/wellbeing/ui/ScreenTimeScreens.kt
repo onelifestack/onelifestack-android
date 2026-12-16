@@ -93,7 +93,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
         return
     }
     Column(Modifier.fillMaxSize().imePadding().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp)) {
-        StepBars(n)
+        if (!Device.tv) StepBars(n) // a TV has the one step
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -104,7 +104,10 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
                     StepHead(n, "See your screen time")
                     Lead("My Digital Well Being counts how long you spend in each app on this ${Device.word}, so you can see your day.")
                     Lead("Android calls this Usage Access. It is asked for this app on its own: turning it on for another app doesn't turn it on here. What it counts is kept encrypted on this ${Device.word}.")
-                    Lead("On the next screen, find My Digital Well Being and turn on usage access. Then come back here.")
+                    Lead(
+                        if (Device.tv) "On the next screen (some TVs call it App usage data), find My Digital Well Being and turn it on. Then press Back."
+                        else "On the next screen, find My Digital Well Being and turn on usage access. Then come back here.",
+                    )
                     RestrictedSettingsHelp()
                     s.note?.let { Error(it) }
                 }
@@ -178,7 +181,7 @@ private fun StepBars(n: Int) = Row(
 
 @Composable
 private fun StepHead(n: Int, headline: String) {
-    Text("Step $n of 3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (!Device.tv) Text("Step $n of 3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(headline, style = MaterialTheme.typography.headlineMedium)
 }
 
@@ -188,7 +191,7 @@ private fun Lead(text: String) = Text(text, style = MaterialTheme.typography.bod
 /** The big filled pill at the bottom of a step (56 dp). */
 @Composable
 private fun BigButton(text: String, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(text, style = MaterialTheme.typography.titleMedium) }
+    Button(onClick, Modifier.fillMaxWidth().remoteRing().heightIn(min = 56.dp)) { Text(text, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
 private fun Skip(model: AppController) =
@@ -300,7 +303,7 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
         else if (sum != null) {
             DayCard(model, sum, s.usageOff, s.today)
         }
-        sum?.let { NextCard(model, it) }
+        if (!Device.tv) sum?.let { NextCard(model, it) }
     }, {
         val t = s.today
         // one device: this phone's list is the "Most used today" list; with more, that list is every device's and this
@@ -331,7 +334,8 @@ internal fun HomeScreen(model: AppController, s: Screen.Home) = Page {
     })
     // nothing is lost: the next read (opening the app, or the 15-minute job) catches up from where the last stopped
     if (s.readFailed) Error("Screen time couldn't be read just now. It tries again when you next open the app.")
-    Support("This ${Device.word}'s time is counted when you open the app and about every 15 minutes. Some ${Device.word}s (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the ${Device.word} keeps when the app next runs.")
+    Support("This ${Device.word}'s time is counted when you open the app and about every 15 minutes." +
+        if (Device.tv) "" else " Some ${Device.word}s (OxygenOS, HyperOS and others) may delay that update to save battery; it catches up from the last few days the ${Device.word} keeps when the app next runs.")
 }
 
 @Composable
@@ -351,21 +355,21 @@ private fun NewUserCard(model: AppController) {
             }
             Ring(Modifier.size(84.dp))
         }
-        Button(model::openUsageAccess, Modifier.heightIn(min = 48.dp)) { Text("Turn on Usage Access") }
+        Button(model::openUsageAccess, Modifier.remoteRing().heightIn(min = 48.dp)) { Text("Turn on Usage Access") }
     }
     RestrictedSettingsHelp()
     Panel(Tone.OUTLINED, padding = 8.dp) {
-        Text("Three steps", Modifier.padding(start = 8.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall)
+        Text(if (Device.tv) "Two steps" else "Three steps", Modifier.padding(start = 8.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall)
         StepRow(1, "Install the app", "Done", done = true)
         StepRow(2, "Turn on Usage Access", "So it can count app time", onClick = model::openUsageAccess)
-        StepRow(3, "Pick a reminder", "Water, breaks, walks, eyes", onClick = { model.goTab(Tab.REMINDERS) })
+        if (!Device.tv) StepRow(3, "Pick a reminder", "Water, breaks, walks, eyes", onClick = { model.goTab(Tab.REMINDERS) })
     }
     Panel(Tone.LOW) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Text(
                 "Everything stays encrypted on this ${Device.word}." +
-                    if (model.signInAvailable) "" else " Signing in to see it on your other screens comes with the Google Play version.",
+                    if (model.signInAvailable || Device.tv) "" else " Signing in to see it on your other screens comes with the Google Play version.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

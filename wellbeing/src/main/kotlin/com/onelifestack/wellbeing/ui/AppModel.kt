@@ -55,7 +55,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val controller = AppController(
         scope = viewModelScope,
         dispatcher = Dispatchers.IO,
-        onboarding = Onboarding(screenTime.secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }),
+        onboarding = Onboarding(screenTime.secrets, Build.VERSION.SDK_INT, reminders, zone = { java.time.ZoneId.systemDefault().id }, reminds = !Device.isTv(app)),
         screenTime = screenTime,
         tabsData = AndroidTabsData(app, screenTime, reminders),
         // either way (a failed turn-on is off again), a main app that was handed over hears it at once
@@ -63,7 +63,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         turnOffSync = { try { screenTime.everyday.turnOff() } finally { screenTime.syncChangedSoon() } },
         account = account,
         log = { msg, e -> if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e) },
-        signInAvailable = BuildConfig.ACCOUNTS_URL.isNotBlank(),
+        signInAvailable = BuildConfig.ACCOUNTS_URL.isNotBlank() && !Device.isTv(app),
         resetNotice = screenTime.historyReset,
         unlinkedNotice = UnlinkedNotice(screenTime::store),
         // a delete or erase that went through clears the reminder notifications and sets the alarm again itself

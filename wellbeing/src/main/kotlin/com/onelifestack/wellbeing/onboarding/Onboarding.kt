@@ -67,6 +67,8 @@ class Onboarding(
     private val reminders: ReminderStore,
     /** This phone's time zone: reminders follow it once onboarding ends (else they'd fire on "UTC" hours). */
     private val zone: () -> String? = { null },
+    /** False where no reminder can show (a TV shows no notifications): Usage Access is then the only step. */
+    private val reminds: Boolean = true,
 ) {
     enum class Step { USAGE, NOTIFICATIONS, STARTERS, DONE }
 
@@ -103,7 +105,8 @@ class Onboarding(
     }
 
     private fun applies(s: Step) = when (s) {
-        Step.NOTIFICATIONS -> sdk >= 33 // asked at runtime from Android 13 only
+        Step.NOTIFICATIONS -> reminds && sdk >= 33 // asked at runtime from Android 13 only
+        Step.STARTERS -> reminds
         else -> true
     }
 

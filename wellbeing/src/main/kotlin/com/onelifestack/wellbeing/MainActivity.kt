@@ -28,6 +28,7 @@ import com.onelifestack.wellbeing.ui.AppModel
 import com.onelifestack.wellbeing.ui.AppScreens
 import com.onelifestack.wellbeing.ui.Theme
 import com.onelifestack.wellbeing.ui.Device
+import com.onelifestack.wellbeing.ui.OnTv
 import com.onelifestack.wellbeing.ui.ThemeChoice
 import com.onelifestack.wellbeing.ui.openUsageAccess
 import kotlinx.coroutines.launch
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
                 android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build(),
             )
         }
-        Device.measure(resources.configuration.smallestScreenWidthDp)
+        Device.measure(resources.configuration.smallestScreenWidthDp, Device.isTv(this))
         // light unless dark was chosen; the bars follow the choice, not the phone's own night mode
         ThemeChoice.load(this)
         applyBars(ThemeChoice.isDark(ThemeChoice.mode.value, systemDark()))
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(Theme.colors(ThemeChoice.isDark(mode, isSystemInDarkTheme())), shapes = Theme.shapes) {
                 Scaffold(contentWindowInsets = WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)) { inner ->
                     val screen by model.screen.collectAsStateWithLifecycle()
-                    Box(Modifier.padding(inner)) { AppScreens(model, screen) }
+                    OnTv { Box(Modifier.padding(inner)) { AppScreens(model, screen) } }
                 }
             }
         }
