@@ -20,6 +20,9 @@ data class UsageEvent(val time: Long, val type: Type, val pkg: String = "", val 
 
         /** The phone shut down (DEVICE_SHUTDOWN, API 29+). */
         SHUTDOWN,
+
+        /** The phone started (DEVICE_STARTUP, API 29+). Some report the last run's [SHUTDOWN] just before it. */
+        STARTUP,
     }
 }
 
@@ -33,6 +36,7 @@ object UsageEventCodes {
         15 -> UsageEvent.Type.SCREEN_ON // SCREEN_INTERACTIVE (28+)
         16 -> UsageEvent.Type.SCREEN_OFF // SCREEN_NON_INTERACTIVE (28+)
         26 -> UsageEvent.Type.SHUTDOWN // DEVICE_SHUTDOWN (29+)
+        27 -> UsageEvent.Type.STARTUP // DEVICE_STARTUP (29+)
         else -> null
     }
 }

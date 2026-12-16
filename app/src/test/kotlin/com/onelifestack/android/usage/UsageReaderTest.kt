@@ -104,6 +104,33 @@ class UsageReaderTest {
         assertEquals(2, today.pickups)
     }
 
+    /**
+     * As an Android 16 TV reported a start (15 Dec 2026): the screen on, then the last run's shutdown, then the start,
+     * in one second. The shutdown isn't now: with the screen staying on, nothing was counted until it went off and on.
+     */
+    @Test fun aShutdownReportedAfterTheStartDoesNotStopTheCounting() {
+        boot = t("2026-12-01T10:00:00Z")
+        ev("2026-12-01T10:00:20Z", SCREEN_ON)
+        ev("2026-12-01T10:00:20Z", UsageEvent.Type.SHUTDOWN)
+        ev("2026-12-01T10:00:20Z", UsageEventCodes.of(27)!!)
+        ev("2026-12-01T10:01:00Z", RESUMED, "com.a")
+        ev("2026-12-01T10:06:00Z", RESUMED, "com.b")
+        readAt("2026-12-01T10:08:00Z")
+        assertEquals(300L + 120L, r.today().totalSeconds)
+    }
+
+    /** A TV left alone: the screensaver is an app's activity in front, all night if need be, with the screen on or off. */
+    @Test fun theScreensaverEndsTheAppAndCountsNothing() {
+        boot = t("2026-12-01T00:00:00Z")
+        ev("2026-12-01T10:00:00Z", RESUMED, "com.a", "Main")
+        ev("2026-12-01T10:05:00Z", RESUMED, "com.saver", "android.service.dreams.DreamActivity") // the screen still on
+        ev("2026-12-01T18:00:00Z", PAUSED, "com.saver", "android.service.dreams.DreamActivity")
+        ev("2026-12-01T18:00:01Z", RESUMED, "com.a", "Main")
+        readAt("2026-12-01T18:10:01Z")
+        assertEquals(listOf(Triple("com.a", t("2026-12-01T10:00:00Z"), t("2026-12-01T10:05:00Z"))), spans())
+        assertEquals(300L + 600L, r.today().totalSeconds)
+    }
+
     @Test fun aSessionAcrossMidnightSplitsIntoTwoDaysWhileItsHourStaysUtc() {
         zone = "Asia/Kolkata" // UTC+5:30: local midnight falls mid UTC hour
         boot = t("2026-11-30T00:00:00Z")
