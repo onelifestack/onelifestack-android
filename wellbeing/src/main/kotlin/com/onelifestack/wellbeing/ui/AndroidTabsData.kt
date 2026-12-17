@@ -9,6 +9,8 @@ import com.onelifestack.wellbeing.sync.Own
 import com.onelifestack.wellbeing.sync.SyncedReminders
 import com.onelifestack.wellbeing.usage.ScreenTimeService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.util.UUID
 
@@ -54,6 +56,8 @@ class AndroidTabsData(
     } catch (e: Exception) {
         AccountView(signedIn = false, holder = false)
     }
+    override suspend fun familyAvailable(): Boolean = withContext(Dispatchers.IO) { service.familyAvailable() }
+
     override fun newId() = UUID.randomUUID().toString()
     override val version: String = BuildConfig.VERSION_NAME
 }

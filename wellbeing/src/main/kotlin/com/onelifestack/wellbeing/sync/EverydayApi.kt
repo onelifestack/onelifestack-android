@@ -42,6 +42,13 @@ interface EverydayApi {
 
     /** `GET /api/everyday/presence`: the fresh pings of the account's devices (this one's too). */
     suspend fun presence(): List<PresenceView>
+
+    /**
+     * `GET /api/family/summary`: whether this account can use Family (the page the Settings row opens). False for
+     * anything else: signed out, no answer, an error or an answer this app can't read. Blocks while it waits for the
+     * server, so never call it on the main thread.
+     */
+    fun familyAvailable(): Boolean
 }
 
 /** A device of the account as `GET /api/devices` lists it (the fields everyday sync reads). */

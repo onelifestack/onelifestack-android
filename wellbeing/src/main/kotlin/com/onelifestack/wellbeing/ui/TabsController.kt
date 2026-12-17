@@ -33,6 +33,12 @@ interface TabsData {
     /** A notice about sync kept for Settings (a phone removed from the account), or null. */
     fun syncNotice(): String? = null
 
+    /**
+     * Whether Settings offers Family: a signed-in account (never signed out or not known), not a TV, and the server
+     * says so. Asked off the main thread; any failure is "no".
+     */
+    suspend fun familyAvailable(): Boolean = false
+
     /** The phone's account (binding the main app's account service, or this app's own sign-in). Signed in by default. */
     suspend fun account(): AccountView = AccountView(signedIn = true, holder = false)
     fun newId(): String
@@ -195,9 +201,40 @@ class TabsController(
             val view = SettingsView(
                 st.timezone, st.timezoneSet, data.phoneZone(), st.quietHours, data.syncOn(), data.version,
                 signedIn = acc.signedIn, holder = acc.holder, syncNote = data.syncNotice(),
+                family = familyFor(acc),
             )
             if (current() is Screen.Settings) show(Screen.Settings(view, note, error = error, syncAsk = syncAsk, localDelete = localDelete))
         }
+    }
+
+    private suspend fun familyFor(acc: AccountView) =
+        acc.signedIn == true && !Device.tv && try {
+            data.familyAvailable()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+
+    /**
+     * Settings already shown, read again for Family only (the person came back to the app): a sign-out or another
+     * account hides the row, an answer that has come since shows it. Nothing else on the screen is touched.
+     */
+    fun refreshFamily() {
+        val s = current() as? Screen.Settings ?: return
+        if (s.view == null) return
+        io({ }) {
+            val family = familyFor(data.account())
+            val now = current() as? Screen.Settings ?: return@io
+            val v = now.view ?: return@io
+            if (v.family != family) show(now.copy(view = v.copy(family = family)))
+        }
+    }
+
+    /** No browser on the phone to open Family with: said on Settings. */
+    fun familyNoBrowser() {
+        val s = current() as? Screen.Settings ?: return
+        show(s.copy(error = Family.NO_BROWSER))
     }
 
     private fun saveSettings(patch: Map<String, JsonValue>, note: String) {

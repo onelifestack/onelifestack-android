@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material3.Button
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.onelifestack.wellbeing.BuildConfig
 import com.onelifestack.wellbeing.insights.Bar
 import com.onelifestack.wellbeing.insights.DeviceState
 import com.onelifestack.wellbeing.insights.Insights
@@ -691,6 +693,18 @@ private fun openNotificationSettings(context: Context) {
     }
 }
 
+/** Opens the Family page in the browser; no browser (or one that refuses) is said on Settings, never a crash. */
+private fun openFamily(context: Context, tabs: TabsController) {
+    val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Family.link(BuildConfig.SERVER_URL))).addCategory(Intent.CATEGORY_BROWSABLE)
+    try {
+        context.startActivity(i)
+    } catch (e: ActivityNotFoundException) {
+        tabs.familyNoBrowser()
+    } catch (e: SecurityException) {
+        tabs.familyNoBrowser()
+    }
+}
+
 /** Whether this app's Usage Access is on (read again when the screen comes back from system settings). */
 private fun usageAccessOn(context: Context): Boolean = try {
     val ops = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
@@ -790,6 +804,17 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                     Primary("Turn sync on", onClick = model::syncConfirm)
                     TextButton(onClick = model::syncCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
                 }
+            }
+        }
+
+        if (v.family) {
+            Panel(Tone.LOW, padding = 8.dp) {
+                ListRow(
+                    Family.TITLE, support = "Open your family page in the browser.",
+                    onClick = { openFamily(context, tabs) },
+                    lead = { Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+                )
             }
         }
 

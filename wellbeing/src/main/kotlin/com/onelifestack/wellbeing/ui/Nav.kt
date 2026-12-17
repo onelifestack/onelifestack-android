@@ -196,6 +196,8 @@ data class SettingsView(
     val signedIn: Boolean? = true,
     val holder: Boolean = false,
     val syncNote: String? = null,
+    /** The signed-in account can use Family (the server said so): Settings offers the Family row. */
+    val family: Boolean = false,
 )
 
 /**

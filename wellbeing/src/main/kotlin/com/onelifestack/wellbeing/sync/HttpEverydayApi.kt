@@ -10,6 +10,7 @@ import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.core.net.ApiError
 import com.onelifestack.core.net.Http
 import com.onelifestack.core.net.str
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -108,6 +109,12 @@ class HttpEverydayApi(private val http: Http, private val token: suspend () -> S
             val o = a.optJSONObject(i) ?: bad(r)
             PresenceView(o.str("deviceId") ?: bad(r), o.long("usageUntil"), o.long("inUseSince"), o.str("fired"), o.optLong("at"))
         }
+    }
+
+    override fun familyAvailable(): Boolean = try {
+        runBlocking { send("GET", "/api/family/summary") }.obj().let { it.has("available") && it.optBoolean("available") }
+    } catch (e: Exception) { // any failure at all (no token, offline, refused, unreadable) is "not available"
+        false
     }
 
     private fun device(r: Http.Reply, o: JSONObject?): DeviceView {

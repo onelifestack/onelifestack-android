@@ -170,4 +170,43 @@ class HttpEverydayApiTest {
         wire.dropConnection()
         failsWith(0, ApiError.NETWORK) { api.devices() }
     }
+
+    @Test fun familyIsAvailableWhenTheServerSaysSo() {
+        wire.answer(200, """{"available":true,"name":"Home","people":3}""")
+        assertTrue(api.familyAvailable())
+        val s = wire.seen.single()
+        assertEquals("GET", s.request.method)
+        assertEquals("/api/family/summary", s.path)
+        assertEquals("Bearer T1", s.request.header("Authorization"))
+    }
+
+    @Test fun familyIsNotAvailableWhenTheServerSaysNo() {
+        wire.answer(200, """{"available":false}""")
+        assertFalse(api.familyAvailable())
+    }
+
+    @Test fun familyIsFalseOnAnyError() {
+        wire.answer(500, """{"code":"internal"}""")
+        assertFalse("server error", api.familyAvailable())
+        wire.answer(403, """{"code":"forbidden"}""")
+        assertFalse("refused", api.familyAvailable())
+        wire.answer(200, """[1,2]""")
+        assertFalse("an answer it can't read", api.familyAvailable())
+        wire.answer(200, """{"name":"Home"}""")
+        assertFalse("no available field", api.familyAvailable())
+        wire.dropConnection()
+        assertFalse("no answer at all", api.familyAvailable())
+    }
+
+    @Test fun familyIsFalseSignedOutWithoutACall() {
+        token = null
+        assertFalse(api.familyAvailable())
+        assertTrue(wire.seen.isEmpty())
+    }
+
+    @Test fun familyIsFalseWhenTheTokenCantBeRefreshed() {
+        tokenFails = true
+        assertFalse(api.familyAvailable())
+        assertTrue(wire.seen.isEmpty())
+    }
 }

@@ -61,6 +61,9 @@ class FakeEverydayServer(var clock: () -> Long) {
 
     /** Runs once at the start of the next register (e.g. another start registered meanwhile). */
     var beforeRegister: (() -> Unit)? = null
+    /** What `GET /api/family/summary` answers `available`. */
+    var familyOn = false
+
     val presence = LinkedHashMap<String, PresenceView>()
 
     fun dev(id: String) = devs.first { it.id == id }
@@ -166,6 +169,8 @@ class FakeEverydayServer(var clock: () -> Long) {
             if (!d.sync) throw ApiError(409, "sync_paused", "sync is off")
             presence[deviceId] = PresenceView(deviceId, usageUntil, inUseSince, fired, clock())
         }
+
+        override fun familyAvailable() = familyOn
 
         override suspend fun presence(): List<PresenceView> {
             enter("presence")

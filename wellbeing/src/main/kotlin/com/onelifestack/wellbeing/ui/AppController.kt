@@ -756,7 +756,12 @@ class AppController(
      * Not while the person is in the middle of something there (a delete or sync-on ask open, busy, a sign-in).
      */
     private fun rereadAccount(s: Screen.Settings) {
-        if (s.view?.signedIn == true || s.busy || s.deleteAsk || s.syncAsk || exchanging.get()) return
+        if (s.view?.signedIn == true) {
+            // signed in: nothing to read again but Family (a sign-out or another account elsewhere hides it)
+            if (!s.busy && !exchanging.get()) tabs?.refreshFamily()
+            return
+        }
+        if (s.busy || s.deleteAsk || s.syncAsk || exchanging.get()) return
         tabs?.goSettings(note = s.note, error = s.error, localDelete = s.localDelete)
     }
 
