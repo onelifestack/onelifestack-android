@@ -170,7 +170,7 @@ class FakeEverydayServer(var clock: () -> Long) {
             presence[deviceId] = PresenceView(deviceId, usageUntil, inUseSince, fired, clock())
         }
 
-        override fun familyAvailable() = familyOn
+        override suspend fun familyAvailable() = familyOn
 
         override suspend fun presence(): List<PresenceView> {
             enter("presence")

@@ -807,7 +807,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
             }
         }
 
-        if (v.family) {
+        if (v.signedIn == true && v.family) {
             Panel(Tone.LOW, padding = 8.dp) {
                 ListRow(
                     Family.TITLE, support = "Open your family page in the browser.",

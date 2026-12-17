@@ -8,6 +8,7 @@ import com.onelifestack.wellbeing.onboarding.Reminder
 import com.onelifestack.wellbeing.reminders.ReminderRunner
 import com.onelifestack.wellbeing.sync.AccountSettings
 import com.onelifestack.wellbeing.usage.Today
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -25,6 +26,7 @@ class FamilyRowTest {
     private var account = AccountView(signedIn = true, holder = false)
     private var family = true
     private var asked = 0
+    private val pending = ArrayDeque<CompletableDeferred<Boolean>>()
 
     private inner class Data : TabsData {
         override fun now() = 1_765_000_000_000L
@@ -38,7 +40,7 @@ class FamilyRowTest {
         override fun saveSettings(patch: Map<String, JsonValue>) = Unit
         override fun syncOn() = false
         override suspend fun account() = account
-        override suspend fun familyAvailable(): Boolean { asked++; return family }
+        override suspend fun familyAvailable(): Boolean { asked++; return pending.removeFirstOrNull()?.await() ?: family }
         override fun newId() = "new-1"
         override val version = "0.1.0"
     }
@@ -134,5 +136,97 @@ class FamilyRowTest {
     @Test fun theLinkIsTheFamilyPageOnTheConfiguredAddress() {
         assertEquals("https://wellbeing.onelifestack.com/family", Family.link("https://wellbeing.onelifestack.com"))
         assertEquals("a trailing slash isn't doubled", "http://dev.test/family", Family.link("http://dev.test/"))
+    }
+
+    private fun gate() = CompletableDeferred<Boolean>().also { pending += it }
+
+    @Test fun settingsShowAtOnceWhileTheFamilyAnswerNeverComes() = runTest {
+        val never = gate() // never completed
+        val c = settings()
+        assertEquals("Settings is there", true, c.view.signedIn)
+        assertFalse(c.view.family)
+        never.cancel() // only so the test scope can end
+    }
+
+    @Test fun theAnswerFillsTheRowInOnceItArrives() = runTest {
+        val g = gate()
+        val c = settings()
+        assertFalse(c.view.family)
+        g.complete(true)
+        advanceUntilIdle()
+        assertTrue(c.view.family)
+    }
+
+    @Test fun signingOutWhileTheCallIsOutNeverShowsTheRow() = runTest {
+        val g = gate()
+        val c = settings()
+        account = AccountView(signedIn = false, holder = false)
+        c.onResume()
+        advanceUntilIdle()
+        g.complete(true)
+        advanceUntilIdle()
+        assertFalse(c.view.family)
+    }
+
+    @Test fun signingOutWithoutAnyReadStillDropsTheLateAnswer() = runTest {
+        val g = gate()
+        val c = settings()
+        account = AccountView(signedIn = false, holder = false) // no resume yet: the answer comes first
+        g.complete(true)
+        advanceUntilIdle()
+        assertFalse("the answer is for an account that is gone", c.view.family)
+    }
+
+    @Test fun switchingAccountWhileTheCallIsOutNeverShowsTheRow() = runTest {
+        val g = gate()
+        val c = settings()
+        account = AccountView(signedIn = true, holder = true) // another account's sign-in
+        g.complete(true)
+        advanceUntilIdle()
+        assertFalse(c.view.family)
+    }
+
+    @Test fun anOlderSettingsReadFinishingLastDoesNotRestoreItsView() = runTest {
+        val old = gate()
+        val c = settings() // read 1: signed in, waiting for Family
+        account = AccountView(signedIn = false, holder = false)
+        c.goTab(Tab.SETTINGS)
+        c.tabs!!.goSettings() // read 2: signed out
+        advanceUntilIdle()
+        old.complete(true) // read 1 finishes after read 2
+        advanceUntilIdle()
+        assertEquals(false, c.view.signedIn)
+        assertFalse(c.view.family)
+    }
+
+    @Test fun anOlderSettingsReadFinishingFirstChangesNothing() = runTest {
+        val old = gate()
+        val c = settings()
+        old.complete(true) // read 1 finishes before read 2 even starts: its answer is current
+        advanceUntilIdle()
+        assertTrue(c.view.family)
+        account = AccountView(signedIn = false, holder = false)
+        c.tabs!!.goSettings()
+        advanceUntilIdle()
+        assertEquals(false, c.view.signedIn)
+        assertFalse(c.view.family)
+    }
+
+    @Test fun overlappingResumeReadsKeepOnlyTheNewest() = runTest {
+        family = false
+        val c = settings()
+        assertFalse(c.view.family)
+        val first = gate()
+        val second = gate()
+        c.onResume()
+        advanceUntilIdle()
+        c.onResume()
+        advanceUntilIdle()
+        first.complete(true) // superseded: ignored
+        advanceUntilIdle()
+        assertFalse(c.view.family)
+        second.complete(true)
+        advanceUntilIdle()
+        assertTrue(c.view.family)
     }
 }

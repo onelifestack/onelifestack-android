@@ -194,8 +194,8 @@ class ScreenTimeService private constructor(context: Context) : AppController.Sc
 
     val appInfo: AppInfo get() = info
 
-    /** Whether the signed-in account can use Family (the server says so). False on any failure. Blocks: off the main thread. */
-    fun familyAvailable(): Boolean = api.familyAvailable()
+    /** Whether the signed-in account can use Family (the server says so). False on any failure. */
+    suspend fun familyAvailable(): Boolean = api.familyAvailable()
 
     /**
      * The person's sync choice (Settings). With it on, other devices' synced sessions count towards continuous use;

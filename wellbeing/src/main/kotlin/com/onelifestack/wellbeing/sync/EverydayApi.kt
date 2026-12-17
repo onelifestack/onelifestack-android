@@ -45,10 +45,10 @@ interface EverydayApi {
 
     /**
      * `GET /api/family/summary`: whether this account can use Family (the page the Settings row opens). False for
-     * anything else: signed out, no answer, an error or an answer this app can't read. Blocks while it waits for the
-     * server, so never call it on the main thread.
+     * anything else: signed out, no answer, an error or an answer this app can't read. A cancelled caller is cancelled,
+     * never answered "no".
      */
-    fun familyAvailable(): Boolean
+    suspend fun familyAvailable(): Boolean
 }
 
 /** A device of the account as `GET /api/devices` lists it (the fields everyday sync reads). */

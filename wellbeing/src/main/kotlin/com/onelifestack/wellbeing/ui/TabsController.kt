@@ -193,41 +193,65 @@ class TabsController(
 
     // ---- Settings ----
 
+    /** Which read of Settings is current: an answer for an older one (another account, an older screen) is dropped. */
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
+    private var settingsJob: Job? = null
+
     fun goSettings(note: String? = null, syncAsk: Boolean = false, error: String? = null, localDelete: Boolean = false) {
+        val g = generation.incrementAndGet()
+        settingsJob?.cancel()
         show(Screen.Settings(note = note, syncAsk = syncAsk, error = error, localDelete = localDelete))
-        io({ show(Screen.Settings(error = it)) }) {
+        settingsJob = io({ if (g == generation.get()) show(Screen.Settings(error = it)) }) {
             val st = data.snapshot().settings
             val acc = data.account()
             val view = SettingsView(
                 st.timezone, st.timezoneSet, data.phoneZone(), st.quietHours, data.syncOn(), data.version,
                 signedIn = acc.signedIn, holder = acc.holder, syncNote = data.syncNotice(),
-                family = familyFor(acc),
             )
-            if (current() is Screen.Settings) show(Screen.Settings(view, note, error = error, syncAsk = syncAsk, localDelete = localDelete))
+            if (g != generation.get() || current() !is Screen.Settings) return@io
+            // shown at once; Family is filled in when the server answers (it may take a while, or never)
+            show(Screen.Settings(view, note, error = error, syncAsk = syncAsk, localDelete = localDelete))
+            askFamily(g, acc)
         }
     }
 
-    private suspend fun familyFor(acc: AccountView) =
-        acc.signedIn == true && !Device.tv && try {
+    /** Asks the server about Family for [acc] and shows the answer only if it is still that account's screen. */
+    private suspend fun askFamily(g: Int, acc: AccountView) {
+        if (acc.signedIn != true || Device.tv) return
+        val family = try {
             data.familyAvailable()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             false
         }
+        // the account may have changed while the call was out (the token used was the one then current)
+        val again = data.account()
+        if (g != generation.get()) return
+        val s = current() as? Screen.Settings ?: return
+        val v = s.view ?: return
+        // another account now: this answer isn't about it, so nothing is offered until it is asked again
+        val offer = family && again == acc
+        if (v.family != offer) show(s.copy(view = v.copy(family = offer)))
+    }
 
     /**
      * Settings already shown, read again for Family only (the person came back to the app): a sign-out or another
-     * account hides the row, an answer that has come since shows it. Nothing else on the screen is touched.
+     * account hides the row, an answer that has come since shows it. One read at a time: the newest replaces any
+     * still out. Nothing else on the screen is touched.
      */
     fun refreshFamily() {
         val s = current() as? Screen.Settings ?: return
         if (s.view == null) return
-        io({ }) {
-            val family = familyFor(data.account())
+        val g = generation.incrementAndGet()
+        settingsJob?.cancel()
+        settingsJob = io({ }) {
+            val acc = data.account()
+            if (g != generation.get()) return@io
             val now = current() as? Screen.Settings ?: return@io
             val v = now.view ?: return@io
-            if (v.family != family) show(now.copy(view = v.copy(family = family)))
+            if (acc.signedIn != true && v.family) show(now.copy(view = v.copy(family = false, signedIn = v.signedIn)))
+            else askFamily(g, acc)
         }
     }
 
