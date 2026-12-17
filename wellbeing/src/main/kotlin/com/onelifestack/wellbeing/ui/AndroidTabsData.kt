@@ -54,6 +54,8 @@ class AndroidTabsData(
     } catch (e: Exception) {
         AccountView(signedIn = false, holder = false)
     }
+    override suspend fun familyAvailable(): Boolean = service.familyAvailable()
+
     override fun newId() = UUID.randomUUID().toString()
     override val version: String = BuildConfig.VERSION_NAME
 }

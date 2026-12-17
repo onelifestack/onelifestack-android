@@ -7,6 +7,7 @@ import com.onelifestack.core.contract.JsonString
 import com.onelifestack.core.net.ApiError
 import com.onelifestack.core.net.Http
 import com.onelifestack.core.net.ServerClock
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -169,5 +170,59 @@ class HttpEverydayApiTest {
     @Test fun noAnswerIsStatus0() {
         wire.dropConnection()
         failsWith(0, ApiError.NETWORK) { api.devices() }
+    }
+
+    @Test fun familyIsAvailableWhenTheServerSaysSo() {
+        wire.answer(200, """{"available":true,"name":"Home","people":3}""")
+        assertTrue(runBlocking { api.familyAvailable() })
+        val s = wire.seen.single()
+        assertEquals("GET", s.request.method)
+        assertEquals("/api/family/summary", s.path)
+        assertEquals("Bearer T1", s.request.header("Authorization"))
+    }
+
+    @Test fun familyIsNotAvailableWhenTheServerSaysNo() {
+        wire.answer(200, """{"available":false}""")
+        assertFalse(runBlocking { api.familyAvailable() })
+    }
+
+    @Test fun familyIsFalseOnAnyError() {
+        wire.answer(500, """{"code":"internal"}""")
+        assertFalse("server error", runBlocking { api.familyAvailable() })
+        wire.answer(403, """{"code":"forbidden"}""")
+        assertFalse("refused", runBlocking { api.familyAvailable() })
+        wire.answer(200, """[1,2]""")
+        assertFalse("an answer it can't read", runBlocking { api.familyAvailable() })
+        wire.answer(200, """{"name":"Home"}""")
+        assertFalse("no available field", runBlocking { api.familyAvailable() })
+        wire.dropConnection()
+        assertFalse("no answer at all", runBlocking { api.familyAvailable() })
+    }
+
+    @Test fun familyIsFalseSignedOutWithoutACall() {
+        token = null
+        assertFalse(runBlocking { api.familyAvailable() })
+        assertTrue(wire.seen.isEmpty())
+    }
+
+    @Test fun familyIsFalseWhenTheTokenCantBeRefreshed() {
+        tokenFails = true
+        assertFalse(runBlocking { api.familyAvailable() })
+        assertTrue(wire.seen.isEmpty())
+    }
+
+    @Test fun aCancelledFamilyCheckIsCancelledNotAnsweredNo() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<String?>()
+        val slow = HttpEverydayApi(Http("https://example.invalid", wire.client, ServerClock { 0L })) { gate.await() }
+        val check = this.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { slow.familyAvailable() }
+        check.cancel()
+        try {
+            check.await()
+            fail("a cancelled check must not answer")
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            // freed: no answer, no call
+        }
+        assertTrue(check.isCancelled)
+        assertTrue(wire.seen.isEmpty())
     }
 }
