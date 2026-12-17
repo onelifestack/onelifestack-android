@@ -99,23 +99,33 @@ object ReminderNotifier {
 }
 
 /**
- * The next reminder check as an inexact alarm (`setAndAllowWhileIdle`, no exact-alarm permission): usually on time,
- * but Doze may deliver it later; a clock slot more than 10 minutes late is then skipped (the engine's no-burst rule)
- * and the next one is armed. The 15-minute job checks too; a restart or an update re-arms it at once
- * ([ReminderBootReceiver]).
+ * The next reminder check as inexact alarms (`setAndAllowWhileIdle`, no exact-alarm permission). Android may deliver
+ * such an alarm late by three quarters of the time it was set ahead (an hour at most from Android 12), and a clock slot
+ * 10 minutes late is never shown ([Engine.LATE_MS]). So a check further ahead is reached in steps ([next]): each wake
+ * finds nothing due yet and arms again from nearer, and the reminder comes at most [LATE_OK_MS] late, also when Doze
+ * holds the 15-minute job back. A restart or an update re-arms it at once ([ReminderBootReceiver]).
  */
 object ReminderAlarm {
+    /** How late the last step may come (an alarm set up to 6 min 40 s ahead). */
+    const val LATE_OK_MS = 5 * 60_000L
+
+    /** When to wake for a check due at [at]: then, when near enough; else so early that even a late wake is before it. */
+    fun next(now: Long, at: Long): Long {
+        val ahead = at - now
+        return if (ahead * 3 / 4 <= LATE_OK_MS) at else now + ahead * 4 / 7 // 4/7 + 3/4 of it = all of it
+    }
+
     private fun intent(context: Context) = PendingIntent.getBroadcast(
         context, 1, Intent(context, ReminderAlarmReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun arm(context: Context, at: Long?) {
+    fun arm(context: Context, at: Long?, now: Long = System.currentTimeMillis()) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
         if (at == null) {
             am.cancel(intent(context))
             return
         }
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(context))
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next(now, at), intent(context))
     }
 }
 
@@ -129,7 +139,7 @@ fun phoneInUse(context: Context): Boolean {
 /** Work started from a receiver runs here, off the main thread (the database must never open on it). */
 internal val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-/** The alarm: one reminder check (a read of this phone's use first). Not exported. */
+/** The alarm: one reminder check (a read of this phone's use first), which arms the next step. Not exported. */
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val done = goAsync()
