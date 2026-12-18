@@ -13,3 +13,12 @@ Since 28e651b3 (the previous copy): `v1.json` gained `recoveryCode` (valid and i
 `codeToRoot`) and the README describes the recovery code that replaces the 24 words. `RECORDS.md` is unchanged.
 `ContractReviewTest` checks `Change.TYPES` against the README list. Never edit these by hand: copy a new version
 from the web repo (`git show <sha>:contract/...`), update this table and check `git hash-object --no-filters` matches.
+
+## Pocketful vectors
+
+| Here | Repo | There | Commit | git blob |
+|---|---|---|---|---|
+| `pocketful-v1.json` | onelifestack/onelifestack-app (private) | `contract/vectors/pocketful-v1.json` | `315dd078` | `64f5c122457bb77ca4488d27cdb068415b873fdd` |
+
+`315dd078` is an unmerged feature-branch commit at the time of the copy; re-sync to the merged sha once it lands. Same rule
+as above: never edit by hand, check `git hash-object --no-filters` matches.
