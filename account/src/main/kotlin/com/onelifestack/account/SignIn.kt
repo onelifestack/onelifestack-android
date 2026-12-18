@@ -131,6 +131,9 @@ class SignIn(
                 cancel()
                 throw SignInFailed(e.error)
             }
+            // before the store publishes the sign-in, so the card never reads a stale email; display only, so a
+            // failed write never fails the sign-in, and an exchange without an email never erases the one kept
+            t.email?.let { e -> runCatching { secrets.putAll(mapOf(Secrets.EMAIL to e.encodeToByteArray())) } }
             val state = tokens.store(t)
             cancel()
             state

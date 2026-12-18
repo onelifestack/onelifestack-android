@@ -1,5 +1,6 @@
 package com.onelifestack.account
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -60,6 +61,63 @@ class HttpTokenEndpointTest {
         answer = { 200 to """{"access_token":"a2","refresh_token":"r2","expires_in":900}""" }
         assertEquals(Tokens("a2", "r2", 900), endpoint.refresh("r1"))
         assertEquals(mapOf("grant_type" to "refresh_token", "client_id" to "ols-android", "refresh_token" to "r1"), form(seen.single()))
+    }
+
+    private fun b64(s: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
+    private fun idToken(payloadJson: String) = "${b64("""{"alg":"RS256"}""")}.${b64(payloadJson)}.sig"
+    private fun answerWith(idToken: String?) {
+        val id = idToken?.let { ""","id_token":"$it"""" }.orEmpty()
+        answer = { 200 to """{"access_token":"a1","refresh_token":"r1","expires_in":899$id}""" }
+    }
+
+    @Test fun exchangeReadsTheEmailClaimFromTheIdToken() = runTest {
+        answerWith(idToken("""{"email":"asha@example.com","name":"Asha"}"""))
+        val t = endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+        assertEquals("asha@example.com", t.email)
+        assertEquals("a1", t.access)
+        assertEquals("r1", t.refresh)
+    }
+
+    @Test fun oddIdTokensGiveNoEmail() = runTest {
+        val odd = listOf(
+            null, "x", "a.b", "a.!!!not-base64!!!.c", idToken("[1,2]"), idToken("not json"),
+            idToken("""{"email":42}"""), idToken("""{"email":"${"a".repeat(295)}@x.io"}"""), idToken("""{"name":"Asha"}"""),
+        )
+        for (id in odd) {
+            answerWith(id)
+            val t = endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+            assertNull("email from $id", t.email)
+            assertEquals("a1", t.access)
+            assertEquals("r1", t.refresh)
+        }
+    }
+
+    @Test fun theEmailIsTrimmedAndOddOnesAreDropped() = runTest {
+        fun email(v: String) = idToken("""{"email":${org.json.JSONObject.quote(v)}}""").let { answerWith(it); runBlocking { endpoint.exchange("c", "v", SignIn.REDIRECT_URI).email } }
+        assertEquals("a@b.c", email("  a@b.c\n"))
+        assertNull(email(""))
+        assertNull(email("   "))
+        assertNull(email("a@b\nc.d"))
+        assertNull(email("a@b\u0000.c"))
+        val at254 = "a".repeat(250) + "@b.c"
+        assertEquals(254, at254.length)
+        assertEquals(at254, email(at254))
+        assertNull(email("a$at254"))
+    }
+
+    @Test fun anOversizedIdTokenFailsTheWholeExchange() = runTest {
+        answerWith(idToken("""{"email":"a@b.c","pad":"${"x".repeat(70 * 1024)}"}"""))
+        try {
+            endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+            fail("an oversized answer was taken")
+        } catch (e: IOException) {
+            // same as any oversized token answer
+        }
+    }
+
+    @Test fun refreshCarriesNoEmail() = runTest {
+        answer = { 200 to """{"access_token":"a2","refresh_token":"r2","expires_in":900}""" }
+        assertNull(endpoint.refresh("r1").email)
     }
 
     @Test fun aRefusedRefreshIsTokenRefused() = runTest {

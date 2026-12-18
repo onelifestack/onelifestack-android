@@ -20,10 +20,10 @@ data class Change(val t: String, val id: String, val hlc: String, val body: Json
         /** The `t` list in contract/README.md "Batch envelope"; ContractReviewTest checks it against the vendored README. */
         val TYPES = setOf("usage_hour", "session", "app_meta", "reminder", "reminder_event", "device_meta", "settings")
 
-        /** Throws [CannotOpen] unless [v] is an object with a known string `t`, a string `id` and a string `hlc`. */
-        fun fromJson(v: JsonValue): Change {
+        /** Throws [CannotOpen] unless [v] is an object with a string `t` in [types], a string `id` and a string `hlc`. */
+        fun fromJson(v: JsonValue, types: Set<String> = TYPES): Change {
             val o = v as? JsonObject ?: throw CannotOpen()
-            val t = o.string("t")?.takeIf { it in TYPES } ?: throw CannotOpen()
+            val t = o.string("t")?.takeIf { it in types } ?: throw CannotOpen()
             return Change(t, o.string("id") ?: throw CannotOpen(), o.string("hlc") ?: throw CannotOpen(), o["body"])
         }
     }
@@ -122,35 +122,5 @@ data class Presence(val state: String, val inUseSince: Long?, val lastInputAt: L
         fun open(dataKey: DataKey, from: String, sealed: String): Presence = openOrFail {
             fromJson(Json.parse(Sealed.open(dataKey.key, B64.decode(sealed), "presence:$from").decodeToString()))
         }
-    }
-}
-
-/** Hybrid logical clock: `<ms, 13 digits>-<counter, 4 digits>-<deviceId>`; never goes backwards. */
-object Hlc {
-    fun now(prev: String?, deviceId: String, nowMs: Long): String {
-        var ms = nowMs
-        var counter = 0
-        val p = prev?.let(::parse)
-        if (p != null && p.first >= nowMs) {
-            ms = p.first
-            counter = p.second + 1
-            if (counter > 9999) { // counter full: carry into the next millisecond
-                ms += 1
-                counter = 0
-            }
-        }
-        return "${ms.toString().padStart(13, '0')}-${counter.toString().padStart(4, '0')}-$deviceId"
-    }
-
-    /** Compare as plain strings. */
-    fun compare(a: String, b: String) = a.compareTo(b)
-
-    /** Null (treated as no prev) unless [h] is 13 ASCII digits, '-', 4 ASCII digits, '-', then the device id. */
-    private fun parse(h: String): Pair<Long, Int>? {
-        if (h.length < 19 || h[13] != '-' || h[18] != '-') return null
-        val ms = h.substring(0, 13)
-        val counter = h.substring(14, 18)
-        if (!ms.all { it in '0'..'9' } || !counter.all { it in '0'..'9' }) return null
-        return ms.toLong() to counter.toInt()
     }
 }

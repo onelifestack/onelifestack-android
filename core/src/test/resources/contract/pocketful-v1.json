@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "hlc": [
+    { "prev": null, "deviceId": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b", "nowMs": 1790000000000, "expect": "1790000000000-0000-3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b" },
+    { "prev": "1790000000500-0003-9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "deviceId": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b", "nowMs": 1790000000000, "expect": "1790000000500-0004-3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b" },
+    { "prev": "1790000000500-9999-9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "deviceId": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b", "nowMs": 1790000000000, "expect": "1790000000501-0000-3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b" },
+    { "prev": "1790000000000-0007-9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "deviceId": "3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b", "nowMs": 1790000000100, "expect": "1790000000100-0000-3f2b8c1e-5a47-4d0e-9b6a-1c2d3e4f5a6b" }
+  ],
+  "ids": {
+    "libraryDeckId": [
+      { "in": "everyday-spanish", "out": "lib:everyday-spanish" }
+    ],
+    "libraryCardUid": [
+      { "in": "everyday-spanish/0001", "out": "lib:everyday-spanish/0001" }
+    ],
+    "libraryCollectionId": [
+      { "in": "Languages", "out": "lib:languages" },
+      { "in": "World history", "out": "lib:world-history" },
+      { "in": " 日本語  Basics! ", "out": "lib:日本語-basics" }
+    ]
+  },
+  "fuzz": [
+    { "uid": "card-1", "key": 145209797 },
+    { "uid": "card-2", "key": 94876940 },
+    { "uid": "lib:everyday-spanish/0001", "key": 1904156566 },
+    { "uid": "", "key": 2166136261 }
+  ],
+  "scheduler": [
+    {
+      "uid": "card-1",
+      "steps": [
+        { "outcome": "Got", "today": 20000, "expect": { "box": 1, "dueDay": 20003, "firstDay": 20000, "lastDay": 20000, "lapses": 0 } },
+        { "outcome": "Got", "today": 20003, "expect": { "box": 2, "dueDay": 20010, "firstDay": 20000, "lastDay": 20003, "lapses": 0 } },
+        { "outcome": "Got", "today": 20010, "expect": { "box": 3, "dueDay": 20025, "firstDay": 20000, "lastDay": 20010, "lapses": 0 } },
+        { "outcome": "Again", "today": 20025, "expect": { "box": 0, "dueDay": 20026, "firstDay": 20000, "lastDay": 20025, "lapses": 1 } }
+      ]
+    },
+    {
+      "uid": "card-2",
+      "steps": [
+        { "outcome": "Easy", "today": 20000, "expect": { "box": 2, "dueDay": 20007, "firstDay": 20000, "lastDay": 20000, "lapses": 0 } }
+      ]
+    }
+  ]
+}
