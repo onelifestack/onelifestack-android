@@ -1,6 +1,9 @@
 # Status
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
+## Shared :core and :account for Pocketful (feature/shared-core-for-pocketful, from develop bbea77e, 2026-12-18)
+`Hlc` moved to its own file; `Change.fromJson(v, types = TYPES)` takes the type set (Well Being's default is unchanged); the vendored `pocketful-v1.json` test vectors are copied from a not yet merged contract commit (see `core/src/test/resources/contract/SOURCE.md`: re-sync after that merges). `:account` reads the account email from the ID token at sign-in (`Tokens.email`, display only; trimmed, 254 chars max, never a crash). Both modules are copied byte-identical into onelifestack-ui (`scripts/check-android-copy.sh` there checks the drift): change here first, then copy. Tests: `:core` 87, `:account` 92, `:wellbeing` 495 (1 skipped), `:app` 514 (1 skipped), lint green. PR open, not merged.
+
 ## Resume here (2026-12-08)
 **MVP state:** all My Digital Well Being and main-app code for the MVP is merged into `develop` (385a578). The device passes (#25) pass on the homelab emulator and the OnePlus 7T (table below). Phase 2b (#13, #15, #19, #23, #25) is closed. Nothing is on `main` or Play yet.
 
