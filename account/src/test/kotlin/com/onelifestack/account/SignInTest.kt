@@ -66,6 +66,22 @@ class SignInTest {
         assertTrue(i.data.toString().isNotEmpty())
     }
 
+    @Test fun signInStoresTheEmail() = runTest {
+        signIn().intent()
+        val state = Pending.read(secrets, now)!!.state
+        endpoint.next = { Tokens(access = FakeTokenEndpoint.jwt("user-1"), refresh = "r1", expiresInSec = 900, email = "asha@example.com") }
+        signIn().complete(redirect("code=c1&state=$state"))
+        assertEquals("asha@example.com", secrets.getString(Secrets.EMAIL))
+    }
+
+    @Test fun signInKeepsAnEarlierEmailWhenThereIsNone() = runTest {
+        secrets.putAll(mapOf(Secrets.EMAIL to "old@example.com".encodeToByteArray()))
+        signIn().intent()
+        val state = Pending.read(secrets, now)!!.state
+        signIn().complete(redirect("code=c1&state=$state"))
+        assertEquals("old@example.com", secrets.getString(Secrets.EMAIL))
+    }
+
     @Test fun stateMismatchRefused() = runTest {
         signIn().intent()
         try {

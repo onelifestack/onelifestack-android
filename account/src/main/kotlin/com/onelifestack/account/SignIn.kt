@@ -132,6 +132,8 @@ class SignIn(
                 throw SignInFailed(e.error)
             }
             val state = tokens.store(t)
+            // an exchange without an email never erases the one already kept
+            t.email?.let { secrets.putAll(mapOf(Secrets.EMAIL to it.encodeToByteArray())) }
             cancel()
             state
         }

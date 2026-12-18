@@ -62,6 +62,40 @@ class HttpTokenEndpointTest {
         assertEquals(mapOf("grant_type" to "refresh_token", "client_id" to "ols-android", "refresh_token" to "r1"), form(seen.single()))
     }
 
+    private fun b64(s: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
+    private fun idToken(payloadJson: String) = "${b64("""{"alg":"RS256"}""")}.${b64(payloadJson)}.sig"
+    private fun answerWith(idToken: String?) {
+        val id = idToken?.let { ""","id_token":"$it"""" }.orEmpty()
+        answer = { 200 to """{"access_token":"a1","refresh_token":"r1","expires_in":899$id}""" }
+    }
+
+    @Test fun exchangeReadsTheEmailClaimFromTheIdToken() = runTest {
+        answerWith(idToken("""{"email":"asha@example.com","name":"Asha"}"""))
+        val t = endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+        assertEquals("asha@example.com", t.email)
+        assertEquals("a1", t.access)
+        assertEquals("r1", t.refresh)
+    }
+
+    @Test fun oddIdTokensGiveNoEmail() = runTest {
+        val odd = listOf(
+            null, "x", "a.b", "a.!!!not-base64!!!.c", idToken("[1,2]"), idToken("not json"),
+            idToken("""{"email":42}"""), idToken("""{"email":"${"a".repeat(295)}@x.io"}"""), idToken("""{"name":"Asha"}"""),
+        )
+        for (id in odd) {
+            answerWith(id)
+            val t = endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+            assertNull("email from $id", t.email)
+            assertEquals("a1", t.access)
+            assertEquals("r1", t.refresh)
+        }
+    }
+
+    @Test fun refreshCarriesNoEmail() = runTest {
+        answer = { 200 to """{"access_token":"a2","refresh_token":"r2","expires_in":900}""" }
+        assertNull(endpoint.refresh("r1").email)
+    }
+
     @Test fun aRefusedRefreshIsTokenRefused() = runTest {
         for (status in listOf(400, 401)) {
             answer = { status to """{"error":"invalid_grant"}""" }

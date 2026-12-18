@@ -12,8 +12,11 @@ import org.json.JSONObject
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 
-/** What the token endpoint gave. [refresh] null: none came back (keep the one held). Never logged. */
-data class Tokens(val access: String, val refresh: String?, val expiresInSec: Long) {
+/**
+ * What the token endpoint gave. [refresh] null: none came back (keep the one held). [email] is the `email` claim of
+ * the ID token of a code exchange (display only), null when there is none. Never logged.
+ */
+data class Tokens(val access: String, val refresh: String?, val expiresInSec: Long, val email: String? = null) {
     override fun toString() = "Tokens(expiresIn=$expiresInSec)"
 }
 
@@ -109,8 +112,27 @@ class HttpTokenEndpoint(
                 o == null -> throw IOException("token endpoint: unreadable answer")
             }
             val access = o!!.optString("access_token").ifEmpty { throw IOException("token endpoint: no access token") }
-            Tokens(access, o.optString("refresh_token").ifEmpty { null }, o.optLong("expires_in", 900))
+            Tokens(access, o.optString("refresh_token").ifEmpty { null }, o.optLong("expires_in", 900), emailOf(o.optString("id_token")))
         }
+    }
+}
+
+/**
+ * The `email` claim of an ID token: the second dot-separated part, base64url, a JSON object, a string of at most 254
+ * characters; null for anything else. The signature is not checked: the token came from the token endpoint over TLS
+ * and the email is only shown, never used for access.
+ */
+internal fun emailOf(idToken: String): String? {
+    val parts = idToken.split('.')
+    if (parts.size != 3) return null
+    return try {
+        val payload = String(java.util.Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+        val email = JSONObject(payload).opt("email") as? String
+        email?.takeIf { it.isNotEmpty() && it.length <= 254 }
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: JSONException) {
+        null
     }
 }
 
