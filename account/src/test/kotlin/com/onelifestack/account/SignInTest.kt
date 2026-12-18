@@ -82,6 +82,32 @@ class SignInTest {
         assertEquals("old@example.com", secrets.getString(Secrets.EMAIL))
     }
 
+    @Test fun aFailedEmailWriteDoesNotFailTheSignIn() = runTest {
+        val mem = MemorySecrets()
+        val failing = object : Secrets by mem {
+            override fun putAll(values: Map<String, ByteArray>) {
+                if (Secrets.EMAIL in values) throw IllegalStateException("disk full")
+                mem.putAll(values)
+            }
+        }
+        val h = TokenHolder(failing, { endpoint }, now = { now })
+        signIn(failing, h).intent()
+        val state = Pending.read(failing, now)!!.state
+        endpoint.next = { Tokens(access = FakeTokenEndpoint.jwt("user-1"), refresh = "r1", expiresInSec = 900, email = "asha@example.com") }
+        assertEquals(AccountState.SignedIn("user-1"), signIn(failing, h).complete(redirect("code=c1&state=$state")))
+        assertNull(mem.getString(Secrets.EMAIL))
+    }
+
+    @Test fun aSecondSignInWithoutAnEmailKeepsTheEarlierOne() = runTest {
+        for (email in listOf<String?>("asha@example.com", null)) {
+            signIn().intent()
+            val state = Pending.read(secrets, now)!!.state
+            endpoint.next = { Tokens(access = FakeTokenEndpoint.jwt("user-1"), refresh = "r1", expiresInSec = 900, email = email) }
+            signIn().complete(redirect("code=c1&state=$state"))
+        }
+        assertEquals("asha@example.com", secrets.getString(Secrets.EMAIL))
+    }
+
     @Test fun stateMismatchRefused() = runTest {
         signIn().intent()
         try {

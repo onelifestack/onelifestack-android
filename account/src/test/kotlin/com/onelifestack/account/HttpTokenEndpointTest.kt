@@ -1,5 +1,6 @@
 package com.onelifestack.account
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -88,6 +89,29 @@ class HttpTokenEndpointTest {
             assertNull("email from $id", t.email)
             assertEquals("a1", t.access)
             assertEquals("r1", t.refresh)
+        }
+    }
+
+    @Test fun theEmailIsTrimmedAndOddOnesAreDropped() = runTest {
+        fun email(v: String) = idToken("""{"email":${org.json.JSONObject.quote(v)}}""").let { answerWith(it); runBlocking { endpoint.exchange("c", "v", SignIn.REDIRECT_URI).email } }
+        assertEquals("a@b.c", email("  a@b.c\n"))
+        assertNull(email(""))
+        assertNull(email("   "))
+        assertNull(email("a@b\nc.d"))
+        assertNull(email("a@b\u0000.c"))
+        val at254 = "a".repeat(250) + "@b.c"
+        assertEquals(254, at254.length)
+        assertEquals(at254, email(at254))
+        assertNull(email("a$at254"))
+    }
+
+    @Test fun anOversizedIdTokenFailsTheWholeExchange() = runTest {
+        answerWith(idToken("""{"email":"a@b.c","pad":"${"x".repeat(70 * 1024)}"}"""))
+        try {
+            endpoint.exchange("c1", "v".repeat(43), SignIn.REDIRECT_URI)
+            fail("an oversized answer was taken")
+        } catch (e: IOException) {
+            // same as any oversized token answer
         }
     }
 

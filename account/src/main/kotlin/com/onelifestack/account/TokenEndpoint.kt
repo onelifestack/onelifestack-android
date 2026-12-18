@@ -120,7 +120,8 @@ class HttpTokenEndpoint(
 /**
  * The `email` claim of an ID token: the second dot-separated part, base64url, a JSON object, a string of at most 254
  * characters; null for anything else. The signature is not checked: the token came from the token endpoint over TLS
- * and the email is only shown, never used for access.
+ * and the email is only shown, never used for access. It is trimmed; blank, or with a control character, is null.
+ * An answer over 64 KiB (an oversized ID token included) is refused whole by [json], like any token answer.
  */
 internal fun emailOf(idToken: String): String? {
     val parts = idToken.split('.')
@@ -128,7 +129,7 @@ internal fun emailOf(idToken: String): String? {
     return try {
         val payload = String(java.util.Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
         val email = JSONObject(payload).opt("email") as? String
-        email?.takeIf { it.isNotEmpty() && it.length <= 254 }
+        email?.trim()?.takeIf { it.isNotEmpty() && it.length <= 254 && it.none { c -> c.isISOControl() } }
     } catch (e: IllegalArgumentException) {
         null
     } catch (e: JSONException) {
