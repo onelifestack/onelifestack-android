@@ -1,4 +1,4 @@
-/* My Digital Well Being site: small progressive enhancements. Every page is complete without this file. */
+/* My Digital Wellbeing site: small progressive enhancements. Every page is complete without this file. */
 (() => {
   const d = document, root = d.documentElement;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;

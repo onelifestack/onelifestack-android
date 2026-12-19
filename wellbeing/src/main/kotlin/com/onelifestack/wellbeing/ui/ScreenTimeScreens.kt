@@ -102,11 +102,11 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
                 Onboarding.Step.USAGE -> {
                     IconTile(OlsIcons.Hourglass, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, size = 64.dp, corner = 20.dp)
                     StepHead(n, "See your screen time")
-                    Lead("My Digital Well Being counts how long you spend in each app on this ${Device.word}, so you can see your day.")
+                    Lead("My Digital Wellbeing counts how long you spend in each app on this ${Device.word}, so you can see your day.")
                     Lead("Android calls this Usage Access. It is asked for this app on its own: turning it on for another app doesn't turn it on here. What it counts is kept encrypted on this ${Device.word}.")
                     Lead(
-                        if (Device.tv) "On the next screen (some TVs call it App usage data), find My Digital Well Being and turn it on. Then press Back."
-                        else "On the next screen, find My Digital Well Being and turn on usage access. Then come back here.",
+                        if (Device.tv) "On the next screen (some TVs call it App usage data), find My Digital Wellbeing and turn it on. Then press Back."
+                        else "On the next screen, find My Digital Wellbeing and turn on usage access. Then come back here.",
                     )
                     RestrictedSettingsHelp()
                     s.note?.let { Error(it) }
@@ -114,7 +114,7 @@ internal fun OnboardScreen(model: AppController, s: Screen.Onboard) {
                 Onboarding.Step.NOTIFICATIONS -> {
                     IconTile(Icons.Rounded.Notifications, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, size = 64.dp, corner = 20.dp)
                     StepHead(n, "Reminders")
-                    Lead("My Digital Well Being can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
+                    Lead("My Digital Wellbeing can remind you to drink water, take a break or rest your eyes. To show reminders it needs to send notifications.")
                     Lead("A reminder shows only the text you give it. It never shows your screen time.")
                 }
                 else -> {
@@ -351,7 +351,7 @@ private fun NewUserCard(model: AppController) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("See where your day goes", style = MaterialTheme.typography.headlineSmall)
-                Text("Screen time is off: Usage Access isn't on for My Digital Well Being, so time on this ${Device.word} isn't being counted. Missing time is shown as missing, not as zero.", style = MaterialTheme.typography.bodyMedium)
+                Text("Screen time is off: Usage Access isn't on for My Digital Wellbeing, so time on this ${Device.word} isn't being counted. Missing time is shown as missing, not as zero.", style = MaterialTheme.typography.bodyMedium)
             }
             Ring(Modifier.size(84.dp))
         }
@@ -505,7 +505,7 @@ internal fun RestrictedSettingsHelp() {
             Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("If Android says this setting is restricted", style = MaterialTheme.typography.titleSmall)
-                Text("Open Settings, then Apps, then My Digital Well Being. Tap the three dots at the top, choose \"Allow restricted settings\" and confirm. Then turn on Usage Access again.", style = MaterialTheme.typography.bodyMedium)
+                Text("Open Settings, then Apps, then My Digital Wellbeing. Tap the three dots at the top, choose \"Allow restricted settings\" and confirm. Then turn on Usage Access again.", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

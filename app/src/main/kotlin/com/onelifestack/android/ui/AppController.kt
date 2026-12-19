@@ -98,7 +98,7 @@ class AppController(
         suspend fun checkReminders() = Unit
 
         /**
-         * My Digital Well Being imported this phone's screen time and reminders and is installed (p2b Task 4): Home
+         * My Digital Wellbeing imported this phone's screen time and reminders and is installed (p2b Task 4): Home
          * points there, and the Screen time and Reminders tabs are gone. Reads a file: off the main thread.
          */
         fun handedOver(): Boolean = false
@@ -110,7 +110,7 @@ class AppController(
         fun handedOverChanges(): kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.emptyFlow()
 
         /**
-         * Handed over while this app's sync was on, and My Digital Well Being's sync is off: this phone's screen time no
+         * Handed over while this app's sync was on, and My Digital Wellbeing's sync is off: this phone's screen time no
          * longer reaches the account until it is turned on there (review #2). Reads a file: off the main thread.
          */
         fun syncGap(): Boolean = false
@@ -145,7 +145,7 @@ class AppController(
     @Volatile private var syncGap = false
 
     /**
-     * My Digital Well Being took screen time and reminders over on this phone ([ScreenTime.handedOver]), watched as it
+     * My Digital Wellbeing took screen time and reminders over on this phone ([ScreenTime.handedOver]), watched as it
      * changes and read again with each Home read: the bar drops Screen time and Reminders, Home points there.
      */
     val handedOverState: StateFlow<Boolean> = _handedOver
@@ -166,7 +166,7 @@ class AppController(
         }
     }
 
-    /** The screens My Digital Well Being has taken over: never shown here once it has. */
+    /** The screens My Digital Wellbeing has taken over: never shown here once it has. */
     private fun Screen.movedToWellbeing() = this is Screen.Time || this is Screen.AppDetail || this is Screen.Reminders || this is Screen.EditReminder
 
     /** Every tab screen is shown through here: one of the moved screens, once handed over, lands on Home instead. */
@@ -672,7 +672,7 @@ class AppController(
                 throw e
             }
             this.email = s.reply.user.email
-            // an account made just now in the browser, or used only in My Digital Well Being (no keyed device, no check):
+            // an account made just now in the browser, or used only in My Digital Wellbeing (no keyed device, no check):
             // its recovery code is made here
             val fresh = flows.freshForEmptyAccount(s)
             _screen.value = if (fresh != null) Screen.ShowRecovery(fresh) else Screen.EnterRecovery(s, empty = false)
@@ -770,7 +770,7 @@ class AppController(
                 refreshHome()
             }
             Tab.DEVICES -> goDevices()
-            // handed over to My Digital Well Being: these two are gone (a stale tap lands on Home)
+            // handed over to My Digital Wellbeing: these two are gone (a stale tap lands on Home)
             Tab.TIME -> if (handedOver) _screen.value = home() else t?.goTime()
             Tab.REMINDERS -> if (handedOver) _screen.value = home() else t?.goReminders()
             Tab.SETTINGS -> t?.goSettings()

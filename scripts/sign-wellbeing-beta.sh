@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Signs My Digital Well Being's release APK with its separate BETA key (not the suite key), for the download on the
+# Signs My Digital Wellbeing's release APK with its separate BETA key (not the suite key), for the download on the
 # marketing page (https://wellbeing.onelifestack.com/about). Modelled on Pocketful's scripts/sign-beta.sh.
 #   ./gradlew :wellbeing:assembleBeta && scripts/sign-wellbeing-beta.sh <beta-number>
 # Key: ~/keys/wellbeing-beta.jks with its passphrase in ~/keys/wellbeing-beta.pass (both mode 600, outside the repo).
@@ -13,7 +13,7 @@ ks="$HOME/keys/wellbeing-beta.jks"; pass="$HOME/keys/wellbeing-beta.pass"
 [ -f "$ks" ] && [ -f "$pass" ] || { echo "Missing $ks or $pass" >&2; exit 1; }
 src=wellbeing/build/outputs/apk/beta/wellbeing-beta-unsigned.apk
 version="$("$tools/aapt2" dump badging "$src" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)-beta.$beta"
-out="wellbeing/build/outputs/apk/beta/my-digital-well-being-$version.apk"
+out="wellbeing/build/outputs/apk/beta/my-digital-wellbeing-$version.apk"
 export BETA_PASS="$(cat "$pass")"
 aligned="$(mktemp --suffix=.apk)"; trap 'rm -f "$aligned"' EXIT
 "$tools/zipalign" -f -p 4 "$src" "$aligned"

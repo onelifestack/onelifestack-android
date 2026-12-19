@@ -4,7 +4,7 @@ import com.onelifestack.android.usage.LocalStore
 import com.onelifestack.core.handover.Handover
 
 /**
- * What [HandoverProvider] answers My Digital Well Being from (p2b Task 4), over this app's pieces. Pure: the JVM tests
+ * What [HandoverProvider] answers My Digital Wellbeing from (p2b Task 4), over this app's pieces. Pure: the JVM tests
  * drive it with a memory store. [self]: this phone's device id while an account is here (null: nothing to hand over,
  * no database opened). [mark]: the wellbeing app imported; this app stops counting and reminding. [syncOn]: this app's
  * sync is on (it is signed in when [self] isn't null). [wellbeingSync]: keeps what the wellbeing app says of its own

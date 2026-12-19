@@ -79,7 +79,7 @@ object ReminderNotifier {
     fun dismiss(context: Context, reminderId: String, slot: String) =
         NotificationManagerCompat.from(context).cancel(TAG, id(reminderId, slot))
 
-    /** Every reminder of this app still up (the handover to My Digital Well Being). */
+    /** Every reminder of this app still up (the handover to My Digital Wellbeing). */
     fun dismissAll(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.activeNotifications.filter { it.tag == TAG }.forEach { nm.cancel(TAG, it.id) }

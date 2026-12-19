@@ -28,7 +28,7 @@ enum class Tab(val label: String) {
     HOME("Home"), TIME("Screen time"), REMINDERS("Reminders"), DEVICES("Devices"), SETTINGS("Settings");
 
     companion object {
-        /** The bar's tabs: without Screen time and Reminders once My Digital Well Being took them over. */
+        /** The bar's tabs: without Screen time and Reminders once My Digital Wellbeing took them over. */
         fun shown(handedOver: Boolean): List<Tab> = if (handedOver) entries - setOf(TIME, REMINDERS) else entries
     }
 }

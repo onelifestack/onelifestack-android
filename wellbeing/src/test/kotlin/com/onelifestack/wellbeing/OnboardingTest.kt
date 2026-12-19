@@ -28,7 +28,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * My Digital Well Being's first open and its privacy rules, through the app controller with fakes:
+ * My Digital Wellbeing's first open and its privacy rules, through the app controller with fakes:
  * - Usage Access is explained before the system settings page opens, and only this app's own grant counts;
  * - the sync switch shows the privacy copy first, and nothing turns sync on without a turn-on wired (SyncSettingsTest
  *   has the real one);
@@ -143,7 +143,7 @@ class OnboardingTest {
         advanceUntilIdle()
         val s = c.now() as Screen.Onboard
         assertEquals(Onboarding.Step.USAGE, s.step)
-        assertTrue(s.note!!.contains("My Digital Well Being"))
+        assertTrue(s.note!!.contains("My Digital Wellbeing"))
         phone.access = true
         c.onStart() // back from settings
         advanceUntilIdle()

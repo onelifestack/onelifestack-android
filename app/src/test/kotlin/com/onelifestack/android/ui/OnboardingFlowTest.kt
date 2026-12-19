@@ -326,7 +326,7 @@ class OnboardingFlowTest {
     }
 
     /**
-     * p2b Task 4: once My Digital Well Being has imported, Home points there, reads no screen time, the bar has no
+     * p2b Task 4: once My Digital Wellbeing has imported, Home points there, reads no screen time, the bar has no
      * Screen time or Reminders tab, and a stale tap on either lands on Home. The account's sync still runs.
      */
     @Test fun afterTheHandoverHomePointsToWellbeingAndTheTwoTabsAreGone() = runTest {
@@ -355,7 +355,7 @@ class OnboardingFlowTest {
     }
 
     /**
-     * Review #2: handed over while this app synced, with My Digital Well Being's sync declined: the "moved" block says
+     * Review #2: handed over while this app synced, with My Digital Wellbeing's sync declined: the "moved" block says
      * this phone's screen time no longer reaches the account; once sync is on there, it no longer says so.
      */
     @Test fun theMovedBlockSaysPlainlyWhenScreenTimeNoLongerReachesTheAccount() = runTest {
@@ -368,7 +368,7 @@ class OnboardingFlowTest {
         runCurrent()
         val home = c.screen.value as Screen.Home
         assertTrue(home.handedOver && home.syncGap)
-        st.gap = false // turned on in My Digital Well Being
+        st.gap = false // turned on in My Digital Wellbeing
         c.onStart()
         runCurrent()
         assertTrue(!(c.screen.value as Screen.Home).syncGap)
@@ -435,7 +435,7 @@ class OnboardingFlowTest {
         assertTrue(c.screen.value is Screen.Reminders)
 
         st.handed = true
-        st.handedFlow.value = true // My Digital Well Being imported, through the provider
+        st.handedFlow.value = true // My Digital Wellbeing imported, through the provider
         runCurrent()
         assertTrue("left for Home at once", (c.screen.value as Screen.Home).handedOver)
         assertTrue(c.handedOverState.value)

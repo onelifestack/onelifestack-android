@@ -11,7 +11,7 @@ import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-/** Once My Digital Well Being has imported, this app's reminders stop: no notification, no `fired`, no alarm. */
+/** Once My Digital Wellbeing has imported, this app's reminders stop: no notification, no `fired`, no alarm. */
 class HandedOverRemindersTest {
     private fun at(hh: Int, mm: Int) = LocalDateTime.of(2026, 12, 1, hh, mm).toInstant(ZoneOffset.UTC).toEpochMilli()
 

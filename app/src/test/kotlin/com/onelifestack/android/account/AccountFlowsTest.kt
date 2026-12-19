@@ -87,7 +87,7 @@ class AccountFlowsTest {
     }
 
     /**
-     * Device pass finding 1: an account first used in My Digital Well Being (web sign-ins and the wellbeing app
+     * Device pass finding 1: an account first used in My Digital Wellbeing (web sign-ins and the wellbeing app
      * register keyless everyday devices, docs/API.md "Devices") has devices but no vault check. Keyless devices can't
      * hold a root, so they don't block: the main app makes the account's code as for an empty account, and claims it.
      */

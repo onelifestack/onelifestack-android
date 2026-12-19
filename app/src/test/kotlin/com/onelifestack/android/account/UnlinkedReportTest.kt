@@ -13,7 +13,7 @@ import org.junit.Test
 import java.io.IOException
 
 /**
- * What the main app does when My Digital Well Being reports a 401 `device_unlinked` for the shared sign-in
+ * What the main app does when My Digital Wellbeing reports a 401 `device_unlinked` for the shared sign-in
  * ([com.onelifestack.account.IAccount.unlinked] → [TokenHolder.signOutUnlinked]) (PR #38 review): its shared sign-in
  * ends (the tokens go, every bound app hears signed out), and on its next start it asks to sign in again. Nothing of
  * its own data is erased by the report: the root, the device and the keys stay.

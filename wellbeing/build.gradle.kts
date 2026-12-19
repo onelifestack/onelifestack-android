@@ -1,7 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// My Digital Well Being (phase 2b): screen time and reminders, out of the main app. Works fully without an account;
+// My Digital Wellbeing (phase 2b): screen time and reminders, out of the main app. Works fully without an account;
 // signed in (the main app's sign-in, or this app's own), the person may turn on everyday sync with the account's server.
 plugins {
     alias(libs.plugins.android.application)

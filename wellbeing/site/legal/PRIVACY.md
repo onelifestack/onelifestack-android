@@ -1,8 +1,8 @@
-# My Digital Well Being privacy policy
+# My Digital Wellbeing privacy policy
 
 _Last updated: 2026-12-07. Plain words first; nothing here is hidden in small print._
 
-**My Digital Well Being works without an account. On your phone, your screen time and reminders stay on the phone unless you sign in and turn sync on. Sync is off until you switch it on, and you can delete everything at any time.**
+**My Digital Wellbeing works without an account. On your phone, your screen time and reminders stay on the phone unless you sign in and turn sync on. Sync is off until you switch it on, and you can delete everything at any time.**
 
 ## What the app reads {#reads}
 - **Screen time.** With Usage Access, which you turn on yourself in your phone's settings, Android tells the app which app was on screen, when, and for how long, and how many times you picked the phone up. The desktop app counts the same on your computer.
@@ -29,7 +29,7 @@ When a device syncs, it also tells the server whether it is in use right now and
 
 ## How it is protected {#protected}
 - Everything travels over an encrypted connection (HTTPS). The app refuses unencrypted connections.
-- **Synced data is not end-to-end encrypted.** Our server can read it: that is how your screen time and reminders can show in the web app and on your other devices. We use it only to run My Digital Well Being for you.
+- **Synced data is not end-to-end encrypted.** Our server can read it: that is how your screen time and reminders can show in the web app and on your other devices. We use it only to run My Digital Wellbeing for you.
 - Every request is checked against your account: no one else can read or change your data through the app.
 - On your phone, the app's database is encrypted, as above.
 
@@ -58,7 +58,7 @@ When a device syncs, it also tells the server whether it is in use right now and
 - **The OneLifeStack account on this phone:** to use the sign-in the OneLifeStack app already holds, so you sign in once. Only apps from us can use it.
 
 ## Children {#children}
-My Digital Well Being is not made for children under 13, and we don't knowingly keep an account for one.
+My Digital Wellbeing is not made for children under 13, and we don't knowingly keep an account for one.
 
 ## Changes {#changes}
 If this ever changes, we will say so on this page before it takes effect, with the date at the top.

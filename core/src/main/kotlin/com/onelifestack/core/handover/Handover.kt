@@ -11,7 +11,7 @@ import com.onelifestack.core.contract.JsonValue
 import com.onelifestack.core.sync.Field
 
 /**
- * The handover from the main app (com.onelifestack.app) to My Digital Well Being (p2b Task 4): the main app's provider
+ * The handover from the main app (com.onelifestack.app) to My Digital Wellbeing (p2b Task 4): the main app's provider
  * answers [STATE], [PAGE] and [IMPORTED] through `ContentResolver.call`, only to apps signed with the same key. Rows are
  * this phone's own (device ids left out: the wellbeing app files them under its own id), as JSON pages of at most
  * [PAGE_ROWS] rows (a Bundle crosses a binder, which takes about 1 MB), each page following the last one's key.

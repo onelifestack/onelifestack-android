@@ -739,7 +739,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
                 val allowed = ReminderNotifier.canShow(context)
                 ListRow(
                     if (allowed) "Notification settings" else "Turn on notifications",
-                    support = if (allowed) "Reminders can show on this ${Device.word}." else "Notifications are off for My Digital Well Being, so reminders can't show on this ${Device.word}.",
+                    support = if (allowed) "Reminders can show on this ${Device.word}." else "Notifications are off for My Digital Wellbeing, so reminders can't show on this ${Device.word}.",
                     onClick = { openNotificationSettings(context) },
                     lead = { Icon(Icons.Rounded.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                     trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
@@ -837,7 +837,7 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         }
 
         SubHead("About")
-        Panel(Tone.LOW, padding = 8.dp) { ListRow("My Digital Well Being", support = "Version ${v.version}") }
+        Panel(Tone.LOW, padding = 8.dp) { ListRow("My Digital Wellbeing", support = "Version ${v.version}") }
     })
     if (s.busy) Busy()
 }

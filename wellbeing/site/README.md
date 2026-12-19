@@ -1,6 +1,6 @@
-# My Digital Well Being website
+# My Digital Wellbeing website
 
-Static marketing and privacy site for My Digital Well Being, built the same way as My Battery's and Pocketful's
+Static marketing and privacy site for My Digital Wellbeing, built the same way as My Battery's and Pocketful's
 (`python3 build.py`, standard library only, published by a script to a public `-site` repo on GitHub Pages). The look is
 the app's Classic palette (`wellbeing/.../ui/Theme.kt`), light and dark via `prefers-color-scheme`, system fonts. No
 trackers, no cookies, no third-party requests.
@@ -85,7 +85,7 @@ refuses to run without `LAUNCH_CHECKLIST=done`. If a line can't be ticked, chang
 - [ ] **The address**: `DOMAIN` in `build.py` is the one the owner chose (it becomes `CNAME`, canonical URLs and
   the Play Console privacy and deletion URLs).
 - [ ] **The policy's owner items**: `EMAIL` (`hello@onelifestack.com`) is a mailbox someone reads; account deletion by
-  email, "not made for children under 13" and "we use it only to run My Digital Well Being" are the owner's policy.
+  email, "not made for children under 13" and "we use it only to run My Digital Wellbeing" are the owner's policy.
 - [ ] **The build passes**: `python3 wellbeing/site/build.py` exits 0; then look at home, privacy and support at
   360 px, light and dark, and with large text.
 
@@ -104,5 +104,5 @@ refuses to run without `LAUNCH_CHECKLIST=done`. If a line can't be ticked, chang
 Home copy lives in `build.py` (`FEATURES`, `REMINDERS`, `SURFACES`, `KEEP`, `NEVER`, `FAQ`, `support()`); the privacy
 policy in `legal/PRIVACY.md`. Every claim is meant to match the code on `develop` (and, for the server side, the
 web repo's notes on everyday data), except the ones listed in **Before publishing**, which wait on named issues.
-Change the copy when the code changes. The site says "No ads", not "free": whether My Digital Well Being stays free
+Change the copy when the code changes. The site says "No ads", not "free": whether My Digital Wellbeing stays free
 (a Pro may come later) is the owner's call.

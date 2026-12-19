@@ -104,7 +104,7 @@ class ScreenTimeService private constructor(
     private fun store() = RoomLocalStore(LocalDb.get(app, secrets))
 
     /**
-     * My Digital Well Being imported this phone's screen time and reminders and is still installed (p2b Task 4): this
+     * My Digital Wellbeing imported this phone's screen time and reminders and is still installed (p2b Task 4): this
      * app then reads no usage and shows no reminder, and Home points there. Reads a file: off the main thread.
      */
     private val handedOverMark = HandedOver.of(app)
@@ -249,7 +249,7 @@ class ScreenTimeService private constructor(
     /** Reads what's new, then today. Null while no account is on this phone (nothing to count for). */
     override suspend fun refresh(): Today? {
         if (secrets.get(Secrets.ROOT) == null) return null
-        if (handedOver()) return null // counted by My Digital Well Being now
+        if (handedOver()) return null // counted by My Digital Wellbeing now
         val r = reader()
         r.read()
         return r.today()
@@ -276,7 +276,7 @@ class ScreenTimeService private constructor(
     /** One read, one sync round (others' events and edits arrive), then one reminder check, for the job. */
     suspend fun readAndSync() {
         if (secrets.get(Secrets.ROOT) == null) return
-        if (!handedOver()) try { // handed over: My Digital Well Being counts this phone's use
+        if (!handedOver()) try { // handed over: My Digital Wellbeing counts this phone's use
             reader().read()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
