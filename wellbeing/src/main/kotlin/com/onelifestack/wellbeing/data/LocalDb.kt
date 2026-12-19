@@ -322,7 +322,7 @@ class RoomLocalStore(private val db: LocalDb) : LocalStore {
         dao.clearReminders(); dao.clearSettings(); dao.clearEvents(); dao.clearOutbox()
     }
 
-    private fun AppEntity.toRec() = AppRec(appId, name, category, hlc)
+    private fun AppEntity.toRec() = AppRec(appId, AppNames.current(name), category, hlc)
     private fun SessionEntity.toRec() = SessionRec(id, deviceId, appId, start, end, hlc)
     private fun DeviceEntity.toRec() = DeviceRec(deviceId, name, kind, usageUntil, tracking, RowJson.pickups(pickups), hlc)
 
