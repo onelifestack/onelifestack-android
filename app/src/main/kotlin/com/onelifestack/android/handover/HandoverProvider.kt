@@ -12,7 +12,7 @@ import com.onelifestack.android.usage.ScreenTimeService
 import com.onelifestack.core.handover.Handover
 
 /**
- * The handover to My Digital Well Being (p2b Task 4): this phone's screen-time history and the reminders, read-only,
+ * The handover to My Digital Wellbeing (p2b Task 4): this phone's screen-time history and the reminders, read-only,
  * through `ContentResolver.call` ([Handover.STATE], [Handover.PAGE], [Handover.IMPORTED], [Handover.SYNC]). Exported with the signature
  * permission `com.onelifestack.permission.ACCOUNT`; and since Android doesn't apply a provider's permissions to
  * `call()`, every call checks the caller's signing key itself: only apps signed with the shared OneLifeStack key are

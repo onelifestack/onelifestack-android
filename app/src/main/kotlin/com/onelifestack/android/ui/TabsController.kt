@@ -61,7 +61,7 @@ class TabsController(
     /** This phone was unlinked here (by its own Unlink): the app wipes and goes to Welcome. */
     private val removedHere: suspend () -> Unit,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
-    /** My Digital Well Being took the reminders over: no reminder is saved, deleted or switched here (review #4). */
+    /** My Digital Wellbeing took the reminders over: no reminder is saved, deleted or switched here (review #4). */
     private val handedOver: () -> Boolean = { false },
 ) {
     /** Handed over: the write is refused and Reminders is left ([show] lands on Home). True when refused. */
@@ -366,6 +366,6 @@ class TabsController(
         const val DELETED_ELSEWHERE = "This reminder was deleted on another device."
 
         /** Never seen in the app (the screen lands on Home, which says where reminders are now); for a bare controller. */
-        const val MOVED_TO_WELLBEING = "Reminders are in My Digital Well Being now."
+        const val MOVED_TO_WELLBEING = "Reminders are in My Digital Wellbeing now."
     }
 }

@@ -59,7 +59,7 @@ data class Ping(val usageUntil: Long?, val inUseSince: Long?) {
 }
 
 /**
- * Everyday sync of My Digital Well Being (plan p2a; the web's `wellbeing/sync.ts`, rule for rule). One round:
+ * Everyday sync of My Digital Wellbeing (plan p2a; the web's `wellbeing/sync.ts`, rule for rule). One round:
  *   choice   the person's sync choice (kv `everyday.sync`) off: nothing at all, not even a call
  *   list     the account's devices: this one missing = unlinked; its sync off = paused (no pull, no push)
  *   pull     the account's plain change log after the cursor (kv `everyday.cursor`), page by page, each merged

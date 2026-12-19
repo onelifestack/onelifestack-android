@@ -4,7 +4,7 @@ build = "./gradlew assembleDebug assembleDebugAndroidTest"
 apk = "app/build/outputs/apk/debug/app-debug.apk"
 test_apk = "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 
-# The second app in this repository: My Digital Well Being (the :wellbeing module).
+# The second app in this repository: My Digital Wellbeing (the :wellbeing module).
 [wellbeing]
 package = "com.onelifestack.wellbeing"
 kan_card = "My Digital Well Being"

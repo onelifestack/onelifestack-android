@@ -2,10 +2,10 @@
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
 ## Shared :core and :account for Pocketful (feature/shared-core-for-pocketful, from develop bbea77e, 2026-12-18)
-`Hlc` moved to its own file; `Change.fromJson(v, types = TYPES)` takes the type set (Well Being's default is unchanged); the vendored `pocketful-v1.json` test vectors are copied from a not yet merged contract commit (see `core/src/test/resources/contract/SOURCE.md`: re-sync after that merges). `:account` reads the account email from the ID token at sign-in (`Tokens.email`, display only; trimmed, 254 chars max, never a crash). Both modules are copied byte-identical into onelifestack-ui (`scripts/check-android-copy.sh` there checks the drift): change here first, then copy. Tests: `:core` 87, `:account` 92, `:wellbeing` 495 (1 skipped), `:app` 514 (1 skipped), lint green. PR open, not merged.
+`Hlc` moved to its own file; `Change.fromJson(v, types = TYPES)` takes the type set (Wellbeing's default is unchanged); the vendored `pocketful-v1.json` test vectors are copied from a not yet merged contract commit (see `core/src/test/resources/contract/SOURCE.md`: re-sync after that merges). `:account` reads the account email from the ID token at sign-in (`Tokens.email`, display only; trimmed, 254 chars max, never a crash). Both modules are copied byte-identical into onelifestack-ui (`scripts/check-android-copy.sh` there checks the drift): change here first, then copy. Tests: `:core` 87, `:account` 92, `:wellbeing` 495 (1 skipped), `:app` 514 (1 skipped), lint green. PR open, not merged.
 
 ## Resume here (2026-12-08)
-**MVP state:** all My Digital Well Being and main-app code for the MVP is merged into `develop` (385a578). The device passes (#25) pass on the homelab emulator and the OnePlus 7T (table below). Phase 2b (#13, #15, #19, #23, #25) is closed. Nothing is on `main` or Play yet.
+**MVP state:** all My Digital Wellbeing and main-app code for the MVP is merged into `develop` (385a578). The device passes (#25) pass on the homelab emulator and the OnePlus 7T (table below). Phase 2b (#13, #15, #19, #23, #25) is closed. Nothing is on `main` or Play yet.
 
 **Waiting on the owner (decide or do):**
 1. The handover screen's "Sync with your account" switch starts ON. Should it start off (to keep sync optional)? (#40 item 1)
@@ -169,7 +169,7 @@ The emulator pass's seven findings, rulings as given, one commit each with its t
 the device pass; no emulator or adb was run here.
 1. **Main app sign-in on a web-first account** (4bc4ecd): "empty" (fresh code allowed) now counts only *keyed*
    devices (`DeviceView.keyed`, both keys present), in the sign-in snapshot and in the claim's re-read
-   (`writeCheckAsFirst`). Signal and why it is safe: My Digital Well Being's web sign-ins and app register
+   (`writeCheckAsFirst`). Signal and why it is safe: My Digital Wellbeing's web sign-ins and app register
    *keyless* everyday devices (`everyday: true`, no keys; the server sends `boxPub`/`signPub` null). A root reaches a
    device only by being made there, by a typed code (needs the check) or by pairing (the claimer's keyed device), so a
    keyless device can never hold one. A keyed device without a check still blocks (it may hold a root that never wrote
@@ -457,7 +457,7 @@ applied: `gh pr edit` was refused to this worker, so the worker applies it. Each
 was pushed.
 | Ruling | What changed | Test |
 |---|---|---|
-| 1 Sync gap | Main app: `Handover.State.syncOn`; the wellbeing app sends its sync on STATE and IMPORTED; the moved block says "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account…". Wellbeing: Home's handover card asks first ("Bring them over"), and when the main app syncs and this app doesn't, it says so and offers sync, switched on. Declined: the card says what happens once moved, then the gap, each with "Turn sync on" | `HandoverOfferTest`, `HandoverCardTest`, `OnboardingFlowTest.theMovedBlockSaysPlainly…`, `HandedOverTest`, `HandoverAnswersTest` |
+| 1 Sync gap | Main app: `Handover.State.syncOn`; the wellbeing app sends its sync on STATE and IMPORTED; the moved block says "Sync is off in My Digital Wellbeing, so this phone's screen time no longer reaches your account…". Wellbeing: Home's handover card asks first ("Bring them over"), and when the main app syncs and this app doesn't, it says so and offers sync, switched on. Declined: the card says what happens once moved, then the gap, each with "Turn sync on" | `HandoverOfferTest`, `HandoverCardTest`, `OnboardingFlowTest.theMovedBlockSaysPlainly…`, `HandedOverTest`, `HandoverAnswersTest` |
 | 2 Fail open | `Lookup.Unknown`, a timeout, an exception or a main app too old to ask: this app shows its own reminders | `OneNotificationPerSlotTest`, `MainAppAskTest` |
 | 3 Screens react | The main app watches the mark (`HandedOver.changes()`): Reminders, Screen time and their pages leave for Home, the tabs go, Back skips them, saves are refused | `OnboardingFlowTest.aHandoverWhileRemindersIsOpen…`, `aScreenTimeReadStartedBeforeTheHandover…` |
 | 4 Re-import | Once handed over, `state()` reports `hasData` without opening the database; the wellbeing app imports again and tells again | `HandoverAnswersTest`, `ImportFromMainAppTest.handedOverThereButNoMarksHere…` (passed without a wellbeing change) |
@@ -499,11 +499,11 @@ ruling 1's "handover screen" together with ruling 5's "after the user says yes".
   below about an old main app is reversed: it now gives **two** notifications per slot, not none.
 - **Main app (`:app`)**: `HandoverProvider` (authority `com.onelifestack.app.handover`, `call()` only, no query or
   writes) hands this phone's own usage hours, sessions, pickups and reminder events, the app names, and the reminders
-  and settings over to My Digital Well Being. It is exported under the signature permission
+  and settings over to My Digital Wellbeing. It is exported under the signature permission
   `com.onelifestack.permission.ACCOUNT`, and every call checks the caller's signing key, because Android doesn't apply
   a provider's permissions to `call()`. When the wellbeing app says it imported, the `HandedOver` mark
   (SharedPreferences `handover`) stops usage reads and reminders: no tick, the alarm is cancelled and the
-  notifications are cleared. Home then says "Screen time has moved to My Digital Well Being" and has an Open button.
+  notifications are cleared. Home then says "Screen time has moved to My Digital Wellbeing" and has an Open button.
   The bar loses Screen time and Reminders, and sync still runs. Uninstalling the wellbeing app brings both back.
 - **Wellbeing (`:wellbeing`)**: `ImportFromMainApp` runs after onboarding, on each start and job, until it's done.
   (Superseded by ruling 5 above: after the yes, then on the job only, never on a start.)
@@ -676,7 +676,7 @@ ruling 1's "handover screen" together with ruling 5's "after the user says yes".
   PRs (#32, #35), not on its `develop`. The desktop code itself was not readable from this session (`gh api` and code
   search refused), so that is judged from the PR list, not the code.
   For the owner (policy, not code): account deletion by email, "not made for children under 13", "we use it only to
-  run My Digital Well Being", and whether `hello@onelifestack.com` is the address to show; "free" (the site now says
+  run My Digital Wellbeing", and whether `hello@onelifestack.com` is the address to show; "free" (the site now says
   only "No ads").
 - **PR #26 review fixes (2026-12-07):** the checklist above; `WEB_APP = ""` (the hero's main button reads "Web app:
   coming soon"); the hero shows in a static render: motion only behind `.motion` (set by `site.js`), no start state

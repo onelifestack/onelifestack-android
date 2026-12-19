@@ -787,8 +787,8 @@ class AppController(
     }
 
     internal companion object {
-        const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for My Digital Well Being, or skip this for now."
-        const val USAGE_ON = "Usage Access is already on for My Digital Well Being. Tap \"I turned it on\" to go on."
+        const val USAGE_NOT_ON = "Usage Access isn't on yet. Turn it on for My Digital Wellbeing, or skip this for now."
+        const val USAGE_ON = "Usage Access is already on for My Digital Wellbeing. Tap \"I turned it on\" to go on."
         /** Only without a turn-on wired ([turnOnSync] null: tests of the copy alone); the app always has one. */
         val SYNC_NOT_YET get() = "Sync isn't available in this version yet, so it stays off. Your screen time and reminders stay on this ${Device.word}."
         const val SYNC_FAILED = "Sync couldn't be turned on, so it stays off. Check your connection and try again."
@@ -811,16 +811,16 @@ class AppController(
         val HANDOVER_UNDER_WAY get() = "Bringing your screen time and reminders over from OneLifeStack. It finishes in the " +
             "background, usually within 15 minutes; some ${Device.word}s delay that. Until then OneLifeStack keeps counting your " +
             "time and showing your reminders."
-        const val HANDOVER_WAITING = "Waiting for Usage Access and notifications to be on for My Digital Well Being. " +
+        const val HANDOVER_WAITING = "Waiting for Usage Access and notifications to be on for My Digital Wellbeing. " +
             "Until then OneLifeStack keeps counting your time and showing your reminders."
 
         /** While waiting, with sync declined here: what happens once it has moved (review #2). */
-        const val SYNC_OFF_AHEAD = "Sync is off in My Digital Well Being. Once your screen time has moved here, it no longer " +
+        const val SYNC_OFF_AHEAD = "Sync is off in My Digital Wellbeing. Once your screen time has moved here, it no longer " +
             "reaches your account until you turn sync on."
 
         /** The card before the yes, when OneLifeStack syncs this phone and this app doesn't (review #2). */
         val HANDOVER_SYNC_NOTICE get() = "OneLifeStack sends this ${Device.word}'s screen time to your account. Once it moves here, " +
-            "it only keeps reaching your account if sync is on in My Digital Well Being too, with the same account."
+            "it only keeps reaching your account if sync is on in My Digital Wellbeing too, with the same account."
 
         /**
          * The card's copy above its sync offer: the gap (or what happens once moved) and what sync keeps on the server;
@@ -835,7 +835,7 @@ class AppController(
         }
 
         /** Said plainly while sync stays off after the handover (review #2). */
-        val SYNC_GAP get() = "Sync is off in My Digital Well Being, so this ${Device.word}'s screen time no longer reaches your account. " +
+        val SYNC_GAP get() = "Sync is off in My Digital Wellbeing, so this ${Device.word}'s screen time no longer reaches your account. " +
             "Turn sync on to send it again."
     }
 }

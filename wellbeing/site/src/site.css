@@ -1,4 +1,4 @@
-/* My Digital Well Being site. Colours are the app's Classic palette (wellbeing/.../ui/Theme.kt); keep them in step.
+/* My Digital Wellbeing site. Colours are the app's Classic palette (wellbeing/.../ui/Theme.kt); keep them in step.
    build.py reads these tokens (light :root, then the dark one over it) for its contrast check: text pairs 4.5:1,
    controls and the focus ring 3:1. --border is for decoration only (cards, panels, rules); a control's edge uses
    --control. System fonts: nothing to load. */

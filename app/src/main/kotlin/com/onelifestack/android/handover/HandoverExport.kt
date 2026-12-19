@@ -6,7 +6,7 @@ import com.onelifestack.core.handover.Handover
 import com.onelifestack.core.sync.FieldTable
 
 /**
- * What this app hands over to My Digital Well Being (p2b Task 4), read-only: this phone's own usage hours, sessions,
+ * What this app hands over to My Digital Wellbeing (p2b Task 4), read-only: this phone's own usage hours, sessions,
  * pickups and reminder events (other devices' rows stay: the wellbeing app gets those through its own sync), the app
  * names and categories, and the account's reminders and settings as they are stored here. Pure over [LocalStore].
  */

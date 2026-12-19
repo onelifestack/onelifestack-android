@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds My Digital Well Being's website (wellbeing/site) and publishes wellbeing/site/dist to the public GitHub Pages
+# Builds My Digital Wellbeing's website (wellbeing/site) and publishes wellbeing/site/dist to the public GitHub Pages
 # repo onelifestack/mydigitalwellbeing-site (main branch), as My Battery and Pocketful do.
 # The owner's call, at launch: never run it from a worker. The -site repo, Pages and DNS are set up by the owner first
 # (wellbeing/site/README.md).

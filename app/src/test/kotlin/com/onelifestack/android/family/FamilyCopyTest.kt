@@ -29,7 +29,7 @@ class FamilyCopyTest {
         assertEquals(OlsFamily.all.size, OlsFamily.all.map { it.packageName }.toSet().size)
         assertEquals("OneLifeStack", OlsFamily.Main.name)
         assertEquals("com.onelifestack.app", OlsFamily.Main.packageName)
-        assertEquals("My Digital Well Being", OlsFamily.Wellbeing.name)
+        assertEquals("My Digital Wellbeing", OlsFamily.Wellbeing.name)
         assertEquals(OlsFamily.Main, OlsFamily.all.first())
     }
 

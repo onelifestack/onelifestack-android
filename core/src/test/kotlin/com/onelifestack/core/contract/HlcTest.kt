@@ -31,7 +31,7 @@ class HlcTest {
         assertThrows(CannotOpen::class.java) { Change.fromJson(change("usage_hour"), types) }
     }
 
-    @Test fun `the default type set is still Well Being's`() {
+    @Test fun `the default type set is still Wellbeing's`() {
         assertEquals("usage_hour", Change.fromJson(change("usage_hour")).t)
         assertThrows(CannotOpen::class.java) { Change.fromJson(change("deck")) }
     }

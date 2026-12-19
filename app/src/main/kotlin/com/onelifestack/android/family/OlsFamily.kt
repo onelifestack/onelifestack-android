@@ -23,7 +23,7 @@ data class OlsFamilyApp(
  */
 object OlsFamily {
     val Main = OlsFamilyApp("onelifestack", "OneLifeStack", "Your OneLifeStack account, and your apps in one place.", "com.onelifestack.app", OlsDataKind.SENSITIVE)
-    val Wellbeing = OlsFamilyApp("wellbeing", "My Digital Well Being", "See your screen time and set gentle reminders.", "com.onelifestack.wellbeing", OlsDataKind.EVERYDAY)
+    val Wellbeing = OlsFamilyApp("wellbeing", "My Digital Wellbeing", "See your screen time and set gentle reminders.", "com.onelifestack.wellbeing", OlsDataKind.EVERYDAY)
     val People = OlsFamilyApp("people", "My People", "Remember the people who matter: birthdays, family and notes.", "com.onelifestack.mypeople", OlsDataKind.SENSITIVE)
     val Documents = OlsFamilyApp("documents", "My Documents", "Keep your papers safe and know when they run out.", "com.onelifestack.mydocuments", OlsDataKind.SENSITIVE)
     val Commute = OlsFamilyApp("commute", "My Commute", "Track your trips to work and back.", "com.onelifestack.mycommute", OlsDataKind.SENSITIVE)

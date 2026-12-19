@@ -43,7 +43,7 @@ import java.time.ZoneId
 
 /**
  * fix/account-client-binding: the main app is installed (same key) but doesn't answer the bind (a slow cold start, an
- * OEM auto-start block). Wired as ScreenTimeService wires it, My Digital Well Being must not flip into its own browser
+ * OEM auto-start block). Wired as ScreenTimeService wires it, My Digital Wellbeing must not flip into its own browser
  * sign-in: that would hold a second sign-in (maybe another account, or a stale token from before the main app was
  * installed) next to the main app's, sync with it, and on a 404 for a device "not on the account" erase this phone.
  */

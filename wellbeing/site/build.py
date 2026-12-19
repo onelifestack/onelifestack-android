@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the My Digital Well Being website into wellbeing/site/dist. No dependencies: python3 wellbeing/site/build.py"""
+"""Builds the My Digital Wellbeing website into wellbeing/site/dist. No dependencies: python3 wellbeing/site/build.py"""
 import hashlib, html, re, shutil, struct, sys, zlib, datetime
 from pathlib import Path
 
@@ -83,24 +83,24 @@ def shell(path, title, desc, body, current="", noindex=False):
 <link rel="canonical" href="{canon}">{robots}
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="icon" href="/assets/icon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/assets/icon-180.png">
 <link rel="manifest" href="/site.webmanifest">
-<meta property="og:type" content="website"><meta property="og:site_name" content="My Digital Well Being"><meta property="og:title" content="{e(title)}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="My Digital Wellbeing"><meta property="og:title" content="{e(title)}">
 <meta property="og:description" content="{e(desc)}"><meta property="og:url" content="{canon}"><meta property="og:image" content="{BASE}/assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/assets/site.css?v={ASSET_V}">
 <script src="/assets/site.js?v={ASSET_V}" defer></script>
 </head><body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="site"><div class="wrap"><a class="brand" href="/"><img src="/assets/icon.svg" width="40" height="40" alt="">My Digital Well Being</a>
+<header class="site"><div class="wrap"><a class="brand" href="/"><img src="/assets/icon.svg" width="40" height="40" alt="">My Digital Wellbeing</a>
 <nav class="main" aria-label="Main">{navs}</nav></div></header>
 <main id="main">
 {body}
 </main>
 <footer class="site"><div class="wrap">
-<div><a class="brand" href="/"><img src="/assets/icon.svg" width="40" height="40" alt="">My Digital Well Being</a>
+<div><a class="brand" href="/"><img src="/assets/icon.svg" width="40" height="40" alt="">My Digital Wellbeing</a>
 <p>Your screen time from your phone and computers in one place, and gentle reminders to look after yourself.</p></div>
-<div><h2>My Digital Well Being</h2><ul><li><a href="/#what">What it does</a></li><li><a href="/#reminders">Reminders</a></li><li><a href="/#surfaces">Phone, computer and web</a></li>{web_foot}<li><a href="/#faq">FAQ</a></li><li><a href="/support/">Support</a></li></ul></div>
+<div><h2>My Digital Wellbeing</h2><ul><li><a href="/#what">What it does</a></li><li><a href="/#reminders">Reminders</a></li><li><a href="/#surfaces">Phone, computer and web</a></li>{web_foot}<li><a href="/#faq">FAQ</a></li><li><a href="/support/">Support</a></li></ul></div>
 <div><h2>Fine print</h2><ul><li><a href="/privacy/">Privacy policy</a></li><li><a href="/support/#delete">Delete your data</a></li><li><a href="mailto:{EMAIL}">{EMAIL}</a></li></ul></div>
-<small>© {DAY[:4]} OneLifeStack. My Digital Well Being is part of <a href="https://onelifestack.com">OneLifeStack</a>. Google Play is a trademark of Google LLC; Windows is a trademark of the Microsoft group of companies. App names belong to their makers.</small>
+<small>© {DAY[:4]} OneLifeStack. My Digital Wellbeing is part of <a href="https://onelifestack.com">OneLifeStack</a>. Google Play is a trademark of Google LLC; Windows is a trademark of the Microsoft group of companies. App names belong to their makers.</small>
 </div></footer></body></html>"""
 
 def phone(img, alt, lazy=True):
@@ -170,7 +170,7 @@ def hero_art():
 <div class="bar"><span>Laptop</span><i class="b" style="--w:72%"></i></div>
 <div class="bar"><span>Desktop</span><i class="c" style="--w:24%"></i></div>
 <p class="glance-note">Sample data</p></div>
-<div class="nudge"><div class="nudge-top"><img src="/assets/icon.svg" width="20" height="20" alt="">My Digital Well Being · now</div><strong>Take a break</strong><span>Stand up, stretch, look out a window.</span><div class="nudge-btns"><span>Done</span><span>Snooze 10 min</span><span>Skip</span></div></div></div>'''
+<div class="nudge"><div class="nudge-top"><img src="/assets/icon.svg" width="20" height="20" alt="">My Digital Wellbeing · now</div><strong>Take a break</strong><span>Stand up, stretch, look out a window.</span><div class="nudge-btns"><span>Done</span><span>Snooze 10 min</span><span>Skip</span></div></div></div>'''
 
 def gallery():
     have = [(f, a, c) for f, a, c in GALLERY if (SHOTS / f).exists()]
@@ -187,7 +187,7 @@ def home():
 <section class="hero"><div class="wrap"><div>
 <p class="eyebrow">Screen time and gentle reminders</p>
 <h1>See where your day goes.</h1>
-<p class="lead">Your phone and your computer each keep their own count, so the whole day is hard to see. My Digital Well Being puts your screen time from all of them in one place, and gives you a gentle nudge to drink water, stretch and rest your eyes.</p>
+<p class="lead">Your phone and your computer each keep their own count, so the whole day is hard to see. My Digital Wellbeing puts your screen time from all of them in one place, and gives you a gentle nudge to drink water, stretch and rest your eyes.</p>
 <div class="cta-row">{web_button("primary")}<a class="btn ghost" href="#surfaces">Phone and Windows</a></div>
 <p class="note">Works without an account on your phone. Syncing between devices is your choice.</p></div>
 {hero_art()}</div></section>
@@ -201,26 +201,26 @@ def home():
 <section id="privacy" class="tint"><div class="wrap"><div class="section-head"><p class="eyebrow">Privacy</p><h2>Your time, your data.</h2><p>Here it is in short. The <a href="/privacy/">privacy policy</a> says exactly what is kept, where, and for how long.</p></div>
 <div class="two"><div class="panel"><h3>What you can count on</h3><ul class="keep">{''.join(f'<li>{k}</li>' for k in KEEP)}</ul></div><div class="panel"><h3>Never happens</h3><ul class="never">{''.join(f'<li>{k}</li>' for k in NEVER)}</ul></div></div></div></section>
 <section id="faq"><div class="wrap narrow"><div class="section-head"><p class="eyebrow">FAQ</p><h2>Good questions.</h2></div>{faq}<p class="after">Still stuck? <a href="/support/">Contact support</a>.</p></div></section>
-<section id="about" class="tint"><div class="wrap section-head"><p class="eyebrow">About</p><h2>Made by OneLifeStack.</h2><p>My Digital Well Being is part of <a href="https://onelifestack.com">OneLifeStack</a>, a family of calm tools built around one idea: your information is yours, and tools should be gentle to use.</p></div></section>
+<section id="about" class="tint"><div class="wrap section-head"><p class="eyebrow">About</p><h2>Made by OneLifeStack.</h2><p>My Digital Wellbeing is part of <a href="https://onelifestack.com">OneLifeStack</a>, a family of calm tools built around one idea: your information is yours, and tools should be gentle to use.</p></div></section>
 """
 
 def article(path, title, desc, inner, crumb):
     body = f'<div class="article"><div class="wrap"><p class="crumbs"><a href="/">Home</a> / {crumb}</p>{inner}</div></div>'
-    return shell(path, f"{title} | My Digital Well Being", desc, body, current=path)
+    return shell(path, f"{title} | My Digital Wellbeing", desc, body, current=path)
 
 def support():
     faq = "".join(f"<details><summary>{q}</summary><p>{a}</p></details>" for q, a in FAQ)
     return fill(f"""<h1>Support</h1><p>We are a small team and we read every message.</p>
 <div class="panel"><h2 class="flush">Write to us</h2><p>Email <a href="mailto:{EMAIL}">{EMAIL}</a>. Tell us which device you use (phone, computer or browser) and what you saw.</p></div>
-<h2>Screen time shows nothing on my phone</h2><ol><li>Open My Digital Well Being. If it asks for <strong>Usage Access</strong>, tap the button and switch it on for My Digital Well Being in your phone's settings.</li><li>Go back to the app.</li><li>The count updates about every 15 minutes, and whenever you open the app.</li></ol>
-<h2>Reminders don't show</h2><ol><li>In the app, open <strong>Settings</strong>. If it says notifications are off, tap <strong>Turn on notifications</strong>.</li><li>Check <strong>Quiet hours</strong> in Settings: no reminders show between those times.</li><li>Check the reminder's days and hours in <strong>Reminders</strong>.</li><li>Some phones stop apps that aren't open to save battery. If reminders only come when the app is open, allow My Digital Well Being to run in the background in your phone's battery settings.</li></ol>
+<h2>Screen time shows nothing on my phone</h2><ol><li>Open My Digital Wellbeing. If it asks for <strong>Usage Access</strong>, tap the button and switch it on for My Digital Wellbeing in your phone's settings.</li><li>Go back to the app.</li><li>The count updates about every 15 minutes, and whenever you open the app.</li></ol>
+<h2>Reminders don't show</h2><ol><li>In the app, open <strong>Settings</strong>. If it says notifications are off, tap <strong>Turn on notifications</strong>.</li><li>Check <strong>Quiet hours</strong> in Settings: no reminders show between those times.</li><li>Check the reminder's days and hours in <strong>Reminders</strong>.</li><li>Some phones stop apps that aren't open to save battery. If reminders only come when the app is open, allow My Digital Wellbeing to run in the background in your phone's battery settings.</li></ol>
 <h2>Reminder times are an hour or more off</h2><p>Reminders follow your account's time zone. In <strong>Settings &gt; Time zone</strong>, tap <strong>Use this phone's time zone</strong>.</p>
 <h2 id="delete">Delete your data</h2>
 <p>You can delete your data yourself at any time, or ask us to do it. Deleting is for good: we can't bring it back.</p>
 <h3>Everything synced to your account</h3>
 <p>In the web app, open <strong>Settings &gt; Sync &amp; data</strong> and choose <strong>Delete all screen-time data</strong>. The phone app has the same choice under <strong>Settings &gt; Sync &amp; data</strong>. This deletes your screen time, reminders and settings from our server straight away, and every phone with sync on clears its own copy the next time it syncs. A phone with sync off keeps its own copy until you delete it there or uninstall.</p>
 <h3>What is only on your phone</h3>
-<p>Uninstall My Digital Well Being. Its data lives only in the app's private storage, so uninstalling deletes all of it. It is never in Android's cloud backup.</p>
+<p>Uninstall My Digital Wellbeing. Its data lives only in the app's private storage, so uninstalling deletes all of it. It is never in Android's cloud backup.</p>
 <h3>Your whole account</h3>
 <p>Email <a href="mailto:{EMAIL}?subject=Delete%20my%20account">{EMAIL}</a> from the address you signed up with and ask us to delete your account. We delete the account and everything stored with it, and write back when it is done.</p>
 <p>See the <a href="/privacy/">privacy policy</a> for what is kept and for how long.</p>
@@ -325,18 +325,18 @@ def main():
     for f, _, _ in GALLERY:
         if (SHOTS / f).exists(): shutil.copy(SHOTS / f, DIST / "assets/shots" / f)
 
-    pages = {"/": shell("/", "My Digital Well Being: your screen time in one place, and gentle reminders",
+    pages = {"/": shell("/", "My Digital Wellbeing: your screen time in one place, and gentle reminders",
                         "Your screen time from your phone and computers in one place, and gentle reminders to drink water, stretch and rest your eyes. No ads; sync is your choice.", home())}
-    pages["/privacy/"] = article("/privacy/", "Privacy policy", "What My Digital Well Being keeps, where, for how long, and how to delete it. In plain words.", md(fill((LEGAL / "PRIVACY.md").read_text(encoding="utf-8"))), "Privacy policy")
-    pages["/support/"] = article("/support/", "Support", "Get help with My Digital Well Being, or delete your data.", support(), "Support")
+    pages["/privacy/"] = article("/privacy/", "Privacy policy", "What My Digital Wellbeing keeps, where, for how long, and how to delete it. In plain words.", md(fill((LEGAL / "PRIVACY.md").read_text(encoding="utf-8"))), "Privacy policy")
+    pages["/support/"] = article("/support/", "Support", "Get help with My Digital Wellbeing, or delete your data.", support(), "Support")
     for path, h in pages.items():
         out = DIST / path.lstrip("/") / "index.html"; out.parent.mkdir(parents=True, exist_ok=True); out.write_text(h, encoding="utf-8")
-    (DIST / "404.html").write_text(shell("/404.html", "Page not found | My Digital Well Being", "That page is not here.", '<div class="article"><div class="wrap"><h1>Page not found</h1><p>That page is not here. Try the <a href="/">home page</a> or <a href="/support/">support</a>.</p></div></div>', noindex=True), encoding="utf-8")
+    (DIST / "404.html").write_text(shell("/404.html", "Page not found | My Digital Wellbeing", "That page is not here.", '<div class="article"><div class="wrap"><h1>Page not found</h1><p>That page is not here. Try the <a href="/">home page</a> or <a href="/support/">support</a>.</p></div></div>', noindex=True), encoding="utf-8")
     (DIST / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "".join(f"<url><loc>{BASE}{p}</loc><lastmod>{DAY}</lastmod></url>\n" for p in pages) + "</urlset>\n", encoding="utf-8")
     lf = {"encoding": "utf-8", "newline": "\n"}  # the same bytes from Windows and Linux
     (DIST / "CNAME").write_text(DOMAIN + "\n", **lf); (DIST / ".nojekyll").write_text("")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {BASE}/sitemap.xml\n", **lf)
-    (DIST / "site.webmanifest").write_text(**lf, data='{"name":"My Digital Well Being","short_name":"Well Being","icons":[{"src":"/assets/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/assets/icon-512.png","sizes":"512x512","type":"image/png"}],"theme_color":"#FFFFFF","background_color":"#FFFFFF"}\n')
+    (DIST / "site.webmanifest").write_text(**lf, data='{"name":"My Digital Wellbeing","short_name":"Wellbeing","icons":[{"src":"/assets/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/assets/icon-512.png","sizes":"512x512","type":"image/png"}],"theme_color":"#FFFFFF","background_color":"#FFFFFF"}\n')
     return check(pages)
 
 def check(pages):

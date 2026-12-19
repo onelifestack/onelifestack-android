@@ -158,20 +158,20 @@ internal fun openUsageAccess(context: Context) {
     }
 }
 
-/** Home once My Digital Well Being took over: where screen time and reminders are now, and a way there. */
+/** Home once My Digital Wellbeing took over: where screen time and reminders are now, and a way there. */
 @Composable
 private fun MovedToWellbeing(context: android.content.Context, syncGap: Boolean) {
-    Title("Screen time has moved to My Digital Well Being")
-    Body("Your screen time and reminders are in My Digital Well Being now. OneLifeStack no longer counts time or shows reminders on this phone.")
+    Title("Screen time has moved to My Digital Wellbeing")
+    Body("Your screen time and reminders are in My Digital Wellbeing now. OneLifeStack no longer counts time or shows reminders on this phone.")
     if (syncGap) Body(SYNC_GAP)
-    Primary("Open My Digital Well Being") { openWellbeing(context) }
+    Primary("Open My Digital Wellbeing") { openWellbeing(context) }
 }
 
-/** Review #2: said plainly while My Digital Well Being's sync is off. */
+/** Review #2: said plainly while My Digital Wellbeing's sync is off. */
 internal const val SYNC_GAP =
-    "Sync is off in My Digital Well Being, so this phone's screen time no longer reaches your account. Turn sync on in My Digital Well Being to send it again."
+    "Sync is off in My Digital Wellbeing, so this phone's screen time no longer reaches your account. Turn sync on in My Digital Wellbeing to send it again."
 
-/** Opens My Digital Well Being; if it can't be opened, its store page (Get it). */
+/** Opens My Digital Wellbeing; if it can't be opened, its store page (Get it). */
 internal fun openWellbeing(context: android.content.Context) {
     val pkg = com.onelifestack.core.handover.Handover.WELLBEING_PACKAGE
     val launch = context.packageManager.getLaunchIntentForPackage(pkg)

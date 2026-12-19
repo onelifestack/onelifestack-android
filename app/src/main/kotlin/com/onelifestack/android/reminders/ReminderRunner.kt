@@ -51,7 +51,7 @@ class ReminderRunner(
     private val changed: () -> Unit = {},
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     /**
-     * My Digital Well Being took the reminders over (p2b Task 4): nothing is shown or recorded here and no check is
+     * My Digital Wellbeing took the reminders over (p2b Task 4): nothing is shown or recorded here and no check is
      * armed, so a slot never shows twice on one phone.
      */
     private val handedOver: () -> Boolean = { false },

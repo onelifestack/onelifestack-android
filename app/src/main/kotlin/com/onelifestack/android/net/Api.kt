@@ -37,7 +37,7 @@ data class DeviceView(
     val lastSeenAt: String? = null,
 ) {
     /**
-     * Registered with keys. A keyless device is an everyday-only one (My Digital Well Being's web sign-ins and app,
+     * Registered with keys. A keyless device is an everyday-only one (My Digital Wellbeing's web sign-ins and app,
      * docs/API.md "Devices" `everyday: true`): it can never be given a root (pairing seals it to a keyed device,
      * a typed code needs the account check), so it can't hold vault data. Keyless only when both keys are blank: a
      * reply with one key counts as keyed (fail closed, review of #36).

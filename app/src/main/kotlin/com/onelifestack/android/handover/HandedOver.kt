@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
- * Has My Digital Well Being taken over screen time and reminders on this phone? It tells this app once it has imported
+ * Has My Digital Wellbeing taken over screen time and reminders on this phone? It tells this app once it has imported
  * ([HandoverProvider], [Handover.IMPORTED]); from then on, while it is installed, this app shows neither, reads no
  * usage and arms no reminder. Kept in a plain SharedPreferences file of its own (one boolean, nothing private), not in
  * the account's secrets, which a sign-out clears. Uninstalling the wellbeing app brings both back here; so does
