@@ -227,7 +227,7 @@ class OnboardingTest {
 
     @Test fun theCopyIsVerbatim() {
         assertEquals(
-            "With sync on, your screen time and reminders are kept on our server, so your other devices can show them: which apps you used, when and for how long, on which device, and your reminders. We keep it for 13 months, then delete it. You can delete all of it at any time in Settings, under Sync & data.",
+            "With sync on, your screen time and reminders are kept on our server, so your other devices can show them: which apps you used, when and for how long, on which device, and your reminders. We keep it for 13 months, then delete it. You can delete all of it at any time in Settings, under Data.",
             Everyday.PRIVACY,
         )
         assertEquals("Sync is off: your screen time and reminders stay on this device, and nothing is sent to our server.", Everyday.OFF)
