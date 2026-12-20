@@ -1,4 +1,18 @@
 # Status
+
+## Google Play: My Digital Wellbeing 1.0.0 (10000), started 2026-12-20 (feat/wellbeing-play-release)
+| Value | |
+|---|---|
+| Package | `com.onelifestack.wellbeing` |
+| Version | 1.0.0 (10000); the website betas are 0.1.0 (100), signed with another key, and can't update to it |
+| App signing key on Play | the OneLifeStack suite key (the account permission needs it); public SHA-256 in `docs/signing-fingerprint.txt` |
+| Upload | `./gradlew :wellbeing:bundleRelease`, then `scripts/sign-wellbeing-bundle.sh` (the owner types the password) |
+| Store text, forms, pictures | `docs/store/LISTING.md`, `docs/store/screenshots/`, `docs/store/release-notes/` |
+| Release branch | `release/wellbeing-1.0` (cut from `develop`; never deleted) |
+
+**Added for Play:** Settings > About has the privacy policy and, signed in, "Delete your account" (the accounts page).
+**Next:** merge to `develop`, cut the release branch, then the owner: upload key, app in Play Console with the suite key,
+forms, internal test, closed test (12 testers, 14 days), then production.
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
 ## Shared :core and :account for Pocketful (feature/shared-core-for-pocketful, from develop bbea77e, 2026-12-18)
@@ -19,7 +33,7 @@ Created from the pipeline template. docs/PLAN.md is still the empty template (ow
 **How to re-run a device pass:**
 - Homelab emulator: `~/bin/homeemu start` (emulator-5554, IST, tailnet DNS), and `homeemu stop` after.
 - Debug builds point at the snapshot through `~/.gradle/gradle.properties`.
-- The 7T is reached over USB on the Predator: `ssh ompra@100.121.141.89 "adb -s 9d0c4d0d ..."`.
+- The 7T is reached over USB on the test laptop.
   - It reaches the snapshot only with Tailscale on: `am broadcast -a com.tailscale.ipn.CONNECT_VPN -n com.tailscale.ipn/.IPNReceiver` (DISCONNECT_VPN after).
   - Sign-in opens the browser, so the owner does that step (we never read other apps' screens on owner phones).
 - Grant Usage Access with `appops set <pkg> GET_USAGE_STATS allow`, not through Settings.

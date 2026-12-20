@@ -693,17 +693,25 @@ private fun openNotificationSettings(context: Context) {
     }
 }
 
-/** Opens the Family page in the browser; no browser (or one that refuses) is said on Settings, never a crash. */
-private fun openFamily(context: Context, tabs: TabsController) {
-    val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Family.link(BuildConfig.SERVER_URL))).addCategory(Intent.CATEGORY_BROWSABLE)
+/** Opens [url] in the browser; no browser (or one that refuses) goes to [none], never a crash. */
+private fun openWeb(context: Context, url: String, none: () -> Unit) {
+    val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
     try {
         context.startActivity(i)
     } catch (e: ActivityNotFoundException) {
-        tabs.familyNoBrowser()
+        none()
     } catch (e: SecurityException) {
-        tabs.familyNoBrowser()
+        none()
     }
 }
+
+/** A Settings row that opens a web page. */
+@Composable
+private fun WebRow(title: String, support: String, lead: ImageVector, onClick: () -> Unit) = ListRow(
+    title, support = support, onClick = onClick,
+    lead = { Icon(lead, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+    trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+)
 
 /** Whether this app's Usage Access is on (read again when the screen comes back from system settings). */
 private fun usageAccessOn(context: Context): Boolean = try {
@@ -809,12 +817,9 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
 
         if (v.signedIn == true && v.family) {
             Panel(Tone.LOW, padding = 8.dp) {
-                ListRow(
-                    Family.TITLE, support = "Open your family page in the browser.",
-                    onClick = { openFamily(context, tabs) },
-                    lead = { Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    trailing = { Icon(OlsIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-                )
+                WebRow(Family.TITLE, "Open your family page in the browser.", Icons.Rounded.Person) {
+                    openWeb(context, Family.link(BuildConfig.SERVER_URL), tabs::familyNoBrowser)
+                }
             }
         }
 
@@ -837,7 +842,19 @@ internal fun SettingsScreen(model: AppController, s: Screen.Settings) = Page {
         }
 
         SubHead("About")
-        Panel(Tone.LOW, padding = 8.dp) { ListRow("My Digital Wellbeing", support = "Version ${v.version}") }
+        Panel(Tone.LOW, padding = 8.dp) {
+            ListRow("My Digital Wellbeing", support = "Version ${v.version}")
+            WebRow(Links.PRIVACY_TITLE, "What is kept, where, and for how long.", OlsIcons.Globe) {
+                openWeb(context, Links.PRIVACY) { tabs.linkNoBrowser(Links.PRIVACY) }
+            }
+            // only with an account, and only in a build that has an accounts host to open
+            if (v.signedIn == true && model.signInAvailable) {
+                val page = Links.account(BuildConfig.ACCOUNTS_URL)
+                WebRow(Links.DELETE_ACCOUNT_TITLE, Links.DELETE_ACCOUNT_SUPPORT, Icons.Rounded.Person) {
+                    openWeb(context, page) { tabs.linkNoBrowser(page) }
+                }
+            }
+        }
     })
     if (s.busy) Busy()
 }

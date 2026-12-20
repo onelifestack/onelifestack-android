@@ -261,6 +261,12 @@ class TabsController(
         show(s.copy(error = Family.NO_BROWSER))
     }
 
+    /** No browser on the phone to open one of [Links] with: said on Settings, with the address. */
+    fun linkNoBrowser(url: String) {
+        val s = current() as? Screen.Settings ?: return
+        show(s.copy(error = Links.noBrowser(url)))
+    }
+
     private fun saveSettings(patch: Map<String, JsonValue>, note: String) {
         val s = current() as? Screen.Settings ?: return
         show(s.copy(busy = true, error = null))

@@ -511,7 +511,7 @@ class SyncSettingsTest {
 
     /** The privacy copy promises the button: it names where it is, and the button is there under that name. */
     @Test fun thePrivacyCopyMatchesTheButton() {
-        assertTrue(Everyday.PRIVACY.contains("You can delete all of it at any time in Settings, under Sync & data."))
+        assertTrue(Everyday.PRIVACY.contains("You can delete all of it at any time in Settings, under Data."))
         assertTrue(Everyday.DELETE.startsWith("Delete"))
     }
 

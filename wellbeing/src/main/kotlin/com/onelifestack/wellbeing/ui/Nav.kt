@@ -136,7 +136,7 @@ sealed interface Screen {
  * stays private on the device: with sync on, the server keeps this data.
  */
 object Everyday {
-    const val PRIVACY = "With sync on, your screen time and reminders are kept on our server, so your other devices can show them: which apps you used, when and for how long, on which device, and your reminders. We keep it for 13 months, then delete it. You can delete all of it at any time in Settings, under Sync & data."
+    const val PRIVACY = "With sync on, your screen time and reminders are kept on our server, so your other devices can show them: which apps you used, when and for how long, on which device, and your reminders. We keep it for 13 months, then delete it. You can delete all of it at any time in Settings, under Data."
     const val OFF = "Sync is off: your screen time and reminders stay on this device, and nothing is sent to our server."
     const val FOOT = "Sync is off until you turn it on. With it on, we keep your screen time and reminders for 13 months."
 
@@ -150,7 +150,7 @@ object Everyday {
     const val ACCOUNT_UNKNOWN = "OneLifeStack isn't answering right now, so your sync settings can't be shown. They'll be back once it answers."
 
     /**
-     * The button [PRIVACY] promises ("delete all of it at any time in Settings, under Sync & data"): shown under Sync &
+     * The button [PRIVACY] promises ("delete all of it at any time in Settings, under Data"): shown under Sync &
      * data whenever signed in, sync on or off. New wording below, for the owner's review.
      */
     const val DELETE = "Delete everything"
