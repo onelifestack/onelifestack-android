@@ -182,6 +182,7 @@ class StoreScreenshotsTest {
 
     private fun save(b: Bitmap, dir: File, name: String) {
         dir.mkdirs()
+        if (!name.startsWith("icon")) b.setHasAlpha(false) // Play wants the banner and screenshots without an alpha channel
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
