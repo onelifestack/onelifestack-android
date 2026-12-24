@@ -29,7 +29,7 @@ GENTLE REMINDERS
 PHONE AND COMPUTER TOGETHER, IF YOU WANT IT
 • Turn on sync to see all your devices in one place, in the app and on the web
 • There is an app for Windows too
-• Sync needs a OneLifeStack account. Accounts are by invitation during the beta
+• Sync needs a free OneLifeStack account, which you can make in your browser
 • Without an account, everything on your phone still works
 
 PRIVATE BY DEFAULT
