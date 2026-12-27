@@ -31,7 +31,7 @@ object OlsFamily {
     val Career = OlsFamilyApp("career", "My Career", "Your work history, skills and goals in one place.", "com.onelifestack.mycareer", OlsDataKind.SENSITIVE)
     val Routines = OlsFamilyApp("routines", "My Routines", "Small routines that run your phone for you.", "com.onelifestack.routines", OlsDataKind.LOCAL_ONLY)
     val Files = OlsFamilyApp("files", "My Files", "Find, sort and lock away the files on your phone.", "com.onelifestack.myfiles", OlsDataKind.SENSITIVE)
-    val Guides = OlsFamilyApp("guides", "My Guides", "Step-by-step guides for the things you do.", "com.onelifestack.myguides", OlsDataKind.LOCAL_ONLY)
+    val Guides = OlsFamilyApp("guides", "My Playbooks", "Step-by-step guides for the things you do.", "com.onelifestack.myguides", OlsDataKind.LOCAL_ONLY)
 
     /** In the order the family screen lists them: the main app first. */
     val all: List<OlsFamilyApp> = listOf(Main, Wellbeing, People, Documents, Commute, Garage, Career, Routines, Files, Guides)
