@@ -1,6 +1,6 @@
 # Status
 
-## Google Play: My Digital Wellbeing 1.0.0 (10000), started 2026-12-20 (feat/wellbeing-play-release)
+## Google Play: My Digital Wellbeing 1.0.0 (10000), started 2026-12-20
 | Value | |
 |---|---|
 | Package | `com.onelifestack.wellbeing` |
@@ -11,8 +11,17 @@
 | Release branch | `release/wellbeing-1.0` (cut from `develop`; never deleted) |
 
 **Added for Play:** Settings > About has the privacy policy and, signed in, "Delete your account" (the accounts page).
-**Next:** merge to `develop`, cut the release branch, then the owner: upload key, app in Play Console with the suite key,
-forms, internal test, closed test (12 testers, 14 days), then production.
+**Done 2026-12-20:** merged to `develop`, release branch cut, bundle 10000 built and signed, app created in Play Console
+with the suite key. Play had put another app's upload key on it, so a reset is under way (check the fingerprint first).
+Store listing, pictures and every App content form are filled in ("Need attention" is empty), including sign-in
+details for Google's reviewer. Data safety (7 data types, all collected and optional, none shared) was checked against
+Play's own CSV export. The content rating is the lowest everywhere: right while the app only links to Family on the
+web; redo it if family screens are ever built into the app. Closed testing (Alpha) has its tester group and feedback
+address; no release on it yet.
+**Next:** upload 10000 by hand to Internal testing once the new upload key is valid (22 Dec 2026, 6:42 PM IST), check it
+on a real phone (signed-in sync was never tested on this build), then the closed test (12 testers, 14 days), then
+production. From 1.0.1 the pipeline builds, signs and uploads on demand (`loop ship wellbeing`).
+**Later versions:** version and notes in a PR to `release/wellbeing-1.0`, which must be merged back into `develop`.
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
 ## Shared :core and :account for Pocketful (feature/shared-core-for-pocketful, from develop bbea77e, 2026-12-18)
