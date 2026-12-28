@@ -44,6 +44,16 @@ class DeviceTest {
         assertEquals(Frame(rail = true, twoPane = true), Frame.of(960f - 72, 540f - 48))
     }
 
+    /** Nobody picks a TV up: its count says how often it was turned on. */
+    @Test fun aTvIsTurnedOnNotPickedUp() {
+        assertEquals("3 pickups", TimeText.pickups(3))
+        Device.measure(540, tv = true)
+        assertEquals("turned on 3 times", TimeText.pickups(3))
+        assertEquals("turned on once", TimeText.pickups(1))
+        assertEquals("turned on 0 times", TimeText.pickups(0))
+        assertEquals("Turned on 3 times · longest stretch 48m", TimeText.facts(listOf(TimeText.pickups(3), "longest stretch 48m")))
+    }
+
     /** No screen text says "this phone" by hand (it would be wrong on a tablet); the frozen legacy notices may. */
     @Test fun noTextSaysThisPhoneByHand() {
         val quoted = Regex("\"(?:[^\"\\\\]|\\\\.)*\"")

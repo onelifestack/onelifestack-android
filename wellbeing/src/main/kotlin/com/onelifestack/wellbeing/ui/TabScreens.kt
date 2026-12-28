@@ -404,7 +404,7 @@ internal fun TimeScreen(model: AppController, s: Screen.Time) = Page {
                 v.pickups?.let { TimeText.pickups(it) },
                 if (v.longest >= 1) "longest stretch ${Insights.fmtMinutes(v.longest)}" else null,
             )
-            if (facts.isNotEmpty()) Small(facts.joinToString(" · "))
+            if (facts.isNotEmpty()) Small(TimeText.facts(facts))
         }
         v.peak?.let { p ->
             Panel(Tone.LOW, padding = 8.dp) {
