@@ -61,6 +61,10 @@ Questions or ideas: hello@onelifestack.com
   6. `06-settings.png`
   7. `07-home-dark.png`
 - **Tablets** (9:16): `tablet-7/` (1224×2176) and `tablet-10/` (1620×2880), all six each
+- **Android TV** (`tv/`, not uploaded yet: first a check on a real TV, then add Android TV under Form factors):
+  banner `banner.png` (1280×720), screenshots (1920×1080) `01-home.png`, `02-day.png`, `03-week.png`, `04-app.png`,
+  `05-home-dark.png`. They show the TV's own time only: no sign-in, sync or reminders on a TV yet, so the listing must
+  say so before the TV version goes to review.
 
 ## App content forms
 - **Privacy policy:** https://onelifestack.com/privacy (sections 4, 5, 7, 12 and 14 are this app's)
