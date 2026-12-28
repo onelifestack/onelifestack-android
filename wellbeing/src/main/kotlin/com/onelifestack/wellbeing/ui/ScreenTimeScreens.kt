@@ -440,7 +440,7 @@ private fun DayCard(model: AppController, s: HomeSummary, usageOff: Boolean, pho
                 }
             }
             val facts = listOfNotNull(s.pickups?.let { TimeText.pickups(it) }, if (s.longest >= 1) "longest stretch ${Insights.fmtMinutes(s.longest)}" else null)
-            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            if (facts.isNotEmpty()) Text(TimeText.facts(facts), style = MaterialTheme.typography.bodyMedium)
             if (s.last7.size > 1) {
                 MiniColumns(s.last7, soft = c.primary.copy(alpha = 0.26f), strong = c.primary, modifier = Modifier.padding(top = 8.dp), description = "The last 7 days, today last")
             }
@@ -480,7 +480,7 @@ private fun PhoneToday(t: com.onelifestack.wellbeing.usage.Today, title: String,
         t.pickups?.let { TimeText.pickups(it.toLong()) },
         if (t.longestStretchMs > 0) "longest stretch ${TimeText.duration(t.longestStretchMs / 1000)}" else null,
     )
-    if (facts.isNotEmpty() && showTotal) Support(facts.joinToString(" · "))
+    if (facts.isNotEmpty() && showTotal) Support(TimeText.facts(facts))
     if (t.apps.isEmpty()) Support(if (usageOff) "Nothing counted today yet." else "No app time today yet.")
     val max = t.apps.maxOfOrNull { it.seconds }?.coerceAtLeast(1L) ?: 1L
     // keyed by app: a re-sorted list must not leave a row with another app's icon

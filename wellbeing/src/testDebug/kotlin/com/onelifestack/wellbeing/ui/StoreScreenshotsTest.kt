@@ -285,18 +285,24 @@ class StoreScreenshotsTest {
         shot("tv", "05-home-dark")
     }
 
-    /** Google Play's TV banner, 1280x720: the name and the clock, no small print (it is shown small). */
+    /**
+     * The TV banner, the name and the clock (no small print: it is shown small): Google Play's at 1280x720, and the
+     * app's own on the TV's home row, 320x180 in the app's resources.
+     */
     @Test fun tvBanner() {
         val icon = compose.activity.getDrawable(R.drawable.ic_launcher)!!
-        val b = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b)
-        c.drawColor(Color.parseColor("#1A56DB"))
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 124f; color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
-        c.drawText("My Digital", 560f, 340f, p)
-        c.drawText("Wellbeing", 560f, 480f, p)
-        icon.setBounds(20, 80, 580, 640)
-        icon.draw(c)
-        save(b, File(out, "tv"), "banner")
+        fun banner(width: Int) = Bitmap.createBitmap(width, width * 9 / 16, Bitmap.Config.ARGB_8888).also {
+            val c = Canvas(it)
+            c.drawColor(Color.parseColor("#1A56DB"))
+            c.scale(width / 1280f, width / 1280f)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 124f; color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
+            c.drawText("My Digital", 560f, 340f, p)
+            c.drawText("Wellbeing", 560f, 480f, p)
+            icon.setBounds(20, 80, 580, 640)
+            icon.draw(c)
+        }
+        save(banner(1280), File(out, "tv"), "banner")
+        save(banner(320), File("src/main/res/drawable-xhdpi"), "tv_banner")
     }
 
     /** The launcher icon's clock on its blue, edge to edge (Play rounds it), and the 1024x500 feature graphic. */

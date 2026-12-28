@@ -208,8 +208,14 @@ data class AccountView(val signedIn: Boolean?, val holder: Boolean)
 
 /** Durations as Home writes them. */
 object TimeText {
-    /** "1 pickup", "3 pickups". */
-    fun pickups(n: Long): String = "$n ${if (n == 1L) "pickup" else "pickups"}"
+    /** "1 pickup", "3 pickups"; a TV isn't picked up: "turned on once", "turned on 3 times". */
+    fun pickups(n: Long): String = when {
+        Device.tv -> if (n == 1L) "turned on once" else "turned on $n times"
+        else -> "$n ${if (n == 1L) "pickup" else "pickups"}"
+    }
+
+    /** Short facts on one line, starting with a capital: "Turned on 3 times · longest stretch 48m". */
+    fun facts(parts: List<String>): String = parts.joinToString(" · ").replaceFirstChar { it.uppercaseChar() }
 
     /** "0 min", "45 min", "1 h", "2 h 05 min" (whole minutes, rounded down). */
     fun duration(seconds: Long): String {
