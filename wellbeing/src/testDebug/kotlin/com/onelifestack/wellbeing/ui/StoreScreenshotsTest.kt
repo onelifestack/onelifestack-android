@@ -60,7 +60,8 @@ import org.robolectric.annotation.GraphicsMode
  * The Google Play pictures: the app's real screens drawn with made-up data (plain app names, nobody's real time), and
  * the icon and feature graphic. To docs/store/screenshots/. Opt-in:
  *   SCREENSHOTS=1 ./gradlew :wellbeing:testDebugUnitTest --tests '*StoreScreenshotsTest*'
- * Phone 1080x2160 (Play allows 2:1 at most); tablets 9:16: 7 inch 1224x2176, 10 inch 1620x2880.
+ * Phone 1080x2160 (Play allows 2:1 at most); tablets 9:16: 7 inch 1224x2176, 10 inch 1620x2880; TV 1920x1080, and
+ * its 1280x720 banner.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -116,6 +117,54 @@ class StoreScreenshotsTest {
         val settings = AccountSettings(QuietHours("22:00", "07:00"), TZ, "", true)
     }
 
+    /** A TV on its own: only its time, signed out, no reminders (what the app does on a TV today). */
+    private object TvSample {
+        const val TV = "tv"
+        private const val TODAY = "2026-12-17"
+        val now = Ranges.localToUtc(TODAY, 21 * 60 + 40, Sample.TZ)
+        val apps = listOf(
+            AppRec("films", "Films", "Video", null), AppRec("video", "Videos", "Video", null), AppRec("music", "Music", "Music", null),
+            AppRec("games", "Games", "Games", null),
+        )
+
+        /** Minutes of each app per hour of a usual day. */
+        private val day = mapOf(
+            8 to listOf("music" to 18), 17 to listOf("games" to 22), 19 to listOf("video" to 31),
+            20 to listOf("films" to 52), 21 to listOf("films" to 34),
+        )
+        private val scale = listOf(0.92, 0.7, 1.05, 0.84, 1.1, 1.0, 0.76, 0.6, 1.08, 1.12, 0.9, 1.15, 1.0, 0.8, 0.66)
+        val hours: List<UsageHourRec> = (0..14).flatMap { back ->
+            val date = Ranges.addDays(TODAY, -back)
+            day.flatMap { (h, use) ->
+                use.map { (app, min) -> UsageHourRec(TV, app, Ranges.localToUtc(date, h * 60, Sample.TZ), (min * 60 * scale[back]).toInt(), null) }
+            }
+        }
+        val sessions: List<SessionRec> = hours.mapIndexed { i, h -> SessionRec("s$i", h.deviceId, h.appId, h.hourStart + 60_000, h.hourStart + 60_000 + h.seconds * 1000L, null) }
+        val devices = listOf(DeviceRec(TV, "My TV", "android", now, "ok", (0..14).associate { Ranges.addDays(TODAY, -it) to 3L + it % 2 }, "h"))
+    }
+
+    private class TvTime : AppController.ScreenTime {
+        override fun hasAccess() = true
+        override suspend fun refresh(): Today {
+            val from = Ranges.localToUtc("2026-12-17", 0, Sample.TZ)
+            val mine = TvSample.hours.filter { it.hourStart >= from }.groupBy { it.appId }
+                .map { (id, rows) -> TvSample.apps.first { it.appId == id }.let { AppToday(id, it.name, it.category, rows.sumOf { r -> r.seconds }.toLong()) } }
+                .sortedByDescending { it.seconds }
+            return Today(LocalDate.of(2026, 12, 17), mine, mine.sumOf { it.seconds }, 3, 48 * Ranges.MIN, Tracking.OK, TvSample.now)
+        }
+    }
+
+    private class TvData : TabsData by Data() {
+        override fun now() = TvSample.now
+        override fun selfId() = TvSample.TV
+        override fun usage(from: Long, to: Long) =
+            UsageRows(TvSample.hours.filter { it.hourStart in from until to }, TvSample.sessions.filter { it.start < to && it.end > from }, TvSample.apps, TvSample.devices)
+        override fun snapshot() = ReminderRunner.Snapshot(emptyList(), emptyList(), Sample.settings)
+        override fun upcoming() = emptyMap<String, Long>()
+        override fun syncOn() = false
+        override suspend fun account() = AccountView(signedIn = false, holder = false)
+    }
+
     private class Phone : AppController.ScreenTime {
         override fun hasAccess() = true
         override suspend fun refresh(): Today {
@@ -151,13 +200,13 @@ class StoreScreenshotsTest {
 
     @After fun phoneAgain() = Device.measure(360)
 
-    private fun open(dark: Boolean = false): AppController {
-        Device.measure(compose.activity.resources.configuration.smallestScreenWidthDp)
+    private fun open(dark: Boolean = false, tv: Boolean = false): AppController {
+        Device.measure(compose.activity.resources.configuration.smallestScreenWidthDp, tv)
         val ob = Onboarding(MemorySecrets(), 34, MemoryReminders())
         ob.usageDone(); ob.notificationsDone(); ob.startersChosen(null)
         val model = AppController(
             scope = CoroutineScope(Dispatchers.Unconfined), dispatcher = Dispatchers.Unconfined, onboarding = ob,
-            screenTime = Phone(), tabsData = Data(), signInAvailable = true,
+            screenTime = if (tv) TvTime() else Phone(), tabsData = if (tv) TvData() else Data(), signInAvailable = !tv,
         )
         model.start()
         model.goTab(Tab.HOME)
@@ -165,7 +214,7 @@ class StoreScreenshotsTest {
             MaterialTheme(Theme.colors(dark), shapes = Theme.shapes) {
                 Scaffold { inner ->
                     val screen by model.screen.collectAsState()
-                    Box(Modifier.padding(inner)) { AppScreens(model, screen) }
+                    OnTv { Box(Modifier.padding(inner)) { AppScreens(model, screen) } }
                 }
             }
         }
@@ -219,6 +268,36 @@ class StoreScreenshotsTest {
     @Test @Config(qualifiers = "w612dp-h1088dp-xhdpi") fun tablet7() = tour("tablet-7")
 
     @Test @Config(qualifiers = "w810dp-h1440dp-xhdpi") fun tablet10() = tour("tablet-10")
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tv() {
+        val m = open(tv = true)
+        shot("tv", "01-home")
+        m.goTab(Tab.TIME)
+        shot("tv", "02-day")
+        m.tabs!!.goTime(week = true)
+        shot("tv", "03-week")
+        tap("Films")
+        shot("tv", "04-app")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi") fun tvDark() {
+        open(dark = true, tv = true)
+        shot("tv", "05-home-dark")
+    }
+
+    /** Google Play's TV banner, 1280x720: the name and the clock, no small print (it is shown small). */
+    @Test fun tvBanner() {
+        val icon = compose.activity.getDrawable(R.drawable.ic_launcher)!!
+        val b = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.parseColor("#1A56DB"))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 124f; color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
+        c.drawText("My Digital", 560f, 340f, p)
+        c.drawText("Wellbeing", 560f, 480f, p)
+        icon.setBounds(20, 80, 580, 640)
+        icon.draw(c)
+        save(b, File(out, "tv"), "banner")
+    }
 
     /** The launcher icon's clock on its blue, edge to edge (Play rounds it), and the 1024x500 feature graphic. */
     @Test fun art() {
