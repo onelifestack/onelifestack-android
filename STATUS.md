@@ -1,5 +1,23 @@
 # Status
 
+## My Digital Wellbeing on Android TV (2026-12-28): built, waiting for a check on a real TV
+**State:** the TV version is in the same app (PR #58) and in the 1.0.0 (10000) bundle, but Play shows it as "not
+compatible" on a TV, because Android TV is not among the app's Form factors in Play Console yet. The owner postponed
+the check on a real TV; nothing about TV is uploaded or in review.
+
+**Done 2026-12-28** (PR #69 into `release/wellbeing-1.0`, PR #70 back into `develop`, CI green on both):
+- Store pictures: 5 screenshots and the banner in `docs/store/screenshots/tv/`, drawn by `StoreScreenshotsTest`.
+- The home-row banner says "My Digital Wellbeing" (it had the old spelling), and a TV says "Turned on 3 times", not
+  "3 pickups". Both reach users with 1.0.1; 1.0.0 and the website beta 8 still have the old ones.
+- Unit tests and lint pass. These changes were not run on a TV emulator or a real TV.
+
+**Next, in order:**
+1. Check on a real TV (owner present, Wireless debugging): Usage Access can be turned on (some TVs hide it, and without
+   it the app can't count), about 10 minutes of viewing matches the count, then an overnight check.
+2. If it passes: a line in the store listing that a TV has no sign-in, sync or reminders yet, and build 1.0.1.
+3. The owner adds Android TV under Form factors, uploads the TV pictures and sends it for Google's TV review.
+4. Later: sign-in on a TV with a code entered on the phone (not built).
+
 ## Google Play: My Digital Wellbeing 1.0.0 (10000), started 2026-12-20
 | Value | |
 |---|---|
@@ -17,10 +35,11 @@ Store listing, pictures and every App content form are filled in ("Need attentio
 details for Google's reviewer. Data safety (7 data types, all collected and optional, none shared) was checked against
 Play's own CSV export. The content rating is the lowest everywhere: right while the app only links to Family on the
 web; redo it if family screens are ever built into the app. Closed testing (Alpha) has its tester group and feedback
-address; no release on it yet.
-**Next:** upload 10000 by hand to Internal testing once the new upload key is valid (22 Dec 2026, 6:42 PM IST), check it
-on a real phone (signed-in sync was never tested on this build), then the closed test (12 testers, 14 days), then
-production. From 1.0.1 the pipeline builds, signs and uploads on demand (`loop ship wellbeing`).
+address.
+**Done 2026-12-22 and 23:** 10000 uploaded to Internal testing and checked on a real phone (counting, reminders, sign-in
+and sync pass), then published to closed testing (Alpha) on 23 Dec. Testers were invited on 24 Dec.
+**Next:** at least 12 testers opted in for 14 days (count on the Play Console Dashboard), then apply for production.
+For 1.0.1: on day one the app says "more than usual" with no history to compare with. From 1.0.1 the pipeline builds, signs and uploads on demand (`loop ship wellbeing`).
 **Later versions:** version and notes in a PR to `release/wellbeing-1.0`, which must be merged back into `develop`.
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 

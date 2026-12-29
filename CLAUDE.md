@@ -9,6 +9,9 @@ Workspace rules: ../CLAUDE.md. Work through the `android-pipeline` skill.
   `develop`); never commit it, and nothing else from that repo, nor machine names, IPs or SSH details.
 - New lesson: `../pipeline/bin/loop lesson propose ...` (the owner approves).
 ## Where we left off
+2026-12-28: My Digital Wellbeing 1.0.0 is in closed testing on Play. Its Android TV version waits for a check on a real TV
+(postponed by the owner); the store pictures and TV wording are merged (#69, #70). See the top two sections of STATUS.md.
+
 2026-12-08: the #25 device passes are ALL PASS on the homelab emulator and the OnePlus 7T, on develop cf76557 (PR #38 merged: unlink → wellbeing signed out, the main app asks to sign in again). The results table is at the top of STATUS.md. Phase 2b (#13, #15, #19, #23, #25) is done. **Start from STATUS.md "Resume here"**: it lists the owner decisions and launch items, and what comes next (#40, then #39, #37, #35, #34).
 
 feat/issue-24, issue #33: the owner's five rulings on PR #31's review (turn-on keeps never-synced history, the
