@@ -18,9 +18,13 @@ details for Google's reviewer. Data safety (7 data types, all collected and opti
 Play's own CSV export. The content rating is the lowest everywhere: right while the app only links to Family on the
 web; redo it if family screens are ever built into the app. Closed testing (Alpha) has its tester group and feedback
 address; no release on it yet.
-**Next:** upload 10000 by hand to Internal testing once the new upload key is valid (22 Dec 2026, 6:42 PM IST), check it
-on a real phone (signed-in sync was never tested on this build), then the closed test (12 testers, 14 days), then
-production. From 1.0.1 the pipeline builds, signs and uploads on demand (`loop ship wellbeing`).
+**Where it stands (updated 2026-12-29):** 1.0.0 (10000) was uploaded by hand to Internal testing on 22 Dec and checked on a
+Pixel 7 Pro from the Play install (counting, reminders, sign-in, signed-in sync: all pass). It was promoted to Closed
+testing (Alpha) and sent for review with the store listing on 22 Dec; Alpha is published since 23 Dec and the tester
+message went out on 24 Dec. `loop tracks wellbeing` (24 Dec): internal and alpha 10000 completed, beta and production empty.
+**Next:** 12 or more testers opted in for 14 days (the count is only in Play Console), then the owner applies for
+production. 1.0.1 goes through the pipeline (`loop ship wellbeing`) and carries the Android TV changes (PR #69; plan at
+the top of `STATUS.md` on `develop`); still to fix for it: "more than usual" on day one, before there is any history.
 **Later versions:** version and notes in a PR to `release/wellbeing-1.0`, which must be merged back into `develop`.
 Created from the pipeline template. docs/PLAN.md is still the empty template (owner approval pending).
 
