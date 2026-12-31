@@ -31,7 +31,7 @@
         <!-- My Digital Wellbeing: is it installed (screen time and reminders handed over to it), and its launcher. -->
         <package android:name="com.onelifestack.wellbeing" />
         <!-- More from OneLifeStack: which other family apps are installed (Open) or not (Get on Google Play). -->
-        <package android:name="com.onelifestack.mypeople" />
+        <package android:name="com.onelifestack.myfolks" />
         <package android:name="com.onelifestack.mydocuments" />
         <package android:name="com.onelifestack.mycommute" />
         <package android:name="com.onelifestack.mygarage" />
