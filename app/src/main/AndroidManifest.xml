@@ -32,7 +32,7 @@
         <package android:name="com.onelifestack.wellbeing" />
         <!-- More from OneLifeStack: which other family apps are installed (Open) or not (Get on Google Play). -->
         <package android:name="com.onelifestack.myfolks" />
-        <package android:name="com.onelifestack.mydocuments" />
+        <package android:name="com.onelifestack.mypapers" />
         <package android:name="com.onelifestack.mycommute" />
         <package android:name="com.onelifestack.mygarage" />
         <package android:name="com.onelifestack.mycareer" />
